@@ -52,19 +52,22 @@ Remaining informational warnings are limited to: unused resources kept for palet
 
 ## Commit history (local `main`)
 
-- `f9c5f2e` — initial source foundation (scaffold; `.github/workflows/ci.yml` added here)
-- `26da7cb` — Gradle wrapper 8.9
-- `4494d40` — `:core-obd` + `:core-fuel` with unit tests
-- `6ca250d` — `:core-data` Room storage, backup/restore, reports, update parser (also includes `:core-fuel` follow-ups)
-- `12f3ec5` — `:app` native UI, telemetry coordinator, service, dialogs, history, backup/reports/update flows, app unit tests
-- Final docs/CI commit — see `git log -1`
+Publishing history note: the original local commits contained `.github/workflows/ci.yml`. Because the available `gh` token lacks the `workflow` scope, GitHub rejects any push containing that path, so `main` was rewritten (content-identical except the workflow file) before the first push. The complete pre-rewrite history (including CI) is preserved on the local-only branch `workflow-only` (`7f97472`). The final commit hash for this file is shown by `git log -1`.
+
+- `c9780a7` — initial source foundation (scaffold)
+- `19ebc19` — Gradle wrapper 8.9
+- `5dfd9e6` — `:core-obd` + `:core-fuel` with unit tests
+- `918cb4c` — `:core-data` Room storage, backup/restore, reports, update parser (also includes `:core-fuel` follow-ups)
+- `2b33de3` — `:app` native UI, telemetry coordinator, service, dialogs, history, backup/reports/update flows, app unit tests
+- `a4c1002` — docs, test-runner alias for `:core-fuel`, CI workflow update
+- Final status commit — see `git log -1`
 
 ## Repository and CI
 
-- Remote: `https://github.com/likith007/volt-autoscan` (public, initially empty).
-- `gh` is authenticated as `likith007` with scopes `repo`, `delete_repo`, `gist`, `read:org` — **without `workflow` scope**. GitHub rejects pushes that add or modify `.github/workflows/*` without that scope. To publish CI, run `gh auth refresh -s workflow` and push the workflow file (or apply it via the GitHub web UI).
-- Workflow definition: `.github/workflows/ci.yml` runs `./gradlew assembleDebug testDebugUnitTest lintDebug assembleRelease` on JDK 17 with the Android SDK.
-- Because the initial commit `f9c5f2e` already contains the workflow path, pushing existing history as-is is rejected by GitHub until the token has `workflow` scope. See the final delivery report for how the remote was populated.
+- Remote: `https://github.com/likith007/volt-autoscan` (public), pushed from local `main`.
+- `gh` is authenticated as `likith007` with scopes `repo`, `delete_repo`, `gist`, `read:org` — **without `workflow` scope**. GitHub rejects pushes that add or modify `.github/workflows/*` without that scope.
+- The finished workflow is present locally at `.github/workflows/ci.yml` (ignored via `.git/info/exclude`) and on local branch `workflow-only`; it runs `./gradlew assembleDebug testDebugUnitTest :core-fuel:test lintDebug assembleRelease` on JDK 17 with the Android SDK and uploads test reports/APKs.
+- To enable CI on GitHub: run `gh auth refresh -s workflow`, then either cherry-pick/restore `.github/workflows/ci.yml` from `workflow-only` (`git checkout workflow-only -- .github/workflows/ci.yml && git commit -m "ci: add Android workflow" && git push`) or paste the file into the GitHub web UI. Until then, CI does not run on GitHub; local verification above is the authoritative result.
 
 ## Known limitations and remaining work
 
