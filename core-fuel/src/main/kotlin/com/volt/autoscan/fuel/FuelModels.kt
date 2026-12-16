@@ -1,0 +1,294 @@
+package com.volt.autoscan.fuel
+
+/** How a fuel number was obtained. Never present an estimate as an ECU measurement. */
+enum class FuelProvenance { ECU_MEASURED, CALCULATED, ESTIMATED, UNAVAILABLE }
+
+enum class Confidence(val label: String) { HIGH("High"), MEDIUM("Medium"), LOW("Low"), NONE("None") }
+
+enum class FuelMethod(val label: String) {
+    ECU_FUEL_RATE("ECU fuel rate (PID 5E)"),
+    MAF("MAF airflow calculation"),
+    SPEED_DENSITY("MAP speed-density estimate"),
+    NONE("Unavailable")
+}
+
+enum class FuelBlend(val label: String, val stoichAfr: Double, val densityKgPerL: Double, val ethanolPercent: Int) {
+    E0("E0 petrol", 14.7, 0.745, 0),
+    E10("E10", 14.1, 0.750, 10),
+    E20("E20", 13.6, 0.755, 20)
+}
+
+enum class LoopStatus { CLOSED_LOOP, OPEN_LOOP, UNKNOWN }
+
+data class FuelAssumptions(
+    val displacementCc: Double = 1197.0,
+    val cylinders: Int = 4,
+    val fuelBlend: FuelBlend = FuelBlend.E10,
+    val afrOverride: Double? = null,
+    val fuelDensityKgPerL: Double? = null,
+    val volumetricEfficiency: Double = 0.82,
+    val fuelPricePerLitre: Double = 0.0,
+    val currencySymbol: String = "₹"
+) {
+    val stoichAfr: Double get() = afrOverride ?: fuelBlend.stoichAfr
+    val fuelDensity: Double get() = fuelDensityKgPerL ?: fuelBlend.densityKgPerL
+}
+
+/** All values are optional. Callers must pass null for unsupported, invalid or stale sensors, never zero as a substitute. */
+data class FuelInputs(
+    val rpm: Double? = null,
+    val speedKph: Double? = null,
+    val mafGps: Double? = null,
+    val mapKpa: Double? = null,
+    val intakeTempC: Double? = null,
+    val fuelRateLph: Double? = null,
+    val measuredLambda: Double? = null,
+    val coolantC: Double? = null,
+    val stftPercent: Double? = null,
+    val ltftPercent: Double? = null,
+    val engineLoadPercent: Double? = null,
+    val absoluteThrottlePercent: Double? = null,
+    val relativeThrottlePercent: Double? = null,
+    val engineRuntimeSec: Double? = null,
+    val loopStatus: LoopStatus = LoopStatus.UNKNOWN,
+    val staleSensorKeys: Set<String> = emptySet()
+)
+
+data class FuelResult(
+    val litresPerHour: Double?,
+    val provenance: FuelProvenance,
+    val confidence: Confidence,
+    val method: FuelMethod,
+    val assumptionsUsed: List<String> = emptyList(),
+    val notes: List<String> = emptyList(),
+    val fuelCut: Boolean = false,
+    val idle: Boolean = false,
+    val stoichAfr: Double? = null,
+    val effectiveAfr: Double? = null,
+    val volumetricEfficiency: Double? = null
+) {
+    val available: Boolean get() = litresPerHour != null && provenance != FuelProvenance.UNAVAILABLE
+    val displayValue: String get() = litresPerHour?.let { java.lang.String.format(java.util.Locale.US, "%.2f", it) } ?: "--"
+}
+
+object FuelCalculator {
+    const val R_DRY_AIR = 287.05
+    const val PETROL_KG_PER_L = 0.745
+
+    /**
+     * Hierarchy: verified ECU fuel rate (PID 5E) > MAF airflow > MAP speed-density > unavailable.
+     * Never fabricates a value when inputs are missing or invalid.
+     */
+    fun calculate(inputs: FuelInputs, assumptions: FuelAssumptions): FuelResult {
+        val base = persistAssumptions(assumptions)
+        // 1. ECU fuel rate. Only use when plausible; if engine speed is known to be zero, a large flow is rejected.
+        val rate = inputs.fuelRateLph
+        if (rate != null && rate in 0.0..200.0 && (inputs.rpm == null || inputs.rpm > 100.0 || rate <= 0.5)) {
+            val idle = inputs.rpm != null && inputs.rpm > 300 && inputs.speedKph != null && inputs.speedKph < 1.0
+            return FuelResult(
+                litresPerHour = rate,
+                provenance = FuelProvenance.ECU_MEASURED,
+                confidence = Confidence.HIGH,
+                method = FuelMethod.ECU_FUEL_RATE,
+                assumptionsUsed = emptyList(),
+                notes = listOf("Direct ECU calculation from PID 0x5E; no fuel trims or AFR assumptions applied."),
+                idle = idle && rate > 0.0,
+                stoichAfr = assumptions.stoichAfr,
+                volumetricEfficiency = assumptions.volumetricEfficiency
+            )
+        }
+
+        val dfco = isDecelerationFuelCut(inputs)
+
+        // 2. MAF-based calculation. Airflow already includes ECU volumetric corrections; never apply fuel trims again.
+        val maf = inputs.mafGps
+        if (maf != null && maf in 0.0..500.0) {
+            if (dfco) return fuelCutResult(FuelMethod.MAF, Confidence.MEDIUM, inputs, assumptions, base)
+            val lambda = validLambda(inputs.measuredLambda)
+            val coldFactor = if (lambda != null) 1.0 else coldStartEnrichment(inputs)
+            val effectiveAfr = (lambda?.times(assumptions.stoichAfr))
+                ?: (assumptions.stoichAfr / coldFactor.coerceAtLeast(0.5))
+            val lph = (maf / effectiveAfr / 1000.0 / assumptions.fuelDensity) * 3600.0
+            if (!lph.isFinite() || lph < 0.0 || lph > 200.0) {
+                return unavailable(assumptions, base, "MAF calculation produced an implausible fuel flow")
+            }
+            val warm = (inputs.coolantC ?: 0.0) >= 60.0 || inputs.loopStatus == LoopStatus.CLOSED_LOOP
+            val confidence = when {
+                lambda != null && inputs.loopStatus != LoopStatus.OPEN_LOOP && warm -> Confidence.HIGH
+                coldFactor > 1.0 || !warm -> Confidence.LOW
+                else -> Confidence.MEDIUM
+            }
+            val used = base + buildList {
+                if (lambda != null) add("Measured lambda × stoichiometric AFR (${fmt(assumptions.stoichAfr)}:1)")
+                else add("Stoichiometric AFR ${fmt(assumptions.stoichAfr)}:1 (${assumptions.fuelBlend.label})")
+                if (coldFactor > 1.0) add("Cold-start/open-loop enrichment ×${fmt(coldFactor)}")
+                add("Fuel density ${fmt(assumptions.fuelDensity)} kg/L")
+            }
+            val notes = buildList {
+                add("Calculated from MAF. Fuel trims are not applied again because measured airflow already reflects ECU corrections.")
+                if (lambda == null) add("No verified lambda signal; fixed AFR assumption used.")
+                if (coldFactor > 1.0) add("Cold-start enrichment estimated; confidence reduced.")
+            }
+            return result(lph, FuelProvenance.CALCULATED, confidence, FuelMethod.MAF, inputs, assumptions, used, notes, false)
+        }
+
+        // 3. MAP speed-density estimate.
+        val map = inputs.mapKpa
+        val iat = inputs.intakeTempC
+        val rpm = inputs.rpm
+        if (map != null && iat != null && rpm != null &&
+            map in 10.0..300.0 && iat in -40.0..150.0 && rpm in 0.0..12000.0 &&
+            assumptions.displacementCc > 0.0 && assumptions.volumetricEfficiency in 0.4..1.2
+        ) {
+            if (dfco) return fuelCutResult(FuelMethod.SPEED_DENSITY, Confidence.MEDIUM, inputs, assumptions, base)
+            if (rpm == 0.0) {
+                // Engine not rotating, no airflow. This is still an estimate, not a measurement.
+                return result(0.0, FuelProvenance.ESTIMATED, Confidence.MEDIUM, FuelMethod.SPEED_DENSITY, inputs, assumptions,
+                    base + "Engine speed 0 rpm: zero estimated fuel flow", listOf("Throttle/ignition state not verified; zero is physically expected at 0 rpm."), false)
+            }
+            val lambda = validLambda(inputs.measuredLambda)
+            val coldFactor = if (lambda != null) 1.0 else coldStartEnrichment(inputs)
+            val totalTrim = if (lambda == null && inputs.loopStatus == LoopStatus.CLOSED_LOOP) {
+                val stft = inputs.stftPercent ?: 0.0
+                val ltft = inputs.ltftPercent ?: 0.0
+                (stft + ltft).coerceIn(-25.0, 25.0)
+            } else 0.0
+            val trimFactor = 1.0 + totalTrim / 100.0
+            val effectiveAfr = (lambda?.times(assumptions.stoichAfr)) ?: assumptions.stoichAfr
+            val kelvin = iat + 273.15
+            val airDensityKgM3 = (map * 1000.0) / (R_DRY_AIR * kelvin)
+            val volumeM3PerSec = (assumptions.displacementCc / 1000.0 / 1000.0) * (rpm / 2.0 / 60.0) * assumptions.volumetricEfficiency
+            val airKgPerSec = airDensityKgM3 * volumeM3PerSec
+            val fuelLph = (airKgPerSec * coldFactor * trimFactor / effectiveAfr / assumptions.fuelDensity) * 3600.0
+            if (!fuelLph.isFinite() || fuelLph < 0.0 || fuelLph > 200.0) {
+                return unavailable(assumptions, base, "Speed-density calculation produced an implausible fuel flow")
+            }
+            val warm = (inputs.coolantC ?: 0.0) >= 60.0 && inputs.loopStatus == LoopStatus.CLOSED_LOOP
+            val haveTrim = inputs.stftPercent != null || inputs.ltftPercent != null
+            val confidence = when {
+                lambda == null && coldFactor > 1.0 -> Confidence.LOW
+                warm && (lambda != null || haveTrim) && totalTrim == 0.0 -> Confidence.MEDIUM
+                else -> Confidence.LOW
+            }
+            val used = base + buildList {
+                add("Volumetric efficiency ${(assumptions.volumetricEfficiency * 100).toInt()}%")
+                if (lambda != null) add("Measured lambda × stoichiometric AFR (${fmt(assumptions.stoichAfr)}:1)")
+                else add("Stoichiometric AFR ${fmt(assumptions.stoichAfr)}:1 (${assumptions.fuelBlend.label})")
+                if (coldFactor > 1.0) add("Cold-start/open-loop enrichment ×${fmt(coldFactor)}")
+                if (totalTrim != 0.0) add("Closed-loop fuel trim correction ${fmt(totalTrim)}% (applied once to estimated airflow)")
+                add("Fuel density ${fmt(assumptions.fuelDensity)} kg/L")
+            }
+            val notes = buildList {
+                add("Speed-density estimate from MAP, intake air temperature, RPM and displacement.")
+                if (lambda == null) add("No verified lambda signal; fixed AFR assumption used.")
+                if (totalTrim != 0.0) add("Fuel trims correct estimated airflow; they are never combined with MAF or ECU fuel-rate data.")
+                if (inputs.loopStatus == LoopStatus.OPEN_LOOP) add("Open-loop operation; fuel trim correction is not applied.")
+            }
+            return result(fuelLph, FuelProvenance.ESTIMATED, confidence, FuelMethod.SPEED_DENSITY, inputs, assumptions, used, notes, false)
+        }
+
+        return unavailable(assumptions, base, missingReason(inputs, assumptions))
+    }
+
+    /** Fuel cut is only inferred under conservative warm, closed-throttle, moving conditions. */
+    fun isDecelerationFuelCut(inputs: FuelInputs): Boolean {
+        val rpm = inputs.rpm ?: return false
+        val speed = inputs.speedKph ?: return false
+        if (rpm < 1100.0 || speed < 20.0) return false
+        if (inputs.coolantC != null && inputs.coolantC < 50.0) return false
+        val rel = inputs.relativeThrottlePercent
+        val abs = inputs.absoluteThrottlePercent
+        val load = inputs.engineLoadPercent
+        return if (rel != null) {
+            rel <= 2.0 && (load == null || load <= 8.0)
+        } else {
+            load != null && load <= 5.0 && (abs == null || abs <= 5.0)
+        }
+    }
+
+    /** Cold-start enrichment factor; closed loop with a lambda signal does not use it. */
+    fun coldStartEnrichment(inputs: FuelInputs): Double {
+        if (inputs.loopStatus == LoopStatus.CLOSED_LOOP) return 1.0
+        val coolant = inputs.coolantC ?: return 1.0
+        if (coolant >= 50.0) return 1.0
+        val severity = ((50.0 - coolant) / 50.0).coerceIn(0.0, 1.0)
+        return 1.0 + 0.25 * severity
+    }
+
+    fun validLambda(lambda: Double?): Double? = lambda?.takeIf { it in 0.65..1.50 }
+
+    /** Returns null when stationary or when fuel flow is missing/non-positive; never infinity. */
+    fun kmPerLitre(speedKph: Double?, litresPerHour: Double?): Double? {
+        if (speedKph == null || litresPerHour == null) return null
+        if (speedKph < 1.0 || litresPerHour <= 0.0) return null
+        return (speedKph / litresPerHour).takeIf { it.isFinite() && it in 0.0..200.0 }
+    }
+
+    fun lPer100Km(speedKph: Double?, litresPerHour: Double?): Double? =
+        kmPerLitre(speedKph, litresPerHour)?.takeIf { it > 0.0 }?.let { 100.0 / it }
+
+    fun rangeNote(inputs: FuelInputs, assumptions: FuelAssumptions): String =
+        "Expected ranges: MAP 10–300 kPa, IAT -40–150 °C, RPM 0–12000, MAF 0–500 g/s, VE 40–120%, AFR > 0."
+
+    private fun missingReason(inputs: FuelInputs, a: FuelAssumptions): String {
+        if (inputs.mafGps != null && inputs.mafGps !in 0.0..500.0) return "MAF reading is outside the valid range (0–500 g/s)"
+        if (inputs.fuelRateLph != null && inputs.fuelRateLph !in 0.0..200.0) return "ECU fuel-rate reading is outside the valid range"
+        return "Insufficient reliable inputs for ECU fuel rate, MAF or speed-density calculation"
+    }
+
+    private fun fuelCutResult(method: FuelMethod, confidence: Confidence, inputs: FuelInputs, a: FuelAssumptions, base: List<String>): FuelResult {
+        val used = base + listOf("Deceleration fuel cut inferred: speed ≥ 20 km/h, RPM ≥ 1100, closed throttle and low load")
+        val notes = listOf(
+            "Fuel cut is inferred from ECU speed, RPM, throttle and load signals, not directly reported by the ECU.",
+            "Displayed as 0.0 L/h. Actual cut-off behaviour varies by vehicle calibration."
+        )
+        return result(0.0, FuelProvenance.ESTIMATED, confidence, method, inputs, a, used, notes, true)
+    }
+
+    private fun result(lph: Double, prov: FuelProvenance, conf: Confidence, method: FuelMethod, inputs: FuelInputs, a: FuelAssumptions, used: List<String>, notes: List<String>, fuelCut: Boolean): FuelResult {
+        val idle = !fuelCut && inputs.rpm != null && inputs.rpm > 300.0 && inputs.speedKph != null && inputs.speedKph < 1.0
+        val stale = if (inputs.staleSensorKeys.isNotEmpty()) notes + ("Stale/ignored sensors: " + inputs.staleSensorKeys.sorted().joinToString(", ")) else notes
+        return FuelResult(
+            litresPerHour = lph, provenance = prov, confidence = if (inputs.staleSensorKeys.isEmpty()) conf else downgrade(conf),
+            method = method, assumptionsUsed = used, notes = stale, fuelCut = fuelCut, idle = idle,
+            stoichAfr = a.stoichAfr, effectiveAfr = null, volumetricEfficiency = a.volumetricEfficiency
+        )
+    }
+
+    private fun unavailable(a: FuelAssumptions, base: List<String>, reason: String): FuelResult = FuelResult(
+        litresPerHour = null, provenance = FuelProvenance.UNAVAILABLE, confidence = Confidence.NONE, method = FuelMethod.NONE,
+        assumptionsUsed = base, notes = listOf(reason), stoichAfr = a.stoichAfr, volumetricEfficiency = a.volumetricEfficiency
+    )
+
+    private fun persistAssumptions(a: FuelAssumptions): List<String> {
+        val out = mutableListOf<String>()
+        if (a.afrOverride != null) out += "Custom AFR override ${fmt(a.afrOverride)}:1"
+        if (a.fuelDensityKgPerL != null) out += "Custom fuel density ${fmt(a.fuelDensityKgPerL)} kg/L"
+        if (a.displacementCc > 0) out += "Displacement ${fmt(a.displacementCc)} cc, ${a.cylinders} cylinders, four-stroke"
+        return out
+    }
+
+    private fun downgrade(c: Confidence): Confidence = when (c) {
+        Confidence.HIGH -> Confidence.MEDIUM
+        Confidence.MEDIUM -> Confidence.LOW
+        else -> Confidence.LOW
+    }
+
+    private fun fmt(v: Double): String = java.lang.String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+}
+
+/** Presentation-only exponential smoothing. Never feed this back into trip accumulation, alerts or stored data. */
+class DisplaySmoother(private val alpha: Double = 0.25, private val maxGapMs: Long = 2500L) {
+    private var value: Double? = null
+    private var lastMs: Long = 0L
+
+    fun push(raw: Double?, nowMs: Long): Double? {
+        if (raw == null || !raw.isFinite()) { value = null; lastMs = 0L; return null }
+        val previous = value
+        value = if (previous == null || nowMs - lastMs > maxGapMs || nowMs < lastMs) raw else alpha * raw + (1.0 - alpha) * previous
+        lastMs = nowMs
+        return value
+    }
+
+    fun reset() { value = null; lastMs = 0L }
+}
