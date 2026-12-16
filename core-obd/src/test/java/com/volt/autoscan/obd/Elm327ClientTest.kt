@@ -1,0 +1,161 @@
+package com.volt.autoscan.obd
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Elm327ClientTest {
+    private fun validAdapterHandler(
+        bitmap: String = "41 00 BE 3F A8 13",
+        onPid: (Int) -> FakeObdTransport.FakeResponse = { FakeObdTransport.FakeResponse("NO DATA") },
+    ): (String) -> FakeObdTransport.FakeResponse = { cmd ->
+        val r = when (cmd) {
+            "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
+            "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+            "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
+            "0100" -> FakeObdTransport.FakeResponse(bitmap)
+            "ATDPN" -> FakeObdTransport.FakeResponse("A6")
+            else -> if (cmd.startsWith("01") && cmd.length == 4) {
+                cmd.substring(2).toIntOrNull(16)?.let(onPid) ?: FakeObdTransport.FakeResponse("?")
+            } else FakeObdTransport.FakeResponse("?")
+        }
+        r
+    }
+
+    @Test fun parserNormalisesEchoAndClassifiesErrors() {
+        assertEquals("41 0C 1A F8", ElmParser.normalize("SEARCHING...\r010C\r41 0C 1A F8\r\r", "010C"))
+        assertEquals(ElmStatus.UNSUPPORTED_COMMAND, ElmParser.classify("0100", "0100\r?\r"))
+        assertEquals(ElmStatus.NO_DATA, ElmParser.classify("010C", "NO DATA\r"))
+        assertEquals(ElmStatus.UNABLE_TO_CONNECT, ElmParser.classify("0100", "UNABLE TO CONNECT\r"))
+        assertEquals(ElmStatus.ADAPTER_ERROR, ElmParser.classify("010C", "CAN ERROR\r"))
+        assertEquals(ElmStatus.STOPPED, ElmParser.classify("010C", "STOPPED\r"))
+        assertEquals(ElmStatus.MALFORMED, ElmParser.classify("010C", "41 0D 10\r"))
+        assertEquals(ElmStatus.OK, ElmParser.classify("ATE0", "OK\r"))
+        assertEquals(ElmStatus.OK, ElmParser.classify("ATZ", "ELM327 v1.5\r"))
+    }
+
+    @Test fun initializeToleratesUnsupportedOptionalCommandsAndVerifiesEcu() = runTest {
+        val transport = FakeObdTransport(handler = validAdapterHandler())
+        transport.open()
+        val info = Elm327Client(transport).initialize()
+        assertTrue(info.ecuVerified)
+        assertEquals("ELM327 v2.1", info.identity)
+        assertEquals("6", info.protocolCode)
+        assertTrue(info.protocolDescription.contains("ISO 15765-4"))
+        assertTrue(info.supportedInitCommands.contains("ATE0"))
+        assertEquals(ElmStatus.OK, ElmParser.classify("0100", info.initialPidBitmapResponse))
+        assertTrue(transport.sentCommands.contains("ATZ"))
+    }
+
+    @Test fun cloneAdapterWithoutOptionalAtCommandsStillInitialises() = runTest {
+        val transport = FakeObdTransport { cmd ->
+            when (cmd) {
+                "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
+                "ATI" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
+                else -> if (cmd == "0100") FakeObdTransport.FakeResponse("41 00 00 18 00 00")
+                else FakeObdTransport.FakeResponse("?")
+            }
+        }
+        transport.open()
+        val info = Elm327Client(transport).initialize()
+        assertTrue(info.ecuVerified)
+        assertTrue(info.unsupportedInitCommands.contains("ATE0"))
+        assertTrue(info.unsupportedInitCommands.contains("ATDPN"))
+        assertEquals("ELM327 v1.5", info.identity)
+    }
+
+    @Test fun initializationFailuresAreClassified() = runTest {
+        val silent = FakeObdTransport { FakeObdTransport.FakeResponse("", timedOut = true) }
+        silent.open()
+        val e1 = runCatching { Elm327Client(silent).initialize() }.exceptionOrNull() as ObdException
+        assertEquals(ObdErrorType.ADAPTER_INIT_FAILED, e1.error.type)
+
+        val unable = FakeObdTransport { cmd ->
+            when (cmd) {
+                "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATI" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
+                "ATDPN" -> FakeObdTransport.FakeResponse("?")
+                else -> FakeObdTransport.FakeResponse("UNABLE TO CONNECT")
+            }
+        }
+        unable.open()
+        val e2 = runCatching { Elm327Client(unable).initialize() }.exceptionOrNull() as ObdException
+        assertEquals(ObdErrorType.ECU_COMMUNICATION_FAILED, e2.error.type)
+
+        val badBitmap = FakeObdTransport(handler = validAdapterHandler(bitmap = "41 00 00"))
+        badBitmap.open()
+        val e3 = runCatching { Elm327Client(badBitmap).initialize() }.exceptionOrNull() as ObdException
+        assertEquals(ObdErrorType.INVALID_RESPONSE, e3.error.type)
+    }
+
+    @Test fun retriesTimedOutCommandThenSucceeds() = runTest {
+        var calls = 0
+        val transport = FakeObdTransport { cmd ->
+            if (cmd == "010C") {
+                calls++
+                if (calls == 1) FakeObdTransport.FakeResponse("", timedOut = true)
+                else FakeObdTransport.FakeResponse("41 0C 1A F8")
+            } else FakeObdTransport.FakeResponse("NO DATA")
+        }
+        transport.open()
+        val client = Elm327Client(transport)
+        val q = client.queryPid(0x0C, timeoutMs = 2000, retries = 1)
+        assertEquals(ElmStatus.OK, q.outcome.status)
+        assertEquals(2, q.outcome.attempts)
+        assertEquals(1726.0, q.measurement!!.value!!, 0.001)
+        assertEquals(Reliability.WORKING, q.measurement!!.reliability)
+    }
+
+    @Test fun noDataAndMalformedResponsesDoNotFabricateMeasurements() = runTest {
+        val transport = FakeObdTransport { cmd ->
+            when (cmd) {
+                "010C" -> FakeObdTransport.FakeResponse("NO DATA")
+                "010D" -> FakeObdTransport.FakeResponse("41 0E 10")
+                "0105" -> FakeObdTransport.FakeResponse("41 05 7B")
+                else -> FakeObdTransport.FakeResponse("?")
+            }
+        }
+        transport.open()
+        val client = Elm327Client(transport)
+        val noData = client.queryPid(0x0C)
+        assertEquals(ElmStatus.NO_DATA, noData.outcome.status)
+        assertNull(noData.measurement)
+        // A reply for another PID is malformed, never accepted as data for the requested PID.
+        val malformed = client.queryPid(0x0D)
+        assertNull(malformed.measurement)
+        assertEquals(ElmStatus.MALFORMED, malformed.outcome.status)
+        val good = client.queryPid(0x05, retries = 0)
+        assertEquals(83.0, good.measurement!!.value!!, 0.001)
+        val unsupported = client.execute("0199", retries = 0)
+        assertEquals(ElmStatus.UNSUPPORTED_COMMAND, unsupported.status)
+    }
+
+    @Test fun eofRaisesDisconnectedAndClosesTransport() = runTest {
+        val transport = FakeObdTransport { FakeObdTransport.FakeResponse("", eof = true) }
+        transport.open()
+        val e = runCatching { Elm327Client(transport).execute("010C") }.exceptionOrNull() as ObdException
+        assertEquals(ObdErrorType.DISCONNECTED, e.error.type)
+        assertFalse(transport.isOpen)
+        assertTrue(transport.closeCount >= 1)
+    }
+
+    @Test fun closedTransportThrowsBeforeWriting() = runTest {
+        val transport = FakeObdTransport()
+        val e = runCatching { Elm327Client(transport).execute("010C") }.exceptionOrNull() as ObdException
+        assertEquals(ObdErrorType.DISCONNECTED, e.error.type)
+        assertTrue(transport.sentCommands.isEmpty())
+    }
+
+    @Test fun protocolCodeParserHandlesPrefixesAndDescriptions() {
+        assertEquals("6", Elm327Client.parseProtocolCode("A6"))
+        assertEquals("3", Elm327Client.parseProtocolCode("A3"))
+        assertNull(Elm327Client.parseProtocolCode(""))
+        assertTrue(Elm327Client.protocolDescription("3").contains("ISO 9141-2"))
+        assertTrue(Elm327Client.protocolDescription("Z").contains("Unknown"))
+    }
+}

@@ -13,9 +13,10 @@ enum class FuelMethod(val label: String) {
 }
 
 enum class FuelBlend(val label: String, val stoichAfr: Double, val densityKgPerL: Double, val ethanolPercent: Int) {
+    // Density is a linear petrol (0.745 kg/L) / ethanol (0.789 kg/L) blend by volume.
     E0("E0 petrol", 14.7, 0.745, 0),
-    E10("E10", 14.1, 0.750, 10),
-    E20("E20", 13.6, 0.755, 20)
+    E10("E10", 14.1, 0.7494, 10),
+    E20("E20", 13.6, 0.7538, 20)
 }
 
 enum class LoopStatus { CLOSED_LOOP, OPEN_LOOP, UNKNOWN }
@@ -27,11 +28,14 @@ data class FuelAssumptions(
     val afrOverride: Double? = null,
     val fuelDensityKgPerL: Double? = null,
     val volumetricEfficiency: Double = 0.82,
+    /** Multiplicative consumption calibration for calculated/estimated methods only (never ECU PID 5E). 1.0 = uncalibrated. */
+    val calibrationFactor: Double = 1.0,
     val fuelPricePerLitre: Double = 0.0,
     val currencySymbol: String = "₹"
 ) {
     val stoichAfr: Double get() = afrOverride ?: fuelBlend.stoichAfr
     val fuelDensity: Double get() = fuelDensityKgPerL ?: fuelBlend.densityKgPerL
+    val effectiveCalibration: Double get() = calibrationFactor.takeIf { it.isFinite() && it in 0.5..1.5 } ?: 1.0
 }
 
 /** All values are optional. Callers must pass null for unsupported, invalid or stale sensors, never zero as a substitute. */
@@ -108,7 +112,7 @@ object FuelCalculator {
             val coldFactor = if (lambda != null) 1.0 else coldStartEnrichment(inputs)
             val effectiveAfr = (lambda?.times(assumptions.stoichAfr))
                 ?: (assumptions.stoichAfr / coldFactor.coerceAtLeast(0.5))
-            val lph = (maf / effectiveAfr / 1000.0 / assumptions.fuelDensity) * 3600.0
+            val lph = (maf / effectiveAfr / 1000.0 / assumptions.fuelDensity) * 3600.0 * assumptions.effectiveCalibration
             if (!lph.isFinite() || lph < 0.0 || lph > 200.0) {
                 return unavailable(assumptions, base, "MAF calculation produced an implausible fuel flow")
             }
@@ -159,7 +163,7 @@ object FuelCalculator {
             val airDensityKgM3 = (map * 1000.0) / (R_DRY_AIR * kelvin)
             val volumeM3PerSec = (assumptions.displacementCc / 1000.0 / 1000.0) * (rpm / 2.0 / 60.0) * assumptions.volumetricEfficiency
             val airKgPerSec = airDensityKgM3 * volumeM3PerSec
-            val fuelLph = (airKgPerSec * coldFactor * trimFactor / effectiveAfr / assumptions.fuelDensity) * 3600.0
+            val fuelLph = (airKgPerSec * coldFactor * trimFactor / effectiveAfr / assumptions.fuelDensity) * 3600.0 * assumptions.effectiveCalibration
             if (!fuelLph.isFinite() || fuelLph < 0.0 || fuelLph > 200.0) {
                 return unavailable(assumptions, base, "Speed-density calculation produced an implausible fuel flow")
             }
@@ -265,6 +269,7 @@ object FuelCalculator {
         if (a.afrOverride != null) out += "Custom AFR override ${fmt(a.afrOverride)}:1"
         if (a.fuelDensityKgPerL != null) out += "Custom fuel density ${fmt(a.fuelDensityKgPerL)} kg/L"
         if (a.displacementCc > 0) out += "Displacement ${fmt(a.displacementCc)} cc, ${a.cylinders} cylinders, four-stroke"
+        if (a.effectiveCalibration != 1.0) out += "Consumption calibration ×${fmt(a.effectiveCalibration)} (calculated/estimated methods only; not applied to ECU PID 5E)"
         return out
     }
 
