@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">VOLT AutoScan</string>
+    <string name="app_tagline">Scan · Monitor · Diagnose · Protect</string>
+    <string name="nav_drive">DRIVE</string>
+    <string name="nav_engine">ENGINE</string>
+    <string name="nav_advanced">ADVANCED</string>
+    <string name="nav_history">HISTORY</string>
+    <string name="nav_quick">QUICK</string>
+    <string name="nav_mode">MODE</string>
+    <string name="gauge_unit">L/h</string>
+    <string name="quick_title">Quick actions</string>
+    <string name="quick_subtitle">Parked-only actions need a fresh 0–5 km/h speed reading.</string>
+    <string name="close">Close</string>
+    <string name="value_placeholder">--</string>
+</resources>

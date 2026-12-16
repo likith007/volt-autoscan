@@ -1,0 +1,304 @@
+package com.volt.autoscan.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.core.view.WindowCompat
+import com.volt.autoscan.theme.VoltPalette
+import java.util.Locale
+
+/** Density helpers available throughout the ui package. */
+fun Context.dp(value: Number): Float = value.toFloat() * resources.displayMetrics.density
+fun Context.dpInt(value: Number): Int = dp(value).toInt()
+
+/** Colour, typography and layout helpers shared by programmatic UI and custom Canvas views. */
+object Ui {
+
+    fun rounded(color: Int, radiusPx: Float, strokeColor: Int? = null, strokePx: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = radiusPx
+            if (strokeColor != null && strokePx > 0) setStroke(strokePx, strokeColor)
+        }
+
+    fun circle(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+    }
+
+    fun text(context: Context, palette: VoltPalette, value: String = "", sizeSp: Float = 14f, color: Int = palette.textPrimary, bold: Boolean = false): TextView =
+        TextView(context).apply {
+            text = value
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextColor(color)
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+    fun spacer(context: Context, heightDp: Int): View = View(context).apply {
+        layoutParams = LinearLayout.LayoutParams(1, context.dpInt(heightDp))
+    }
+
+    fun sectionTitle(context: Context, palette: VoltPalette, title: String): TextView =
+        text(context, palette, title.uppercase(Locale.US), 11f, palette.accent, bold = true).apply {
+            letterSpacing = 0.1f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpInt(14)
+                bottomMargin = context.dpInt(4)
+            }
+        }
+
+    fun body(context: Context, palette: VoltPalette, value: String, sizeSp: Float = 13f, color: Int = palette.textPrimary): TextView =
+        text(context, palette, value, sizeSp, color).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpInt(2)
+            }
+            setLineSpacing(0f, 1.15f)
+        }
+
+    fun editText(context: Context, palette: VoltPalette, value: String = "", hint: String = "", numeric: Boolean = false, decimal: Boolean = false): EditText =
+        EditText(context).apply {
+            setText(value)
+            this.hint = hint
+            setHintTextColor(palette.textSecondary)
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
+            setPadding(context.dpInt(12), context.dpInt(10), context.dpInt(12), context.dpInt(10))
+            inputType = when {
+                decimal -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                numeric -> InputType.TYPE_CLASS_NUMBER
+                else -> InputType.TYPE_CLASS_TEXT
+            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpInt(4)
+            }
+        }
+
+    fun checkBox(context: Context, palette: VoltPalette, label: String, checked: Boolean): CheckBox =
+        CheckBox(context).apply {
+            text = label
+            isChecked = checked
+            setTextColor(palette.textPrimary)
+            buttonTintList = ColorStateList.valueOf(palette.accent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+
+    fun button(context: Context, palette: VoltPalette, label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit): Button =
+        Button(context).apply {
+            text = label
+            isAllCaps = false
+            isEnabled = enabled
+            alpha = if (enabled) 1f else 0.42f
+            setTextColor(if (primary) palette.background else palette.accent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = if (primary) rounded(palette.accent, context.dp(12f)) else rounded(palette.accentSoft, context.dp(12f))
+            stateListAnimator = null
+            minHeight = context.dpInt(40)
+            minimumHeight = context.dpInt(40)
+            setPadding(context.dpInt(14), context.dpInt(6), context.dpInt(14), context.dpInt(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = context.dpInt(6)
+                topMargin = context.dpInt(6)
+            }
+            setOnClickListener { onClick() }
+        }
+
+    /** Full-width action button for panels and drawers. */
+    fun wideButton(context: Context, palette: VoltPalette, label: String, primary: Boolean = false, onClick: () -> Unit): Button =
+        button(context, palette, label, primary, true, onClick).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpInt(8)
+            }
+        }
+
+    fun spinner(context: Context, palette: VoltPalette, items: List<String>, selectedIndex: Int, enabled: Boolean = true): Spinner =
+        Spinner(context).apply {
+            adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, items) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val v = (convertView as? TextView ?: TextView(context).apply {
+                        setPadding(context.dpInt(12), context.dpInt(10), context.dpInt(12), context.dpInt(10))
+                    })
+                    v.text = getItem(position) ?: ""
+                    v.setTextColor(palette.textPrimary)
+                    v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    return v
+                }
+
+                override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val v = (convertView as? TextView ?: TextView(context).apply {
+                        setPadding(context.dpInt(14), context.dpInt(12), context.dpInt(14), context.dpInt(12))
+                        setBackgroundColor(palette.surface)
+                    })
+                    v.text = getItem(position) ?: ""
+                    v.setTextColor(palette.textPrimary)
+                    v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    return v
+                }
+            }
+            setSelection(selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
+            isEnabled = enabled
+            alpha = if (enabled) 1f else 0.5f
+            background = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpInt(4)
+            }
+        }
+
+    fun card(context: Context, palette: VoltPalette): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(palette.surface, context.dp(16f), palette.outline, context.dpInt(1))
+            setPadding(context.dpInt(14), context.dpInt(12), context.dpInt(14), context.dpInt(12))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpInt(10)
+            }
+        }
+
+    fun applyWindow(window: Window, palette: VoltPalette) {
+        window.statusBarColor = palette.background
+        window.navigationBarColor = palette.background
+        window.decorView.setBackgroundColor(palette.background)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = palette.isLight
+        controller.isAppearanceLightNavigationBars = palette.isLight
+    }
+
+    fun formatTime(ms: Long): String {
+        val fmt = java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
+        return fmt.format(java.util.Date(ms))
+    }
+
+    fun formatDate(ms: Long): String {
+        val fmt = java.text.SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+        return fmt.format(java.util.Date(ms))
+    }
+
+    fun formatTimeOnly(ms: Long): String {
+        val fmt = java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
+        return fmt.format(java.util.Date(ms))
+    }
+}
+
+data class DialogAction(
+    val label: String,
+    val primary: Boolean = false,
+    val enabled: Boolean = true,
+    val dismissFirst: Boolean = true,
+    val onClick: () -> Unit = {},
+)
+
+/**
+ * Palette-aware dialog helper built on AlertDialog with a custom rounded surface so text stays
+ * readable in DAY, NIGHT and STEALTH modes without relying on theme defaults.
+ */
+class DialogHost(private val activity: Activity) {
+    fun show(
+        palette: VoltPalette,
+        title: String,
+        wide: Boolean = false,
+        cancelable: Boolean = true,
+        actions: List<DialogAction> = emptyList(),
+        onDismiss: (() -> Unit)? = null,
+        build: (LinearLayout) -> Unit,
+    ): AlertDialog {
+        val ctx = activity
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpInt(20), ctx.dpInt(18), ctx.dpInt(20), ctx.dpInt(14))
+            background = Ui.rounded(palette.surface, ctx.dp(18f), palette.outline, ctx.dpInt(1))
+        }
+        val titleView = Ui.text(ctx, palette, title, 18f, palette.textPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        content.addView(titleView)
+        content.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, ctx.dpInt(8)) })
+        build(content)
+        if (actions.isNotEmpty()) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ctx.dpInt(8)
+                }
+            }
+            val dialogRef = arrayOfNulls<AlertDialog>(1)
+            for (a in actions) {
+                row.addView(Ui.button(ctx, palette, a.label, a.primary, a.enabled) {
+                    if (a.dismissFirst) dialogRef[0]?.dismiss()
+                    a.onClick()
+                })
+            }
+            // Put primary action last (right-most) for natural reading order.
+            content.addView(row)
+            val scroll = ScrollView(ctx).apply {
+                isFillViewport = false
+                addView(content)
+            }
+            val dialog = AlertDialog.Builder(ctx).setView(scroll).setCancelable(cancelable).create()
+            dialogRef[0] = dialog
+            dialog.setOnDismissListener { onDismiss?.invoke() }
+            dialog.show()
+            dialog.window?.let { w ->
+                w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+                val dm = ctx.resources.displayMetrics
+                val width = minOf((dm.widthPixels * (if (wide) 0.92f else 0.88f)).toInt(), ctx.dpInt(760))
+                w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
+                scroll.post {
+                    val maxH = (dm.heightPixels * 0.88f).toInt()
+                    if (scroll.height > maxH) {
+                        scroll.layoutParams = scroll.layoutParams.apply { height = maxH }
+                    }
+                }
+            }
+            return dialog
+        }
+        val scroll = ScrollView(ctx).apply { addView(content) }
+        val dialog = AlertDialog.Builder(ctx).setView(scroll).setCancelable(cancelable).create()
+        dialog.setOnDismissListener { onDismiss?.invoke() }
+        dialog.show()
+        dialog.window?.let { w ->
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            val dm = ctx.resources.displayMetrics
+            val width = minOf((dm.widthPixels * (if (wide) 0.92f else 0.88f)).toInt(), ctx.dpInt(760))
+            w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
+            scroll.post {
+                val maxH = (dm.heightPixels * 0.88f).toInt()
+                if (scroll.height > maxH) {
+                    scroll.layoutParams = scroll.layoutParams.apply { height = maxH }
+                }
+            }
+        }
+        return dialog
+    }
+
+    fun message(
+        palette: VoltPalette,
+        title: String,
+        message: String,
+        actions: List<DialogAction> = emptyList(),
+    ): AlertDialog = show(palette, title, actions = actions) { c ->
+        c.addView(Ui.body(activity, palette, message, 14f, palette.textSecondary))
+    }
+
+    fun closeDialogs() { /* dialogs are owned by callers; placeholder for symmetry */ }
+}
