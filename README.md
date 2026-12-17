@@ -155,6 +155,8 @@ See [docs/SIGNING.md](docs/SIGNING.md) and [docs/RELEASE.md](docs/RELEASE.md).
 
 The CI workflow is maintained at `.github/workflows/android-ci.yml` and runs JDK 17, Android SDK setup, Gradle cache, `./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease`, optional release signing from GitHub Actions secrets (`VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`), and uploads test/lint reports and APKs. In this environment the authenticated GitHub token lacks `workflow` scope, so the workflow file could not be pushed; see [docs/RELEASE.md](docs/RELEASE.md) for the exact remote status and how to enable it.
 
+GitHub Release: [v1.0.1 pre-release](https://github.com/likith007/volt-autoscan/releases/tag/v1.0.1) — debug-signed debug APK, a testing-only release copy signed with the Android debug key (`VOLT-AutoScan-1.0.1-release-debug-signed.apk`), and SHA-256 checksums. No production-signed release exists because no release keystore/secrets are configured; the unsigned Gradle release APK is not uploaded as an installable asset. The debug-key-signed release copy uses the production app ID `com.volt.autoscan`, so switching to a future production-signed release will require uninstalling it first (back up data).
+
 ## Tests
 
 168 JVM unit tests: `:core-obd` 47, `:core-fuel` 71, `:core-data` 25, `:app` 25. All pass with 0 failures/errors/skipped; Lint reports 0 issues. See [docs/TESTING.md](docs/TESTING.md) and [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).

@@ -20,6 +20,7 @@ Updated: 2026-12-17
 | K2501 Bluetooth Classic pairing | **BLOCKED by ROM firmware** (stripped/broken AOSP stack, vendor proprietary daemon) |
 | GitHub push of 1.0.1 code/docs | See “Repository and CI” below |
 | Release signing | **NOT CONFIGURED — no production keystore; release APK unsigned** |
+| GitHub Release | **Pre-release v1.0.1 published** (debug-signed testing APK); production-signed release pending |
 
 ## Final local verification (this environment)
 
@@ -76,7 +77,9 @@ Baseline before the 1.0.1 repair/branding pass (pushed to `origin/main`):
 ## Repository and CI
 
 - Remote: `https://github.com/likith007/volt-autoscan` (public), branch `main`.
-- Prior baseline `889c9d8` is on `origin/main`. The 1.0.1 commits `f658ae9` (core-obd), `7c64e83` (core-fuel), `d3d3614` (core-data), `f745fab` (app), `5ba16a3` (build) and `f3dc8ed` (docs) were pushed to `origin/main` on 2026-12-17. No GitHub Actions runs and no GitHub Releases exist.
+- Prior baseline `889c9d8` is on `origin/main`. The 1.0.1 commits `f658ae9` (core-obd), `7c64e83` (core-fuel), `d3d3614` (core-data), `f745fab` (app), `5ba16a3` (build) and `f3dc8ed` (docs) were pushed to `origin/main` on 2026-12-17 (followed by status docs commits).
+- GitHub Releases: pre-release **v1.0.1** published at https://github.com/likith007/volt-autoscan/releases/tag/v1.0.1 with `VOLT-AutoScan-1.0.1-debug.apk`, `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (testing-only debug-key-signed release copy) and `SHA256SUMS-1.0.1.txt`. A production-signed release remains pending (no production keystore/secrets; the unsigned release APK is not attached).
+- No GitHub Actions runs exist (`gh run list` empty).
 - `gh` is authenticated as `likith007` with scopes `repo`, `delete_repo`, `gist`, `read:org` — **without `workflow` scope**. GitHub rejects pushes that add or modify `.github/workflows/*`.
 - The finished 1.0.1 workflow is kept locally at `.github/workflows/android-ci.yml` (JDK 17 Temurin, Android SDK setup, Gradle cache, clean build/tests/lint/release APKs, test/lint/APK artifacts, optional release-signing secrets). It is not pushed.
 - To enable CI on GitHub: run `gh auth refresh -s workflow`, then add/push `.github/workflows/android-ci.yml` (or paste it via the GitHub web UI). Until then CI does not run on GitHub; local verification is authoritative.
@@ -87,7 +90,7 @@ Baseline before the 1.0.1 repair/branding pass (pushed to `origin/main`):
 2. **K2501 Bluetooth** — blocked by the head-unit ROM's stripped standard Bluetooth stack; not fixable in the app without out-of-scope system patching or proprietary vendor integration. Use a working-BT phone or fixed firmware.
 3. **Fuel calibration** — default i20 profile (E10, VE 82%, calibration 1.0) is an explicit assumption; calibrate against at least two full-tank refuels on the vehicle.
 4. **Background operation is best-effort** — foreground service may be stopped by OEM battery managers; disclosed in UI.
-5. **Release signing** — no `~/keystores/volt-autoscan.jks` and no production signing secrets; release APK is unsigned. Follow `docs/SIGNING.md`.
+5. **Release signing** — no `~/keystores/volt-autoscan.jks` and no production signing secrets; the Gradle release APK is unsigned. The GitHub pre-release includes only debug-key-signed testing copies (the `.debug` APK and a `com.volt.autoscan` release copy signed with the Android debug key), not a production-signed release. Follow `docs/SIGNING.md` for production signing.
 6. **CI on GitHub** — workflow file not pushed due missing `workflow` scope (see above).
 7. **Instrumentation tests / full SAF-restore cycle** — JVM tests and K2501 UI dialogs pass, but instrumented UI tests, end-to-end encrypted backup save/restore on device, share sheet and FGS lifecycle on device remain untested.
 8. **`WAKE_LOCK`** permission is declared but no app code acquires a wake lock directly.
@@ -96,6 +99,6 @@ Baseline before the 1.0.1 repair/branding pass (pushed to `origin/main`):
 
 - Install/run 1.0.1 debug APK on a Poco/other phone with working Bluetooth Classic; pair the ELM327 BT 2.1 adapter and validate sections C–J of `docs/DEVICE_VALIDATION.md`.
 - Refresh GitHub auth with `workflow` scope and push `.github/workflows/android-ci.yml`; verify GitHub Actions.
-- Create a release keystore per `docs/SIGNING.md`, configure `VOLT_KEYSTORE_*` secrets, build and sign a release, publish a GitHub Release with signed assets.
+- Create a release keystore per `docs/SIGNING.md`, configure `VOLT_KEYSTORE_*` secrets, build and sign a production release, then replace/update the pre-release with production-signed assets.
 - Calibrate fuel/VE on the i20 with real refuels; refine assumptions if needed.
 - If K2501 in-app OBD use is essential, pursue a K2501 ROM/firmware with a working standard Bluetooth Classic stack (or a separately scoped Wi-Fi/USB transport feature).

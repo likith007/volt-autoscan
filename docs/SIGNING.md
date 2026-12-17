@@ -93,6 +93,6 @@ When all required secrets are configured, CI signs the release APK and uploads i
 
 Bump `versionCode` and `versionName` in `app/build.gradle.kts` (`defaultConfig`) before each release and update `CHANGELOG.md`.
 
-The in-app update checker compares the GitHub latest release `tag_name` (e.g. `v1.0.1`) against `BuildConfig.VERSION_NAME` using semantic-version comparison. Publish GitHub Releases with signed APK assets attached when distributing publicly. Since 1.0.1 is not yet signed, do not upload the unsigned release APK as an installable release asset; use the debug APK for sideload testing or sign first using the steps above.
+The in-app update checker compares the GitHub latest release `tag_name` (e.g. `v1.0.1`) against `BuildConfig.VERSION_NAME` using semantic-version comparison. Publish GitHub Releases with production-signed APK assets attached when distributing publicly. For 1.0.1, the GitHub `v1.0.1` release is a **pre-release** containing debug-key-signed testing APKs only: `VOLT-AutoScan-1.0.1-debug.apk` and `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (release build signed locally with the Android debug key; not production signed). Because the latter uses app ID `com.volt.autoscan`, a future production-signed release will require uninstalling it first. The unsigned Gradle release APK is not uploaded as an installable asset; sign it with a real release keystore per the steps above before publishing a production release.
 
 For final 1.0.1 APK sizes and SHA-256 values, see [RELEASE.md](RELEASE.md).

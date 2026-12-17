@@ -47,15 +47,17 @@ Result: **BUILD SUCCESSFUL** (286 tasks executed).
 Copies were placed on the build host at `/storage/emulated/0/Apk/Volt/` as:
 
 - `VOLT-AutoScan-1.0.1-debug.apk`
-- `VOLT-AutoScan-1.0.1-release-unsigned.apk`
+- `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (testing-only copy signed with the Android debug key)
+- `VOLT-AutoScan-1.0.1-release-unsigned.apk` (Gradle release output awaiting real signing)
 
 The stale 1.0.0 files were removed from that directory. Verify copied checksums with `sha256sum` before sideloading.
 
 ## Signing status
 
 - **Debug APK:** signed with the standard Android debug key (`CN=Android Debug`), verified by `apksigner verify --verbose` using APK Signature Scheme v2 (v1/v3 false); signer certificate SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567`. For sideload/testing only, not store distribution.
-- **Release APK:** **unsigned** — `apksigner verify` reports `DOES NOT VERIFY: Missing META-INF/MANIFEST.MF`. No `~/keystores/volt-autoscan.jks` exists and no production key was generated or guessed.
-- To produce a signed release, follow [SIGNING.md](SIGNING.md) using real secrets (`VOLT_KEYSTORE_BASE64` or `VOLT_KEYSTORE_PATH`/keystore file, `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS`/`VOLT_KEY_PASSWORD`). Never commit a keystore.
+- **Release APK (Gradle output):** **unsigned** — `apksigner verify` reports `DOES NOT VERIFY: Missing META-INF/MANIFEST.MF`. No `~/keystores/volt-autoscan.jks` exists and no production key was generated or guessed.
+- **Testing-only release copy:** `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (12,776,453 bytes, SHA-256 `a178ff86b9a0354dc7faa8125e6d93532bffb4a28b61c0680941885534a97853`) is the unsigned release build signed locally with the **standard Android debug key** (`CN=Android Debug`, APK Signature Scheme v3) so it is installable for testing. Package `com.volt.autoscan`, version `1.0.1`. It is **not** a production-signed release; installing it occupies the `com.volt.autoscan` app ID with the debug key, so a later production-signed release requires uninstalling it first (app data is lost; back up first). Prefer the `.debug` APK for ordinary testing.
+- To produce a production-signed release, follow [SIGNING.md](SIGNING.md) using real secrets (`VOLT_KEYSTORE_BASE64` or `VOLT_KEYSTORE_PATH`/keystore file, `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS`/`VOLT_KEY_PASSWORD`). Never commit a keystore.
 
 ## Install notes
 
@@ -73,7 +75,11 @@ The debug build (`com.volt.autoscan.debug`) and release build (`com.volt.autosca
 
 - Repository: `https://github.com/likith007/volt-autoscan` (remote `origin`).
 - Remote status (2026-12-17): 1.0.1 commits `f658ae9` (core-obd), `7c64e83` (core-fuel), `d3d3614` (core-data), `f745fab` (app), `5ba16a3` (build) and `f3dc8ed` (docs) were pushed from `main` over baseline `889c9d8` (push succeeded: `889c9d8..f3dc8ed main -> main`).
-- `gh run list --repo likith007/volt-autoscan` returned no workflow runs; `gh release list --repo likith007/volt-autoscan` returned no releases. GitHub Release URL: none (not published).
+- `gh run list --repo likith007/volt-autoscan` returned no workflow runs.
+- GitHub Release published: **v1.0.1 pre-release** — https://github.com/likith007/volt-autoscan/releases/tag/v1.0.1
+  - Title: `VOLT AutoScan 1.0.1 — debug-signed testing builds`
+  - Assets: `VOLT-AutoScan-1.0.1-debug.apk` (15,384,842 bytes, SHA-256 `94c5c8219aa7653449b2d46eb9a830d69fa3e12cf08b8a0b584479485598d2fc`), `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (12,776,453 bytes, SHA-256 `a178ff86b9a0354dc7faa8125e6d93532bffb4a28b61c0680941885534a97853`, testing-only release copy signed with the debug key) and `SHA256SUMS-1.0.1.txt`.
+  - Marked pre-release because both APKs are debug-key-signed; no production-signed release APK exists and the unsigned Gradle release APK is intentionally not attached as an installable asset.
 - CI workflow file: `.github/workflows/android-ci.yml` (JDK 17 Temurin, Android SDK setup, Gradle caching, `./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease`, test/lint/APK artifacts, optional signing secrets `VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`).
 - **Blocker:** the authenticated `gh` token (`likith007`) has scopes `repo`, `delete_repo`, `gist`, `read:org` but **not `workflow`**. GitHub rejects pushes containing `.github/workflows/*`, so the workflow file is kept locally (untracked/excluded) and could not be pushed. Until `gh auth refresh -s workflow` is run or the file is added via the GitHub web UI, GitHub Actions will not run the new workflow.
 - No production signing secrets are configured on the repository.
@@ -90,6 +96,7 @@ The debug build (`com.volt.autoscan.debug`) and release build (`com.volt.autosca
 | K2501 UI (splash, dashboard/rail, full-screen dialogs, About/profile, encrypted-backup dialog/validation) | PASS (real device) |
 | Physical ELM327 Bluetooth connection + ECU/vehicle data on K2501 | BLOCKED by K2501 ROM Bluetooth stack |
 | Physical ELM327 + ECU/vehicle data on a phone with working Bluetooth Classic | NOT TESTED |
-| Release signing | BLOCKED / NOT CONFIGURED (no keystore/secrets) |
+| Release signing | BLOCKED / NOT CONFIGURED (no production keystore/secrets; Gradle release APK unsigned) |
+| Testing-only debug-key-signed release copy | **PASS** — `VOLT-AutoScan-1.0.1-release-debug-signed.apk` published (not production signing) |
 | Push CI workflow to GitHub / verify Actions run | BLOCKED by missing `workflow` token scope |
-| GitHub Release publication | NOT DONE (requires signed artifacts and/or release decision) |
+| GitHub Release publication | **PASS as pre-release** — v1.0.1 debug-signed debug APK + debug-key-signed release copy published; production-signed release **BLOCKED** (no keystore/secrets) |
