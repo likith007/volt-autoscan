@@ -33,8 +33,11 @@ data class FuelAssumptions(
     val fuelPricePerLitre: Double = 0.0,
     val currencySymbol: String = "₹"
 ) {
-    val stoichAfr: Double get() = afrOverride ?: fuelBlend.stoichAfr
-    val fuelDensity: Double get() = fuelDensityKgPerL ?: fuelBlend.densityKgPerL
+    /** Bounded override; invalid or non-finite values are ignored instead of corrupting every calculation. */
+    val effectiveAfrOverride: Double? get() = afrOverride?.takeIf { it.isFinite() && it in 5.0..25.0 }
+    val effectiveDensityOverride: Double? get() = fuelDensityKgPerL?.takeIf { it.isFinite() && it in 0.5..1.2 }
+    val stoichAfr: Double get() = effectiveAfrOverride ?: fuelBlend.stoichAfr
+    val fuelDensity: Double get() = effectiveDensityOverride ?: fuelBlend.densityKgPerL
     val effectiveCalibration: Double get() = calibrationFactor.takeIf { it.isFinite() && it in 0.5..1.5 } ?: 1.0
 }
 
@@ -133,7 +136,7 @@ object FuelCalculator {
                 if (lambda == null) add("No verified lambda signal; fixed AFR assumption used.")
                 if (coldFactor > 1.0) add("Cold-start enrichment estimated; confidence reduced.")
             }
-            return result(lph, FuelProvenance.CALCULATED, confidence, FuelMethod.MAF, inputs, assumptions, used, notes, false)
+            return result(lph, FuelProvenance.CALCULATED, confidence, FuelMethod.MAF, inputs, assumptions, used, notes, false, effectiveAfr = effectiveAfr)
         }
 
         // 3. MAP speed-density estimate.
@@ -188,7 +191,7 @@ object FuelCalculator {
                 if (totalTrim != 0.0) add("Fuel trims correct estimated airflow; they are never combined with MAF or ECU fuel-rate data.")
                 if (inputs.loopStatus == LoopStatus.OPEN_LOOP) add("Open-loop operation; fuel trim correction is not applied.")
             }
-            return result(fuelLph, FuelProvenance.ESTIMATED, confidence, FuelMethod.SPEED_DENSITY, inputs, assumptions, used, notes, false)
+            return result(fuelLph, FuelProvenance.ESTIMATED, confidence, FuelMethod.SPEED_DENSITY, inputs, assumptions, used, notes, false, effectiveAfr = effectiveAfr)
         }
 
         return unavailable(assumptions, base, missingReason(inputs, assumptions))
@@ -249,13 +252,13 @@ object FuelCalculator {
         return result(0.0, FuelProvenance.ESTIMATED, confidence, method, inputs, a, used, notes, true)
     }
 
-    private fun result(lph: Double, prov: FuelProvenance, conf: Confidence, method: FuelMethod, inputs: FuelInputs, a: FuelAssumptions, used: List<String>, notes: List<String>, fuelCut: Boolean): FuelResult {
+    private fun result(lph: Double, prov: FuelProvenance, conf: Confidence, method: FuelMethod, inputs: FuelInputs, a: FuelAssumptions, used: List<String>, notes: List<String>, fuelCut: Boolean, effectiveAfr: Double? = null): FuelResult {
         val idle = !fuelCut && inputs.rpm != null && inputs.rpm > 300.0 && inputs.speedKph != null && inputs.speedKph < 1.0
         val stale = if (inputs.staleSensorKeys.isNotEmpty()) notes + ("Stale/ignored sensors: " + inputs.staleSensorKeys.sorted().joinToString(", ")) else notes
         return FuelResult(
             litresPerHour = lph, provenance = prov, confidence = if (inputs.staleSensorKeys.isEmpty()) conf else downgrade(conf),
             method = method, assumptionsUsed = used, notes = stale, fuelCut = fuelCut, idle = idle,
-            stoichAfr = a.stoichAfr, effectiveAfr = null, volumetricEfficiency = a.volumetricEfficiency
+            stoichAfr = a.stoichAfr, effectiveAfr = effectiveAfr, volumetricEfficiency = a.volumetricEfficiency
         )
     }
 
@@ -266,8 +269,8 @@ object FuelCalculator {
 
     private fun persistAssumptions(a: FuelAssumptions): List<String> {
         val out = mutableListOf<String>()
-        if (a.afrOverride != null) out += "Custom AFR override ${fmt(a.afrOverride)}:1"
-        if (a.fuelDensityKgPerL != null) out += "Custom fuel density ${fmt(a.fuelDensityKgPerL)} kg/L"
+        a.effectiveAfrOverride?.let { out += "Custom AFR override ${fmt(it)}:1" }
+        a.effectiveDensityOverride?.let { out += "Custom fuel density ${fmt(it)} kg/L" }
         if (a.displacementCc > 0) out += "Displacement ${fmt(a.displacementCc)} cc, ${a.cylinders} cylinders, four-stroke"
         if (a.effectiveCalibration != 1.0) out += "Consumption calibration ×${fmt(a.effectiveCalibration)} (calculated/estimated methods only; not applied to ECU PID 5E)"
         return out
