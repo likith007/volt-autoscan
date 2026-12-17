@@ -12,29 +12,40 @@
 
 JVM unit tests run on the host JDK (target bytecode 17). JUnit 4 XML reports are written to `<module>/build/test-results/testDebugUnitTest/TEST-*.xml` for Android modules (`:app`, `:core-obd`, `:core-data`) and `core-fuel/build/test-results/test/TEST-*.xml` for the pure-Kotlin `:core-fuel` module. The root `testDebugUnitTest` alias in `build.gradle.kts` depends on `:core-fuel:test`, so `./gradlew testDebugUnitTest` runs every module's unit tests.
 
-**Latest verified result (final 1.0.1 clean forced build): 168 tests, 0 failures, 0 errors, 0 skipped.**
+**Latest verified result (Checkpoint A clean forced build, 2026-12-17): 238 tests, 0 failures, 0 errors, 0 skipped.**
 
-For reference, counts per module (from the final XML reports):
+Lint result for the same run: **0 errors**. `:app:lintDebug` reports “No issues found.”; `:core-obd`
+reports 3 `GradleDependency` warnings and `:core-data` reports 6 warnings (`GradleDependency` +
+`KaptUsageInsteadOfKsp`) — dependency/tooling updates were intentionally not applied in
+Checkpoint A.
 
-- `:core-obd` — **47**
+Counts per module (from the final XML reports):
+
+- `:core-obd` — **109**
 - `:core-fuel` — **71**
 - `:core-data` — **25**
-- `:app` — **25**
+- `:app` — **33**
 
-Use `--rerun-tasks` (or delete build directories) when verifying launcher resources; incremental resource merging has previously missed added/deleted `mipmap-anydpi` directories in this Termux environment.
+Use `--rerun-tasks` (or delete build directories) when verifying launcher resources; incremental resource merging may miss changes in this Termux environment.
 
 ## Test inventory
 
-### `:core-obd` — 47 tests
+### `:core-obd` — 109 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
-| `Elm327ClientTest` | 9 | AT init sequence, adapter identity, protocol negotiation, `0100` ECU verification, `NO DATA`/`UNABLE TO CONNECT`/`SEARCHING` handling, malformed replies, timeouts, negative/robust parsing cases. |
+| `Elm327ClientTest` | 12 | AT init sequence, adapter identity, protocol negotiation, `0100` ECU verification, `NO DATA`/`UNABLE TO CONNECT`/`SEARCHING` handling, malformed replies, timeouts, negative/robust parsing cases, concurrent command serialisation without overlap, protocol-code parsing/validation. |
 | `PidDecoderTest` | 15 | Mode 01 byte/word decoding for RPM, speed, coolant, MAP, IAT, MAF, load, throttle, fuel rate, trims, lambda, voltage; range validation; malformed lengths; headerless/formatted multi-line responses, 11-bit CAN/ISO-TP reassembly, per-ECU payload selection and negative `7F` handling. |
 | `SensorDiscoveryTest` | 5 | Supported-PID bitmap parsing, multi-bitmap chain following, unsupported ranges, malformed bitmap handling. |
 | `MonitorEngineTest` | 6 | Polling cadence by priority, reliability transitions to `UNRELIABLE` after failures, recovery, stale timestamps, reliability/provenance propagation. |
-| `ObdSessionManagerTest` | 7 | Connect → monitoring flow, transport failure → reconnect with backoff, recovery, manual disconnect, diagnostic lock exclusion, reconnect counter, generation-token race suppression (stale connection jobs cannot publish over newer state). |
 | `DiagnosticsTest` | 5 | Mode 03/07/0A/02 requests and parsing, multiple codes/ECUs, empty/no-data responses, Mode 04 clear request/ack, warnings. |
+| `AdapterDriverTest` | 8 | ELM327 init supported/unsupported commands, identity, optional STN `STI`/`STDI` probe, `0100` bitmap validation (including malformed/invalid), negative replies, `ATDPN` protocol reporting and stage sequence (including no protocol-detected stage when code is missing), detected-but-unimplemented protocol reported honestly. |
+| `VehicleProtocolTest` | 5 | ELM code mapping for ISO 15765-4 CAN, ISO 9141-2, ISO 14230-4 KWP2000, SAE J1850 PWM/VPW; unsupported codes A/B/C; unknown/missing code; detection vs implementation vs ECU response vs hardware-tested flags. |
+| `TcpAndFramingTest` | 9 | `WifiEndpoint` validation (private/public/loopback/link-local/IPv6/hostnames/ports/timeouts), `TcpObdTransport` over loopback TCP servers: refusing non-local hosts without opening a socket, partial reads and back-to-back prompt replies, partial-frame timeout with drain/recovery, EOF partial data plus socket close, typed connection failures with stage/recovery; `PromptAccumulator` framing/trailing bytes/clear/offset append. |
+| `BleGattTransportTest` | 11 | BLE profile registry/normalisation and honest labels, known-profile/indication-only/heuristic resolution, generic-service exclusion, fake GATT client lifecycle: connect, discovery, MTU negotiation and fallback to 23, notification/indication CCCD flags, chunked writes (`MTU − 3`), partial notification reassembly, open failures cleaned up and typed, read timeout/partial frame then recovery, disconnect EOF, write failures mapped/closed, before-open/closed errors, GATT status recovery text. |
+| `UsbSerialDriversTest` | 7 | Descriptor handling and chipset selection for CDC ACM, FTDI, CP210x, CH340/CH341; unknown VID/PID and non-matching descriptors UNSUPPORTED; all chipset labels not TESTED; vendor init/control sequences; single-interface DC ACM fallback; FTDI baud encoding/2-byte header; CP210x flow struct; CH34x multi-interface claims/sequence; bulk write failure. |
+| `UsbSerialTransportTest` | 9 | USB transport open/init, partial writes reassembled, partial read chunks and back-to-back replies, timeout recovery, drain of trailing bytes, read/write failures typed and resources closed once, detach during read/before write, permission/unsupported/init failures not reusable, read/write before open disconnected, real FTDI driver over fake USB I/O. |
+| `ObdSessionManagerTest` | 17 | Connect → monitoring flow, full connection stage sequence, target routing for BT/BLE/Wi-Fi/USB and missing-factory fatal error, permission/unsupported fatal errors, malformed bitmap retry, transport failure → reconnect with backoff using fresh transports, recovery, manual disconnect, diagnostic lock exclusion, reconnect counter, generation-token race suppression, unsupported detected protocol flags, `onWake`/`onHostResume`. |
 
 ### `:core-fuel` — 71 tests
 
@@ -56,7 +67,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `UpdateCheckerTest` | 2 | GitHub release JSON parsing (valid, drafts/prereleases, missing tag/assets) and semantic version comparison. |
 | `EncryptedBackupTest` | 8 | Encrypted round-trip and decryption back to plaintext backup; random salt/IV per encryption; wrong password rejection; tampered header/ciphertext detection; malformed/unsupported/out-of-range envelope rejection; password length/iteration validation; plaintext backup compatibility. |
 
-### `:app` — 25 tests
+### `:app` — 33 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
@@ -65,6 +76,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `PersistenceAndThemeTest` | 5 | Active-trip Room entity round trip, completed-trip entity mapping, health snapshot JSON content/escaping, empty JSON arrays, palette blend math/naming. |
 | `VehicleProfileTest` | 3 | i20 profile facts vs assumptions separation, default values (1197 cc, 4 cylinders, E10, VE 82%, calibration 1.0), assumption caveats/range notes and non-fabricated provenance. |
 | `BluetoothFacadeStateTest` | 2 | Transitional Bluetooth state detection (turning on/off and BLE turning on/off numeric states) without relying on API-31-only constants; normal on/off states are not flagged as transitioning. |
+| `AdapterTargetSettingsTest` | 8 | Default settings have no launch target; round-trips/validation for Bluetooth Classic, BLE (profile fallback to auto), Wi-Fi (rejects invalid persisted endpoints/hosts/ports/timeouts) and USB (invalid descriptors/baud); preserving unrelated fields across targets; target and pairing data excluded from backup maps. |
 
 ## Real-device validation performed
 
@@ -77,9 +89,12 @@ On a real **K2501** head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi, roo
 
 ## What is not covered by automated tests or this validation
 
+- **All physical hardware validation for Checkpoint A: NOT VERIFIED.** No physical Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG adapter has been exercised against an ECU/vehicle. Fake transports/fixtures cannot prove real adapter timing, firmware quirks or ECU compatibility; see [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md).
 - Physical ELM327 Bluetooth Classic connection, adapter quirks (timing, clone firmware quirks, header formats, voltage sag, multi-ECU responses) and vehicle ECU communication — **not tested**; blocked on the tested K2501 by its ROM Bluetooth stack, and not yet tested on another phone/vehicle.
+- BLE hardware/GATT framework behaviour (`BluetoothGatt`, `BluetoothLeScanner`, permissions, MTU/notification quirks across Android vendors), Wi-Fi no-internet network binding on real OEMs, and Android USB host/OTG permission/claim/detach flows are **not covered by JVM tests** (the app module has no Robolectric/instrumented tests for these facades) and are **not hardware-verified**.
+- Real Wi-Fi adapter firmware behaviour, real USB serial clone revisions, OTG hubs/power, and Android 10 head-unit compatibility for BLE/Wi-Fi/USB remain untested.
 - Actual fuel accuracy against real refuels; estimated `5E`/MAF/MAP values on a running i20 — **not tested**.
-- Instrumented Android UI tests (fragments interaction on rotation, process death/instrumentation), Room DAO SQL execution on device beyond compile/KSP validation, real SAF document picker writes/reads, FileProvider share sheet, Bluetooth permissions flows on API 31+/33+, FGS lifecycle across OEM battery managers, and notification delivery — require instrumentation/physical testing on a working-Bluetooth device.
+- Instrumented Android UI tests (fragments interaction on rotation, process death/instrumentation), Room DAO SQL execution on device beyond compile/KSP validation, real SAF document picker writes/reads, FileProvider share sheet, Bluetooth/BLE/USB permissions flows on API 29–35, FGS lifecycle across OEM battery managers, and notification delivery — require instrumentation/physical testing on a working device.
 - Backup encryption/decryption UI end-to-end write/restore on a working device: JVM codec tests pass and the K2501 dialog/validation path was observed, but a full encrypted save + restore cycle on device remains to be tested.
 
-See [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) for the manual test matrix and current check-off status.
+See [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) for the manual test matrix and current check-off status, and [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md) for the adapter/transport verification matrix.

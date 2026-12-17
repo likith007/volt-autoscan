@@ -1,5 +1,90 @@
 # Changelog
 
+## Unreleased — Checkpoint A: universal adapter connectivity
+
+Checkpoint A adds real multi-transport adapter connectivity while preserving Bluetooth Classic
+SPP, existing data/features and the 1.0.1 baseline. No version bump or release was made. **All
+hardware paths remain NOT VERIFIED on physical adapters/ECUs/vehicles**; see
+`docs/ADAPTER_COMPATIBILITY.md`.
+
+### Architecture and adapter protocol (`:core-obd`)
+- Added clean separation between `ObdTransport` (physical link), `AdapterDriver`
+  (`Elm327AdapterDriver`, `AdapterRegistry`, `AdapterCapabilities`), `VehicleProtocol` and the
+  shared ELM327/parser/discovery/monitor/diagnostics engines. All transports feed the same
+  `ObdSessionManager`; no duplicated OBD engines.
+- `Elm327AdapterDriver` implements ELM327-compatible init (`ATZ`, `ATE0`, `ATL0`, `ATS0`,
+  `ATH0`, `ATSP0`), `ATI`, optional read-only `STI`/`STDI` STN probe, `0100` bitmap ECU
+  verification and `ATDPN` protocol reporting. STN is `PARTIALLY SUPPORTED` (no STN-specific
+  commands); OBDLink/vLinker/Veepeak have no brand-specific protocols (`NOT VERIFIED`);
+  unknown/proprietary/J2534/DoIP/CAN FD/extended UDS/ECU programming are `UNSUPPORTED`.
+- Added honest compatibility labels and adapter-family registry; identity is reported text
+  only and never inferred from device names/manufacturer strings.
+- Added `VehicleProtocol` model for ELM codes 1–9 (ISO 15765-4 CAN, ISO 9141-2, ISO 14230-4
+  KWP2000, SAE J1850 PWM/VPW) and detected-only unsupported codes A/B/C; keeps detection,
+  implementation, ECU response and hardware-tested status separate. Tightened
+  `Elm327Client.parseProtocolCode` validation (rejects lone `A`, malformed/multi-code values).
+
+### New transports (`:core-obd`)
+- **BLE GATT**: `BleGattTransport`, `BleGattClient`, `AndroidBleGattClient`, `BleModels`,
+  `BleProfileRegistry` with known interface profiles (`FFE0/FFE1`, `FFF0/FFF1/FFF2`, Nordic
+  UART) and heuristic auto-discovery; no universal UUID assumed. Serialised GATT operations,
+  per-operation timeouts, CCCD notifications/indications, MTU negotiation (default target 247,
+  fallback 23), chunked writes (`MTU−3`), partial notification reassembly to the ELM prompt,
+  disconnect cleanup, stale-callback suppression, API 33+ read/write guards and GATT status
+  recovery guidance.
+- **Wi-Fi TCP**: `TcpObdTransport` + `WifiEndpoint` validation (private/loopback/link-local
+  numeric IPs or `localhost`, port 1–65535, timeout 500–30 000 ms), partial reads/writes,
+  prompt framing, timeouts/EOF cleanup, typed errors and recovery hints. TCP only; UDP not
+  implemented/advertised; no arbitrary network probing or subnet scan.
+- **USB/OTG serial**: pure Kotlin/Java `UsbSerialTransport`, `UsbSerialIo`/chipset models and
+  drivers for CDC ACM, FTDI (FT232R/FT2232H/FT4232H/FT232H/FT231X), CP210x and CH340/CH341;
+  partial I/O, timeouts, detach handling, cleanup and unknown-device `UNSUPPORTED`. No root
+  and no native `.so` (ABI-independent, supports `armeabi-v7a`/`arm64-v8a`).
+- Added shared synchronized `PromptAccumulator` for partial/multiple/prompt-framed responses
+  and preserved `BluetoothSppTransport` as the Bluetooth Classic transport.
+
+### Session and lifecycle (`:core-obd`)
+- `ObdSessionManager` supports both legacy `connect(address, name)`/transport factory and any
+  `AdapterTarget` (Bluetooth Classic, BLE, Wi-Fi TCP, USB serial) via optional
+  `targetTransportFactory`.
+- Added required `ConnectionStage` values: adapter discovered → transport connecting/connected
+  → adapter initializing/initialized → vehicle protocol detected → ECU responding → live data,
+  plus reconnecting/failed. Socket/pairing success is never equated with ECU success.
+- Typed per-stage errors/recovery hints; fatal permission-denied/unsupported-adapter/
+  unsupported-protocol handling; fresh transport per reconnect attempt; automatic reconnect
+  backoff; `onHostResume`/`onWake`; generation-token safety preserved.
+
+### App integration (`:app`)
+- Added `BleFacade` (bounded 12 s scan, permission checks, GATT transport factory, never
+  auto-connects/infers identity), `WifiFacade` (validation + per-socket `Network.bindSocket`
+  to Wi-Fi when not default; no process-wide routing change) and `UsbSerialFacade` (descriptor
+  mapping, per-device permission with 60 s timeout, interface claim, detach receiver, managed
+  cleanup, re-verification of reused device paths).
+- Connection dialog now offers BT Classic, BLE, Wi-Fi TCP and USB/OTG tabs with inline
+  validation, BLE scan/profile selection, stage/protocol/error/recovery display and honest
+  compatibility text.
+- Added target persistence (`AdapterTarget`, `lastAdapterTarget`, `rememberingTarget`) in
+  SharedPreferences while keeping legacy Bluetooth Classic fields; target fields are excluded
+  from backup files and preserved across restore.
+- Manifest marks Bluetooth, BLE, Wi-Fi and USB host features optional; adds
+  `ACCESS_NETWORK_STATE` for Wi-Fi binding; uses `BLUETOOTH_SCAN` for user-initiated BLE scan.
+- Foreground service/connection lifecycle updated for multi-transport sessions.
+
+### Tests and docs
+- **238 JVM unit tests pass** (Checkpoint A clean build): `:core-obd` 109, `:core-fuel` 71,
+  `:core-data` 25, `:app` 33 — 0 failures, 0 errors, 0 skipped; Lint 0 errors (`:app` no issues;
+  core modules have dependency/KAPT update warnings only, intentionally no upgrades).
+- Added fake-fixture tests for TCP/framing, BLE lifecycle, USB drivers/transport, adapter
+  driver/STN probe, vehicle protocol mapping, session stages/targets/fatal errors/reconnects,
+  concurrent command serialisation and adapter target settings/backup exclusion. Existing
+  1.0.1 regression tests remain green.
+- Added `docs/ADAPTER_COMPATIBILITY.md` with honest hardware/interface/protocol matrix and
+  verification status; updated README, PROJECT_STATUS, CHANGELOG, ARCHITECTURE, TESTING,
+  SECURITY and THIRD_PARTY_NOTICES (MIT attribution for `usb-serial-for-android` reference).
+- **Not hardware-tested:** no physical adapter/ECU/vehicle validation for any transport; all
+  hardware compatibility entries remain interface-level/NOT VERIFIED. New Android facades and
+  connection UI have no instrumented/device tests yet.
+
 ## 1.0.1 — 2026-12-17
 
 Production repair, engineering audit, original branding and release-readiness pass.

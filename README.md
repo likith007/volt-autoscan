@@ -2,13 +2,24 @@
 
 **Scan · Monitor · Diagnose · Protect**
 
-VOLT AutoScan is a native Kotlin Android app (Views + ViewBinding, custom Canvas views, no Compose/Flutter/React Native) for Bluetooth Classic ELM327 OBD-II adapters. It is built for the **K2501** Android 10 head unit (ARMv7, 1024×600, 160 dpi) as well as phones and tablets on Android 10–15 (minSdk 29, target/compileSdk 35). The app contains no native `.so` libraries and runs on ARMv7, ARM64 and other Android ABIs.
+VOLT AutoScan is a native Kotlin Android app (Views + ViewBinding, custom Canvas views, no Compose/Flutter/React Native) for ELM327-compatible OBD-II adapters over **Bluetooth Classic (SPP)**, **Bluetooth Low Energy (GATT)**, **Wi-Fi TCP** and **USB/OTG serial** (CDC ACM, FTDI, CP210x, CH340/CH341). It is built for the **K2501** Android 10 head unit (ARMv7, 1024×600, 160 dpi) as well as phones and tablets on Android 10–15 (minSdk 29, target/compileSdk 35). The app contains no native `.so` libraries and runs on ARMv7, ARM64 and other Android ABIs.
 
-Everything runs on-device: there are no accounts, clouds, ads, analytics or paid APIs. Network access is used only for the manual **Check for app updates** action against GitHub Releases, and the user's browser opens any download link.
+Everything runs on-device: there are no accounts, clouds, ads, analytics or paid APIs. Network access is used for local Wi-Fi TCP adapter connections and the manual **Check for app updates** action against GitHub Releases; the user's browser opens any download link.
 
-> **Verification status:** build, 168 JVM unit tests and Lint (0 issues) pass in this environment. The UI was installed and visually validated on a real K2501 head unit (Android 10, API 29, ARMv7, 1024×600): branded splash, dashboard, full-screen rail layout, QUICK drawer, About/vehicle-profile and encrypted-backup dialogs, and validation errors. **Physical ELM327 adapter, ECU and vehicle communication has not been validated.** The tested K2501 ROM also has a stripped/broken standard Android Bluetooth stack, so Bluetooth Classic pairing is blocked on that head unit — see [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
+> **Verification status:** Checkpoint A clean build, 238 JVM unit tests and Lint (0 errors; `app` lint reports no issues, core-module lint has dependency/KAPT update warnings only) pass in this environment. The 1.0.1 baseline UI was installed and visually validated on a real K2501 head unit (Android 10, API 29, ARMv7, 1024×600). **No physical adapter (Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG), ECU or vehicle communication has been validated yet** — all transport tests use fakes/fixtures or loopback sockets. The tested K2501 ROM also has a stripped/broken standard Bluetooth stack, so Bluetooth Classic/BLE pairing is blocked on that head unit — see [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md) and the honest compatibility matrix in [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md).
 
 ## Features
+
+### Universal adapter connectivity (Checkpoint A)
+- **Bluetooth Classic SPP** preserved (RFCOMM with secure/insecure fallback and socket cleanup).
+- **Bluetooth Low Energy (GATT)**: user-initiated bounded 12 s scan, explicit device selection, GATT service discovery, CCCD notifications/indications, MTU negotiation with fallback, chunked writes, partial notification reassembly, per-operation timeouts, disconnect cleanup and recovery hints. There is **no universal OBD BLE UUID**; known interface profiles (`FFE0/FFE1`, `FFF0/FFF1/FFF2`, Nordic UART) and heuristic auto-discovery are documented in [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md). Device names/manufacturer strings are never used to infer adapter identity.
+- **Wi-Fi TCP**: configurable local adapter IP, port (default 35000) and connect timeout (500–30 000 ms). Only private/loopback/link-local numeric IPs or `localhost` are accepted; public addresses, hostnames and subnet scans are rejected; **TCP only, UDP is not implemented**. When Wi-Fi is not the default route, only the new socket is bound to the Wi-Fi network (`Network.bindSocket`) so an internet-less adapter network works without changing process-wide routing.
+- **USB/OTG serial**: pure-Java/Kotlin drivers for **CDC ACM, FTDI, CP210x and CH340/CH341** (no root, no native libraries, works on ARMv7/ARM64). Per-device Android USB permission, interface claim, detach handling, partial I/O, timeouts and cleanup. Unknown VID/PID/interfaces are listed `UNSUPPORTED` and never opened.
+- **Separated architecture**: `ObdTransport` (physical) → `AdapterDriver` (`Elm327AdapterDriver` + optional `STI`/`STDI` STN probe) → `VehicleProtocol` (protocol detection/implementation/ECU response) → shared ELM327/parser/discovery/monitor/diagnostic engines. All transports feed the same session manager and engines; no duplicated diagnostic engines.
+- **Honest compatibility labels**: `TESTED` (reserved for real hardware validation — used by no hardware in this build), `COMPATIBLE BY INTERFACE`, `PARTIALLY SUPPORTED`, `NOT VERIFIED`, `UNSUPPORTED`. STN is partially supported (ELM-compatible path + identification only); OBDLink/vLinker/Veepeak are `NOT VERIFIED` (no brand-specific protocols); J2534/DoIP/CAN FD/extended UDS/proprietary diagnostics/ECU programming are unsupported.
+- **Required connection stages**: adapter discovered → physical transport connected → adapter initialised → vehicle protocol detected (only if `ATDPN` returns a valid code) → ECU responding (valid `41 00` bitmap reply to `0100`) → live diagnostic data available. Socket/pairing success is never treated as ECU success; errors carry stage-specific recovery guidance.
+- **Vehicle protocols**: generic OBD-II request path covers adapter-reported ISO 15765-4 CAN (codes 6–9), ISO 9141-2 (3), ISO 14230-4 KWP2000 (4/5) and SAE J1850 PWM/VPW (1/2); detection vs implementation vs ECU verification vs hardware validation are reported separately. All are **NOT VERIFIED on hardware**.
+- **Reliability**: serialized ELM commands (`Mutex`), partial reads/multiple responses/echo/prompt framing, malformed/negative frame handling, timeouts, unexpected disconnect cleanup, automatic reconnect with fresh transports, fatal permission/unsupported handling and process/Activity-restart safety. See [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md).
 
 ### DRIVE dashboard
 - **72dp top strip**: brand mark, vehicle name/profile, live connection pill, speed, parked/locked pill and critical/warning alert pill.
@@ -73,10 +84,10 @@ Speed must be **fresh** (≤3 s old; normal telemetry freshness ≤5 s for MEDIU
 
 | Module | Purpose |
 | --- | --- |
-| `:core-obd` | Pure Kotlin OBD-II stack: ELM327 init/handshake and robust response parsing, transport abstraction + Bluetooth SPP transport, PID catalogue/decoder, sensor discovery, monitor engine, session manager with generation-token reconnect, DTC decoding/catalogue, diagnostic operations, fake transport for tests. |
+| `:core-obd` | Pure Kotlin OBD-II stack: transport abstraction + Bluetooth Classic SPP, BLE GATT, Wi-Fi TCP and USB/OTG serial transports; adapter driver/registry and vehicle protocol model; ELM327 init/handshake and robust response parsing; PID catalogue/decoder, sensor discovery, monitor engine, session manager with stages and generation-token reconnect, DTC decoding/catalogue, diagnostic operations, fake transports for tests. |
 | `:core-fuel` | Pure Kotlin fuel calculator, trip state machine, drive-lock, health calculator, display smoother. |
 | `:core-data` | Room entities/DAOs/database, repository, CSV/PDF report builders, versioned backup codec/planner, encrypted backup envelope, release JSON parser. |
-| `:app` | Android Views UI, ViewBinding, custom Canvas views, branding/splash, settings, theme palette, vehicle profile, telemetry coordinator, Bluetooth facade, foreground service, notifications, dialogs, fragments, file/update flows. |
+| `:app` | Android Views UI, ViewBinding, custom Canvas views, branding/splash, settings, theme palette, vehicle profile, telemetry coordinator, Bluetooth/BLE/Wi-Fi/USB facades, target persistence, foreground service, notifications, dialogs, fragments, file/update flows. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
 
@@ -108,34 +119,41 @@ The debug build uses application ID `com.volt.autoscan.debug` (so it can coexist
 
 ## First connection (on device)
 
-1. On a phone with a working Bluetooth Classic stack, pair the Bluetooth Classic (SPP) ELM327 adapter in Android system Bluetooth settings (PIN is usually `1234` or `0000`).
-2. Open VOLT AutoScan. On Android 12+ grant **Nearby devices / Bluetooth Connect** when prompted; on Android 13+ optionally allow notifications for background alerts.
-3. Open **QUICK → Connection** (or tap the connection pill on DRIVE), pick the paired adapter and connect.
-4. Keep the ignition on; sensor discovery and live values start after ELM327 handshake and ECU verification. Values remain `--` until each PID returns a validated reply.
-5. On first use while parked, open **QUICK → Settings** or **About → Vehicle profile** to confirm the vehicle profile (default 2011 Hyundai i20 1.2 Kappa MPI, 1197 cc, 4 cylinders, E10, VE 82%).
+1. Open **QUICK → Connection** (or tap the connection pill on DRIVE) and choose the transport tab:
+   - **BT Classic**: pair the SPP ELM327 adapter in Android system Bluetooth settings first (PIN is usually `1234` or `0000`), grant Nearby devices / Bluetooth Connect permission, then pick the paired adapter.
+   - **BLE**: grant Bluetooth Scan/Connect (or location on Android 10–11), tap **Scan for BLE adapters** (12 s bounded scan), choose your device, and select a GATT profile (default auto-detect). BLE profiles are vendor-specific/interface-level and not hardware-verified.
+   - **Wi-Fi TCP**: connect the phone/head unit to the adapter's Wi-Fi network (internet is not required), enter the adapter's local IP (for example `192.168.0.10`), port (default `35000`) and timeout, then connect. Only private/loopback/localhost numeric IPs are accepted; no UDP.
+   - **USB/OTG**: attach the USB ELM327 adapter via OTG, allow the Android USB permission dialog, choose a baud rate (default `38400`) and connect. Recognised chipsets: CDC ACM, FTDI, CP210x, CH340/CH341; unknown devices are shown UNSUPPORTED and cannot be opened.
+2. On Android 13+ optionally allow notifications for background alerts.
+3. Keep the ignition on; the app connects the physical transport, initialises the adapter, verifies `0100` and detects the vehicle protocol, then runs sensor discovery and live monitoring. Values remain `--` until each PID returns a validated reply; socket/pairing success alone is never shown as ECU success.
+4. On first use while parked, open **QUICK → Settings** or **About → Vehicle profile** to confirm the vehicle profile (default 2011 Hyundai i20 1.2 Kappa MPI, 1197 cc, 4 cylinders, E10, VE 82%).
+5. **Verification caveat:** no physical adapter/ECU/vehicle has been tested yet. See [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md) for the honest per-interface matrix and limitations.
 
 ### K2501 head-unit Bluetooth note
 
-On the tested K2501 head unit, Android's standard Bluetooth stack is stripped and gets stuck in a transitional `BLE_TURNING_ON`/`TurningBleOnState` state, while the vendor Bluetooth daemon (`gocsdk_8800`) owns `/dev/ttyS1` and exposes proprietary local sockets (`/dev/socket/goc_spp`, `goc_control`, `goc_data`, `ble_socket`, `ble_cmd_socket`). No `/dev/rfcomm*` device exists. This is a ROM/firmware defect outside the app: Android's **Pair new device** cannot discover a Bluetooth 2.1 ELM327 on that unit, and VOLT AutoScan detects the transitional state and offers an Open Bluetooth settings shortcut rather than claiming there are no devices. Use another Android phone with a working Bluetooth Classic stack, or a head unit ROM/firmware whose standard Bluetooth stack works properly. VOLT AutoScan does not patch system partitions or reverse-engineer vendor sockets.
+On the tested K2501 head unit, Android's standard Bluetooth stack is stripped and gets stuck in a transitional `BLE_TURNING_ON`/`TurningBleOnState` state, while the vendor Bluetooth daemon (`gocsdk_8800`) owns `/dev/ttyS1` and exposes proprietary local sockets (`/dev/socket/goc_spp`, `goc_control`, `goc_data`, `ble_socket`, `ble_cmd_socket`). No `/dev/rfcomm*` device exists. This is a ROM/firmware defect outside the app: Android's **Pair new device** cannot discover a Bluetooth 2.1 ELM327 on that unit, and VOLT AutoScan detects the transitional state and offers an Open Bluetooth settings shortcut rather than claiming there are no devices. Bluetooth Classic and BLE are therefore unavailable on that ROM. Use another Android phone with a working Bluetooth stack, or a working head-unit ROM/firmware; Wi-Fi TCP and USB/OTG are also available as alternatives (K2501 Wi-Fi/USB hardware support is unverified). VOLT AutoScan does not patch system partitions or reverse-engineer vendor sockets.
 
 ## Permissions
 
-| Permission | When | Use |
+| Permission / feature | When | Use |
 | --- | --- | --- |
-| `BLUETOOTH`, `BLUETOOTH_ADMIN` (maxSdk 30) | API 29–30 install-time | Bluetooth Classic SPP |
-| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` (maxSdk 30) | API 29–30 runtime (only if needed) | Legacy Bluetooth discovery on Android 10–11; pairing is done in system settings |
-| `BLUETOOTH_CONNECT` (API 31+) | Runtime, when opening Connection / connecting | List bonded adapters and connect to the selected one |
-| `BLUETOOTH_SCAN` (`neverForLocation`) | Declared for API 31+ | Not used for scanning in-app; declared for completeness of the Bluetooth Classic stack |
+| `BLUETOOTH`, `BLUETOOTH_ADMIN` (maxSdk 30) | API 29–30 install-time | Bluetooth Classic SPP / BLE |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` (maxSdk 30) | API 29–30 runtime (only if needed) | Legacy Bluetooth/BLE discovery on Android 10–11 |
+| `BLUETOOTH_CONNECT` (API 31+) | Runtime, when opening Connection / connecting | List bonded adapters, connect to selected BT Classic/BLE device |
+| `BLUETOOTH_SCAN` (`neverForLocation`, API 31+) | Runtime, when scanning for BLE adapters | User-initiated bounded BLE scan only; never used to infer location or identity |
 | `POST_NOTIFICATIONS` (API 33+) | Optional runtime prompt on connect or from Alert centre | Foreground monitoring notification and passive alert notifications |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Install-time | Foreground monitoring service (`connectedDevice`) |
-| `WAKE_LOCK` | Install-time | Reserved for service wake scenarios; held only transiently if used by platform components |
-| `INTERNET` | Install-time | Only the user-initiated GitHub Releases update check |
+| `WAKE_LOCK` | Install-time | Reserved for service wake scenarios; no app code acquires a wake lock directly |
+| `INTERNET` | Install-time | Local Wi-Fi TCP adapter sockets and manual GitHub Releases update check |
+| `ACCESS_NETWORK_STATE` | Install-time | Inspect Wi-Fi transport capabilities to bind a single TCP socket to Wi-Fi when needed |
+| USB host (`android.hardware.usb.host` feature, optional) | Per-device runtime permission dialog | USB/OTG serial adapters; no manifest USB permission |
+| Bluetooth/BLE/Wi-Fi/USB features | Declared `required="false"` | Wi-Fi/USB-only devices can install |
 
-Permission denial is handled with an explanation dialog and an app-settings shortcut; nothing is read or connected without the needed permission.
+Permission denial is handled with an explanation dialog and an app-settings shortcut; nothing is read or connected without the needed permission. Adapter target selections are stored locally and excluded from backup/restore files.
 
 ## Privacy and data safety
 
-- No telemetry upload, no accounts, no ads, no analytics, no crash reporting SDK; cleartext HTTP traffic is disabled.
+- No telemetry upload, no accounts, no ads, no analytics, no crash reporting SDK; cleartext HTTP traffic is disabled. Local Wi-Fi TCP adapter sockets connect only to user-entered private/loopback/local addresses; no subnet scan or UDP probe is performed.
 - Backups can be saved as **plain JSON (not encrypted)** or with **optional password encryption** (PBKDF2-HMAC-SHA256 + AES-256-GCM). Plain JSON contains trip, refuel, DTC, health, maintenance and settings data; treat it as sensitive. VOLT AutoScan never stores the backup password and cannot recover it.
 - CSV/PDF reports are written to the app cache `exports/` directory and shared through a non-exported `FileProvider`.
 - Uninstalling the app or clearing app storage permanently deletes local data. Android cloud backup/device transfer is disabled. See [docs/SECURITY.md](docs/SECURITY.md).
@@ -159,19 +177,20 @@ GitHub Release: [v1.0.1 pre-release](https://github.com/likith007/volt-autoscan/
 
 ## Tests
 
-168 JVM unit tests: `:core-obd` 47, `:core-fuel` 71, `:core-data` 25, `:app` 25. All pass with 0 failures/errors/skipped; Lint reports 0 issues. See [docs/TESTING.md](docs/TESTING.md) and [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
+238 JVM unit tests: `:core-obd` 109, `:core-fuel` 71, `:core-data` 25, `:app` 33. All pass with 0 failures/errors/skipped; Lint reports 0 errors (`:app` “No issues found.”; core-module dependency/KAPT update warnings only). Checkpoint A transport tests use deterministic fake transports/GATT clients/USB I/O and loopback TCP fixtures only — **they do not prove hardware compatibility**. See [docs/TESTING.md](docs/TESTING.md), [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md) and [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
 
 ## Documentation
 
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — current stage, verification results and remaining work
+- [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md) — honest adapter/transport/protocol compatibility matrix and hardware verification status
 - [docs/RELEASE.md](docs/RELEASE.md) — 1.0.1 release facts, APK sizes/SHA-256, signing and CI status
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, persistence, service, threading
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, transports, persistence, service, threading
 - [docs/TESTING.md](docs/TESTING.md) — test inventory and how to run them
 - [docs/SIGNING.md](docs/SIGNING.md) — release keystore instructions
 - [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md) — real K2501 UI results, Bluetooth blocker evidence and remaining physical checks
-- [docs/SECURITY.md](docs/SECURITY.md) — data, backup encryption and secrets handling
+- [docs/SECURITY.md](docs/SECURITY.md) — data, backup encryption, permissions, adapter/NETWORK safety and secrets handling
 - [docs/BRANDING.md](docs/BRANDING.md) — branding system, assets, previews and integration
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — includes MIT attribution for the USB serial reference
