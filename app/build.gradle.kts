@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,20 +13,50 @@ android {
         applicationId = "com.volt.autoscan"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     signingConfigs {
-        val ksPath = System.getProperty("user.home") + "/keystores/volt-autoscan.jks"
-        val ksFile = file(ksPath)
-        if (ksFile.exists() && System.getenv("VOLT_KEYSTORE_PASSWORD") != null) {
+        // Release signing is configured only from real, user-supplied secrets. Never create or
+        // guess a keystore here: without these variables the release APK stays unsigned.
+        // Supported inputs:
+        //   VOLT_KEYSTORE_BASE64  base64-encoded .jks (written to build/signing/, never committed)
+        //   VOLT_KEYSTORE_PATH    path to an existing .jks
+        //   else ~/keystores/volt-autoscan.jks when present
+        // plus VOLT_KEYSTORE_PASSWORD and optional VOLT_KEY_ALIAS / VOLT_KEY_PASSWORD.
+        val storePass = System.getenv("VOLT_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        val aliasName = System.getenv("VOLT_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "volt-autoscan"
+        val keyPass = System.getenv("VOLT_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: storePass
+        val base64 = System.getenv("VOLT_KEYSTORE_BASE64")?.trim()?.takeIf { it.isNotEmpty() }
+        val envPath = System.getenv("VOLT_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() }
+        val keystoreFile: File? = when {
+            base64 != null -> {
+                require(storePass != null) { "VOLT_KEYSTORE_BASE64 is set but VOLT_KEYSTORE_PASSWORD is missing" }
+                val decoded = try {
+                    Base64.getMimeDecoder().decode(base64)
+                } catch (e: IllegalArgumentException) {
+                    throw GradleException("VOLT_KEYSTORE_BASE64 is not valid Base64", e)
+                }
+                val out = layout.buildDirectory.dir("signing").get().asFile
+                out.mkdirs()
+                File(out, "volt-autoscan-release.jks").apply { writeBytes(decoded) }
+            }
+            envPath != null -> {
+                require(storePass != null) { "VOLT_KEYSTORE_PATH is set but VOLT_KEYSTORE_PASSWORD is missing" }
+                val file = File(envPath)
+                require(file.isFile) { "VOLT_KEYSTORE_PATH does not point to a file: $envPath" }
+                file
+            }
+            storePass != null -> File(System.getProperty("user.home"), "keystores/volt-autoscan.jks").takeIf { it.isFile }
+            else -> null
+        }
+        if (keystoreFile != null && storePass != null && keyPass != null) {
             create("release") {
-                storeFile = ksFile
-                storePassword = System.getenv("VOLT_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("VOLT_KEY_ALIAS") ?: "volt-autoscan"
-                keyPassword = System.getenv("VOLT_KEY_PASSWORD") ?: System.getenv("VOLT_KEYSTORE_PASSWORD")
+                storeFile = keystoreFile
+                storePassword = storePass
+                keyAlias = aliasName
+                keyPassword = keyPass
             }
         }
     }
