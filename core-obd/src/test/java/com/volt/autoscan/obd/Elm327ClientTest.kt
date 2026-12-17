@@ -1,12 +1,17 @@
 package com.volt.autoscan.obd
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class Elm327ClientTest {
     private fun validAdapterHandler(
@@ -24,6 +29,39 @@ class Elm327ClientTest {
             } else FakeObdTransport.FakeResponse("?")
         }
         r
+    }
+
+    private class InterleavingTransport : ObdTransport {
+        private val active = AtomicBoolean(false)
+        val overlaps = AtomicInteger(0)
+        val sent = mutableListOf<String>()
+        @Volatile override var isOpen: Boolean = false
+        override suspend fun open() { isOpen = true }
+        override suspend fun write(data: ByteArray) {
+            if (!active.compareAndSet(false, true)) overlaps.incrementAndGet()
+            synchronized(sent) { sent += String(data, Charsets.US_ASCII).trim() }
+            yield()
+        }
+        override suspend fun readUntilPrompt(timeoutMs: Long): TransportRead {
+            yield()
+            active.set(false)
+            return TransportRead("OK\r\r>")
+        }
+        override suspend fun drain() {}
+        override fun close() { isOpen = false }
+    }
+
+    @Test fun concurrentCommandsAreSerialisedWithoutOverlap() = runTest {
+        val transport = InterleavingTransport()
+        transport.open()
+        val client = Elm327Client(transport)
+        coroutineScope {
+            val a = launch { client.execute("ATI", retries = 0, adaptive = false) }
+            val b = launch { client.execute("ATRV", retries = 0, adaptive = false) }
+            a.join(); b.join()
+        }
+        assertEquals("transport operations must never overlap", 0, transport.overlaps.get())
+        assertEquals(listOf("ATI", "ATRV"), transport.sent)
     }
 
     @Test fun parserNormalisesEchoAndClassifiesErrors() {
@@ -159,8 +197,57 @@ class Elm327ClientTest {
     @Test fun protocolCodeParserHandlesPrefixesAndDescriptions() {
         assertEquals("6", Elm327Client.parseProtocolCode("A6"))
         assertEquals("3", Elm327Client.parseProtocolCode("A3"))
+        assertEquals("6", Elm327Client.parseProtocolCode("6"))
+        assertEquals("6", Elm327Client.parseProtocolCode("A6\r\n"))
+        assertEquals("3", Elm327Client.parseProtocolCode("  a3  "))
+        assertEquals("A", Elm327Client.parseProtocolCode("AA"))
+        assertEquals("B", Elm327Client.parseProtocolCode("AB"))
         assertNull(Elm327Client.parseProtocolCode(""))
+        assertNull(Elm327Client.parseProtocolCode("A"))
+        assertNull(Elm327Client.parseProtocolCode("A0"))
+        assertNull(Elm327Client.parseProtocolCode("0"))
+        assertNull(Elm327Client.parseProtocolCode("D"))
+        assertNull(Elm327Client.parseProtocolCode("A66"))
+        assertNull(Elm327Client.parseProtocolCode("?"))
         assertTrue(Elm327Client.protocolDescription("3").contains("ISO 9141-2"))
         assertTrue(Elm327Client.protocolDescription("Z").contains("Unknown"))
+    }
+
+    @Test fun parserRejectsTruncatedInvalidAndOutOfRangeFrames() {
+        assertEquals(ElmStatus.MALFORMED, ElmParser.classify("010C", "garbage"))
+        assertEquals(ElmStatus.MALFORMED, ElmParser.classify("010C", "41 0E 10"))
+        assertEquals(ElmStatus.MALFORMED, ElmParser.classify("010C", "42 0C 1A F8"))
+        assertEquals(ElmStatus.EMPTY, ElmParser.classify("010C", "   \r\n"))
+        assertEquals(ElmStatus.UNSUPPORTED_COMMAND, ElmParser.classify("ATI", "?"))
+        assertEquals(ElmStatus.EMPTY, ElmParser.classify("ATI", ""))
+        assertEquals(ElmStatus.OK, ElmParser.classify("ATI", "ELM327 v2.1"))
+        assertEquals(ElmStatus.ADAPTER_ERROR, ElmParser.classify("010C", "BUFFER FULL"))
+        assertEquals(ElmStatus.ADAPTER_ERROR, ElmParser.classify("010C", "LV RESET"))
+        assertEquals(ElmStatus.ADAPTER_ERROR, ElmParser.classify("010C", "ERR99"))
+        assertEquals("41 0C 1A F8", ElmParser.normalize("SEARCHING...\nBUS INIT: ...OK\n010C\n41 0C 1A F8\n>", "010C"))
+    }
+
+    @Test fun truncatedPidPayloadNeverFabricatesValue() = runTest {
+        val transport = FakeObdTransport { cmd ->
+            when (cmd) {
+                "010C" -> FakeObdTransport.FakeResponse("41 0C")
+                "010D" -> FakeObdTransport.FakeResponse("41 0D 32")
+                else -> FakeObdTransport.FakeResponse("NO DATA")
+            }
+        }
+        transport.open()
+        val client = Elm327Client(transport)
+        // Header/PID match, but the two RPM data bytes are missing: decoded value stays null and the
+        // measurement is marked UNRELIABLE rather than inventing 0 rpm.
+        val truncated = client.queryPid(0x0C, retries = 0)
+        val m = truncated.measurement
+        assertNotNull(m)
+        assertNull(m!!.value)
+        assertEquals(Reliability.UNRELIABLE, m.reliability)
+        assertEquals("--", m.formatted())
+        assertNotNull(m.detail)
+        val good = client.queryPid(0x0D, retries = 0)
+        assertEquals(ElmStatus.OK, good.outcome.status)
+        assertEquals(50.0, good.measurement!!.value!!, 0.001)
     }
 }

@@ -30,6 +30,9 @@ data class AdapterInfo(
     val unsupportedInitCommands: List<String>,
     val ecuVerified: Boolean,
     val initialPidBitmapResponse: String,
+    val driverId: String = AdapterRegistry.ELM327_DRIVER_ID,
+    val adapterCapabilities: AdapterCapabilities? = null,
+    val vehicleProtocol: VehicleProtocol? = null,
 )
 
 data class PidQuery(val outcome: CommandOutcome, val measurement: Measurement?)
@@ -66,8 +69,8 @@ object ElmParser {
         val normalized = normalize(raw, command)
         if (normalized.lines().any { it.trim() == "?" } || normalized.trim() == "?") return ElmStatus.UNSUPPORTED_COMMAND
         val cmd = command.trim().uppercase(Locale.US)
-        if (cmd.startsWith("AT")) {
-            // ATI / ATDPN / ATRV return text rather than OK.
+        if (cmd.startsWith("AT") || cmd == "STI" || cmd == "STDI") {
+            // ATI / ATDPN / ATRV / STI / STDI return text rather than OK.
             return if (normalized.isNotBlank() || upper.contains("OK")) ElmStatus.OK else ElmStatus.MALFORMED
         }
         val tokens = PidDecoder.hexTokens(raw)
@@ -155,7 +158,7 @@ class Elm327Client(
                 throw e
             } catch (e: Exception) {
                 transport.close()
-                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Bluetooth write failed: ${e.message ?: "I/O error"}", e))
+                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Adapter transport write failed: ${e.message ?: "I/O error"}", e))
             }
             val read = try {
                 transport.readUntilPrompt(effTimeout)
@@ -163,11 +166,11 @@ class Elm327Client(
                 throw e
             } catch (e: Exception) {
                 transport.close()
-                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Bluetooth read failed: ${e.message ?: "I/O error"}", e))
+                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Adapter transport read failed: ${e.message ?: "I/O error"}", e))
             }
             if (read.eof) {
                 transport.close()
-                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Adapter closed the Bluetooth connection"))
+                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Adapter closed the transport connection"))
             }
             val status = if (read.timedOut) ElmStatus.TIMEOUT else ElmParser.classify(cmd, read.data)
             val normalized = ElmParser.normalize(read.data, cmd)
@@ -196,80 +199,16 @@ class Elm327Client(
     }
 
     /**
-     * Initialises the adapter tolerantly. Clone adapters may not support every AT command, so
-     * unsupported optional commands are recorded but do not abort initialisation. A verified
-     * positive Mode 01 response from the ECU is required before monitoring can begin.
+     * Initialises the adapter tolerantly through the registered adapter driver. Unsupported
+     * optional AT commands are recorded but do not abort initialisation; a verified positive
+     * Mode 01 response from the ECU is required before monitoring can begin.
      */
-    suspend fun initialize(): AdapterInfo {
-        if (!transport.isOpen) transport.open()
-        adaptiveMs = 2000L
-        val supported = mutableListOf<String>()
-        val unsupported = mutableListOf<String>()
+    suspend fun initialize(): AdapterInfo = initializeWith(AdapterRegistry.defaultDriver()).info
 
-        val atz = execute("ATZ", timeoutMs = 3500, retries = 0, adaptive = false)
-        when (atz.status) {
-            ElmStatus.OK -> supported.add("ATZ")
-            ElmStatus.UNSUPPORTED_COMMAND -> unsupported.add("ATZ")
-            else -> unsupported.add("ATZ")
-        }
-        for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) {
-            val result = execute(cmd, timeoutMs = 1500, retries = 0, adaptive = false)
-            if (result.status == ElmStatus.OK) supported.add(cmd) else unsupported.add(cmd)
-        }
-
-        val identity = execute("ATI", timeoutMs = 1500, retries = 0, adaptive = false)
-            .takeIf { it.status == ElmStatus.OK }
-            ?.let { it.normalized.replace("\n", " ").trim() }
-            ?.takeIf { it.isNotBlank() }
-            ?: "ELM327-compatible adapter"
-
-        val ecu = execute("0100", timeoutMs = 10000, retries = 1, adaptive = false)
-        when (ecu.status) {
-            ElmStatus.OK -> {
-                val bitmap = PidDecoder.bytes(ecu.raw, 1, 0)
-                if (bitmap == null || bitmap.size < 4) {
-                    throw ObdException(ObdError(ObdErrorType.INVALID_RESPONSE, "Adapter replied to 0100 without a valid 41 00 PID bitmap"))
-                }
-            }
-            ElmStatus.TIMEOUT -> {
-                val type = if (atz.status == ElmStatus.TIMEOUT && supported.isEmpty() && identity.startsWith("ELM327-compatible")) {
-                    ObdErrorType.ADAPTER_INIT_FAILED
-                } else ObdErrorType.ECU_COMMUNICATION_FAILED
-                throw ObdException(ObdError(type, "No response to 0100: check ignition, adapter seating and vehicle OBD-II support"))
-            }
-            ElmStatus.UNABLE_TO_CONNECT, ElmStatus.NO_DATA -> throw ObdException(
-                ObdError(ObdErrorType.ECU_COMMUNICATION_FAILED, "Adapter is alive but the ECU did not answer (${ecu.status}). Check ignition and protocol.")
-            )
-            ElmStatus.UNSUPPORTED_COMMAND -> throw ObdException(
-                ObdError(ObdErrorType.UNSUPPORTED_PROTOCOL, "Adapter rejected the 0100 OBD-II request")
-            )
-            ElmStatus.ADAPTER_ERROR -> throw ObdException(
-                ObdError(ObdErrorType.ECU_COMMUNICATION_FAILED, "Adapter reported a bus/protocol error: ${ecu.text.ifBlank { ecu.status.name }}")
-            )
-            ElmStatus.MALFORMED, ElmStatus.EMPTY -> {
-                val type = if (supported.isEmpty() && atz.status == ElmStatus.TIMEOUT) ObdErrorType.ADAPTER_INIT_FAILED else ObdErrorType.INVALID_RESPONSE
-                throw ObdException(ObdError(type, "Invalid response to 0100: ${ecu.raw.take(80).ifBlank { "empty" }}"))
-            }
-            ElmStatus.STOPPED, ElmStatus.DISCONNECTED -> throw ObdException(
-                ObdError(ObdErrorType.ADAPTER_INIT_FAILED, "Adapter stopped during initialisation")
-            )
-        }
-
-        val dpn = execute("ATDPN", timeoutMs = 1500, retries = 0, adaptive = false)
-        val protocolCode = if (dpn.status == ElmStatus.OK) parseProtocolCode(dpn.normalized) else null
-        if (dpn.status == ElmStatus.OK) supported.add("ATDPN") else unsupported.add("ATDPN")
-        val protocol = protocolCode?.let { protocolDescription(it) } ?: "Auto-detected by ELM327 (ATSP0); protocol code unavailable"
-
-        return AdapterInfo(
-            identity = identity,
-            protocolCode = protocolCode,
-            protocolDescription = protocol,
-            supportedInitCommands = supported,
-            unsupportedInitCommands = unsupported,
-            ecuVerified = true,
-            initialPidBitmapResponse = ecu.raw,
-        )
-    }
+    suspend fun initializeWith(
+        driver: AdapterDriver,
+        onStage: (ConnectionStage) -> Unit = {},
+    ): AdapterInitialization = driver.initialize(this, onStage)
 
     suspend fun ensureOpen() {
         if (!transport.isOpen) transport.open()
@@ -295,8 +234,12 @@ class Elm327Client(
     companion object {
         fun parseProtocolCode(dpn: String): String? {
             val lastLine = dpn.lines().map { it.trim() }.lastOrNull { it.isNotEmpty() } ?: return null
-            val match = Regex("([1-9A-C])$").find(lastLine.uppercase(Locale.US)) ?: return null
-            return match.groupValues[1]
+            val upper = lastLine.uppercase(Locale.US)
+            // ATDPN returns "A<code>" when automatic protocol search is enabled, or just "<code>" otherwise.
+            // A bare "A" is an incomplete auto prefix, not protocol A (which appears as "AA").
+            if (upper == "A") return null
+            val code = if (upper.length > 1 && upper.startsWith("A")) upper.substring(1) else upper
+            return code.takeIf { it.length == 1 && (it[0] in '1'..'9' || it[0] in 'A'..'C') }
         }
 
         fun protocolDescription(code: String): String = when (code.uppercase(Locale.US)) {

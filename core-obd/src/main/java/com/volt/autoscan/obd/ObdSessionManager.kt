@@ -16,9 +16,24 @@ import kotlinx.coroutines.withContext
 
 sealed interface SessionState {
     data object Disconnected : SessionState
-    data class Connecting(val address: String, val name: String) : SessionState
-    data class Initializing(val address: String, val name: String) : SessionState
-    data class Discovering(val address: String, val name: String, val progress: String) : SessionState
+    data class Connecting(
+        val address: String,
+        val name: String,
+        val stage: ConnectionStage = ConnectionStage.TRANSPORT_CONNECTING,
+        val detail: String = "",
+    ) : SessionState
+    data class Initializing(
+        val address: String,
+        val name: String,
+        val stage: ConnectionStage = ConnectionStage.ADAPTER_INITIALIZING,
+        val detail: String = "",
+    ) : SessionState
+    data class Discovering(
+        val address: String,
+        val name: String,
+        val progress: String,
+        val stage: ConnectionStage = ConnectionStage.ECU_RESPONDING,
+    ) : SessionState
     data class Monitoring(
         val address: String,
         val name: String,
@@ -26,21 +41,36 @@ sealed interface SessionState {
         val protocol: String,
         val workingSensors: Int,
         val advertisedSensors: Int,
+        val target: AdapterTarget? = null,
+        val vehicleProtocol: VehicleProtocol? = null,
+        val stage: ConnectionStage = ConnectionStage.LIVE_DATA,
     ) : SessionState
     data class Reconnecting(
         val name: String,
         val attempt: Int,
         val retryInMs: Long,
         val lastError: ObdError,
+        val target: AdapterTarget? = null,
+        val lastStage: ConnectionStage? = null,
     ) : SessionState
-    data class Failed(val name: String, val error: ObdError) : SessionState
+    data class Failed(
+        val name: String,
+        val error: ObdError,
+        val target: AdapterTarget? = null,
+        val stage: ConnectionStage = ConnectionStage.FAILED,
+    ) : SessionState
 }
 
 /**
- * Owns the complete OBD lifecycle: Bluetooth transport open, ELM327 initialisation, sensor
- * discovery, adaptive polling and exponential-backoff reconnection. UI and the foreground
- * service only observe flows and call connect/disconnect; monitoring does not depend on an
- * Activity being alive.
+ * Owns the complete OBD lifecycle for every physical transport: transport open, adapter protocol
+ * initialisation, protocol/ECU verification, sensor discovery, adaptive polling and
+ * exponential-backoff reconnection. UI and the foreground service only observe flows and call
+ * connect/disconnect; monitoring does not depend on an Activity being alive.
+ *
+ * Distinct public stages are published through [connectionStage] and embedded in [SessionState]:
+ * adapter discovered → physical transport connected → adapter initialised → vehicle protocol
+ * detected → ECU responding → live diagnostic data available. Socket/pairing success is never
+ * treated as ECU success.
  */
 class ObdSessionManager(
     private val transportFactory: (String) -> ObdTransport,
@@ -54,12 +84,22 @@ class ObdSessionManager(
         query: suspend (Int) -> PidQuery,
         heartbeat: suspend () -> Unit,
     ) -> MonitorEngine = { query, heartbeat -> MonitorEngine(query, heartbeat, clock) },
+    private val targetTransportFactory: ((AdapterTarget) -> ObdTransport)? = null,
 ) {
     private val lock = Any()
     private val diagnosticGate = Mutex()
 
     private val _state = MutableStateFlow<SessionState>(SessionState.Disconnected)
     val state: StateFlow<SessionState> = _state.asStateFlow()
+
+    private val _connectionStage = MutableStateFlow(ConnectionStage.DISCONNECTED)
+    val connectionStage: StateFlow<ConnectionStage> = _connectionStage.asStateFlow()
+
+    private val _vehicleProtocol = MutableStateFlow<VehicleProtocol?>(null)
+    val vehicleProtocol: StateFlow<VehicleProtocol?> = _vehicleProtocol.asStateFlow()
+
+    private val _adapterCapabilities = MutableStateFlow<AdapterCapabilities?>(null)
+    val adapterCapabilities: StateFlow<AdapterCapabilities?> = _adapterCapabilities.asStateFlow()
 
     private val _sensors = MutableStateFlow(SensorInventory.initialNotTested())
     val sensors: StateFlow<List<SensorRecord>> = _sensors.asStateFlow()
@@ -74,6 +114,7 @@ class ObdSessionManager(
     val lastConnectedAtMs: StateFlow<Long?> = _lastConnectedAtMs.asStateFlow()
 
     @Volatile private var desiredConnected: Boolean = false
+    @Volatile private var currentTarget: AdapterTarget? = null
     @Volatile private var currentAddress: String? = null
     @Volatile private var currentName: String? = null
     private var generation: Long = 0L
@@ -84,6 +125,7 @@ class ObdSessionManager(
     val isDesiredConnected: Boolean get() = desiredConnected
     val connectedAddress: String? get() = currentAddress
     val connectedName: String? get() = currentName
+    val connectedTarget: AdapterTarget? get() = currentTarget
 
     private fun isCurrent(gen: Long): Boolean = synchronized(lock) { gen == generation }
 
@@ -91,18 +133,47 @@ class ObdSessionManager(
         if (!isCurrent(gen)) throw CancellationException("Connection superseded by a newer request")
     }
 
+    private fun stageOf(state: SessionState): ConnectionStage = when (state) {
+        SessionState.Disconnected -> ConnectionStage.DISCONNECTED
+        is SessionState.Connecting -> state.stage
+        is SessionState.Initializing -> state.stage
+        is SessionState.Discovering -> state.stage
+        is SessionState.Monitoring -> ConnectionStage.LIVE_DATA
+        is SessionState.Reconnecting -> ConnectionStage.RECONNECTING
+        is SessionState.Failed -> ConnectionStage.FAILED
+    }
+
     private fun publishState(gen: Long, state: SessionState): Boolean = synchronized(lock) {
         if (gen != generation) return false
         _state.value = state
+        _connectionStage.value = stageOf(state)
         true
     }
 
-    /** User-initiated connect. Replaces any previous connection or backoff wait immediately. */
+    private fun publishStage(gen: Long, stage: ConnectionStage): Boolean = synchronized(lock) {
+        if (gen != generation) return false
+        _connectionStage.value = stage
+        _state.value = when (val current = _state.value) {
+            is SessionState.Connecting -> current.copy(stage = stage)
+            is SessionState.Initializing -> current.copy(stage = stage)
+            is SessionState.Discovering -> current.copy(stage = stage)
+            else -> current
+        }
+        true
+    }
+
+    /** User-initiated connect for Bluetooth Classic compatibility (existing call sites). */
     fun connect(address: String, name: String) {
+        connect(AdapterTarget.BluetoothClassic(address, name))
+    }
+
+    /** User-initiated connect for any supported physical transport. Replaces any prior session. */
+    fun connect(target: AdapterTarget) {
         synchronized(lock) {
             desiredConnected = true
-            currentAddress = address
-            currentName = name
+            currentTarget = target
+            currentAddress = target.stableId
+            currentName = target.displayName
             generation++
             val gen = generation
             connectionJob?.cancel()
@@ -110,18 +181,22 @@ class ObdSessionManager(
             activeClient = null
             _measurements.value = emptyMap()
             _adapterInfo.value = null
+            _vehicleProtocol.value = null
+            _adapterCapabilities.value = null
             _lastConnectedAtMs.value = null
-            _state.value = SessionState.Connecting(address, name)
-            connectionJob = scope.launch { connectionLoop(gen, address, name) }
+            _connectionStage.value = ConnectionStage.ADAPTER_DISCOVERED
+            _state.value = SessionState.Connecting(target.stableId, target.displayName, stage = ConnectionStage.ADAPTER_DISCOVERED)
+            connectionJob = scope.launch { connectionLoop(gen, target) }
         }
     }
 
-    /** User-initiated disconnect. Cancels reconnection and closes the socket. */
+    /** User-initiated disconnect. Cancels reconnection and closes the transport. */
     fun disconnect() {
         val job: Job?
         val client: Elm327Client?
         synchronized(lock) {
             desiredConnected = false
+            currentTarget = null
             currentAddress = null
             currentName = null
             generation++
@@ -130,17 +205,20 @@ class ObdSessionManager(
             client = activeClient
             activeClient = null
             _measurements.value = emptyMap()
+            _adapterInfo.value = null
+            _vehicleProtocol.value = null
+            _adapterCapabilities.value = null
             _lastConnectedAtMs.value = null
+            _connectionStage.value = ConnectionStage.DISCONNECTED
             _state.value = SessionState.Disconnected
         }
         job?.cancel()
         client?.close()
     }
 
-    /** Immediately retries using the current adapter, resetting any pending backoff. */
+    /** Immediately retries using the current adapter target, resetting any pending backoff. */
     fun reconnectNow() {
-        val address = currentAddress ?: return
-        val name = currentName ?: address
+        val target = currentTarget ?: return
         synchronized(lock) {
             desiredConnected = true
             generation++
@@ -150,9 +228,12 @@ class ObdSessionManager(
             activeClient = null
             _measurements.value = emptyMap()
             _adapterInfo.value = null
+            _vehicleProtocol.value = null
+            _adapterCapabilities.value = null
             _lastConnectedAtMs.value = null
-            _state.value = SessionState.Connecting(address, name)
-            connectionJob = scope.launch { connectionLoop(gen, address, name) }
+            _connectionStage.value = ConnectionStage.ADAPTER_DISCOVERED
+            _state.value = SessionState.Connecting(target.stableId, target.displayName, stage = ConnectionStage.ADAPTER_DISCOVERED)
+            connectionJob = scope.launch { connectionLoop(gen, target) }
         }
     }
 
@@ -162,7 +243,7 @@ class ObdSessionManager(
      */
     fun onHostResume() {
         if (!desiredConnected) return
-        if (currentAddress == null) return
+        if (currentTarget == null) return
         when (_state.value) {
             is SessionState.Reconnecting, is SessionState.Failed, SessionState.Disconnected -> reconnectNow()
             else -> Unit // Connecting / Initializing / Discovering / Monitoring need no action.
@@ -170,25 +251,62 @@ class ObdSessionManager(
     }
 
     fun onWake() {
-        if (desiredConnected && currentAddress != null && _state.value is SessionState.Reconnecting) reconnectNow()
+        if (desiredConnected && currentTarget != null && _state.value is SessionState.Reconnecting) reconnectNow()
     }
 
-    private suspend fun connectionLoop(gen: Long, address: String, name: String) {
+    private fun isFatal(error: ObdError): Boolean = when (error.type) {
+        ObdErrorType.PERMISSION_DENIED, ObdErrorType.UNSUPPORTED_PROTOCOL, ObdErrorType.UNSUPPORTED_ADAPTER -> true
+        else -> false
+    }
+
+    private fun createTransport(target: AdapterTarget): ObdTransport {
+        val factory = targetTransportFactory
+        if (factory != null) return factory(target)
+        if (target is AdapterTarget.BluetoothClassic) return transportFactory(target.address)
+        throw ObdException(
+            ObdError(
+                ObdErrorType.UNSUPPORTED_ADAPTER,
+                "No transport factory is configured for ${target.kind.label}",
+                stage = ConnectionStage.ADAPTER_DISCOVERED,
+                recovery = RecoveryHints.forError(ObdErrorType.UNSUPPORTED_ADAPTER, ConnectionStage.ADAPTER_DISCOVERED),
+            )
+        )
+    }
+
+    private suspend fun connectionLoop(gen: Long, target: AdapterTarget) {
         var attempt = 0
         var lastError: ObdError? = null
+        val address = target.stableId
+        val name = target.displayName
         while (currentCoroutineContext().isActive) {
             if (!desiredConnected || !isCurrent(gen)) return
-            if (!publishState(gen, SessionState.Connecting(address, name))) return
+            if (!publishState(gen, SessionState.Connecting(address, name, stage = ConnectionStage.TRANSPORT_CONNECTING))) return
+            var stage = ConnectionStage.TRANSPORT_CONNECTING
             val transport = try {
-                transportFactory(address)
+                createTransport(target)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val error = ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Bluetooth unavailable", e)
+                val rawError = if (e is ObdException) e.error else ObdError(
+                    ObdErrorType.CONNECTION_FAILED,
+                    e.message ?: "Transport unavailable",
+                    e,
+                    stage = ConnectionStage.TRANSPORT_CONNECTING,
+                )
+                val error = RecoveryHints.enrich(rawError, ConnectionStage.TRANSPORT_CONNECTING)
                 lastError = error
+                if (isFatal(error)) {
+                    synchronized(lock) {
+                        if (gen != generation) return
+                        desiredConnected = false
+                        _connectionStage.value = ConnectionStage.FAILED
+                        _state.value = SessionState.Failed(name, error, target = target, stage = ConnectionStage.FAILED)
+                    }
+                    return
+                }
                 attempt++
                 val backoff = backoffFor(attempt)
-                if (!publishState(gen, SessionState.Reconnecting(name, attempt, backoff, error))) return
+                if (!publishState(gen, SessionState.Reconnecting(name, attempt, backoff, error, target = target, lastStage = ConnectionStage.TRANSPORT_CONNECTING))) return
                 delay(backoff)
                 continue
             }
@@ -208,19 +326,30 @@ class ObdSessionManager(
             try {
                 client.open()
                 ensureCurrent(gen)
-                if (!publishState(gen, SessionState.Initializing(address, name))) {
+                publishStage(gen, ConnectionStage.TRANSPORT_CONNECTED)
+                stage = ConnectionStage.ADAPTER_INITIALIZING
+                if (!publishState(gen, SessionState.Initializing(address, name, stage = ConnectionStage.ADAPTER_INITIALIZING, detail = "Physical transport connected"))) {
                     throw CancellationException("Connection superseded by a newer request")
                 }
-                val info = client.initialize()
+                val initialization = client.initializeWith(AdapterRegistry.driverForTarget(target)) { newStage ->
+                    if (isCurrent(gen)) {
+                        stage = newStage
+                        publishStage(gen, newStage)
+                    }
+                }
                 ensureCurrent(gen)
                 synchronized(lock) {
                     if (gen != generation) throw CancellationException("Connection superseded by a newer request")
-                    _adapterInfo.value = info
+                    _adapterInfo.value = initialization.info
+                    _vehicleProtocol.value = initialization.vehicleProtocol
+                    _adapterCapabilities.value = initialization.capabilities
                 }
-                if (!publishState(gen, SessionState.Discovering(address, name, "Reading supported PID bitmaps"))) {
+                stage = ConnectionStage.ECU_RESPONDING
+                publishStage(gen, ConnectionStage.ECU_RESPONDING)
+                if (!publishState(gen, SessionState.Discovering(address, name, "Reading supported PID bitmaps", stage = ConnectionStage.ECU_RESPONDING))) {
                     throw CancellationException("Connection superseded by a newer request")
                 }
-                val discovery = SensorDiscovery(client, clock, validationTimeoutMs).discover(info.initialPidBitmapResponse) { progress ->
+                val discovery = SensorDiscovery(client, clock, validationTimeoutMs).discover(initialization.info.initialPidBitmapResponse) { progress ->
                     synchronized(lock) {
                         if (gen == generation) {
                             val current = _state.value
@@ -230,14 +359,16 @@ class ObdSessionManager(
                 }
                 ensureCurrent(gen)
                 val monitoring = SessionState.Monitoring(
-                    address = address, name = name, adapterInfo = info, protocol = info.protocolDescription,
+                    address = address, name = name, adapterInfo = initialization.info, protocol = initialization.info.protocolDescription,
                     workingSensors = discovery.workingCount, advertisedSensors = discovery.advertisedSensorCount,
+                    target = target, vehicleProtocol = initialization.vehicleProtocol, stage = ConnectionStage.LIVE_DATA,
                 )
                 synchronized(lock) {
                     if (gen != generation) throw CancellationException("Connection superseded by a newer request")
                     _sensors.value = discovery.sensors
                     _measurements.value = emptyMap()
                     _lastConnectedAtMs.value = clock()
+                    _connectionStage.value = ConnectionStage.LIVE_DATA
                     _state.value = monitoring
                 }
                 attempt = 0
@@ -256,6 +387,7 @@ class ObdSessionManager(
                                     ObdError(
                                         if (hb.status == ElmStatus.TIMEOUT) ObdErrorType.TIMEOUT else ObdErrorType.ECU_COMMUNICATION_FAILED,
                                         "ECU heartbeat failed: ${hb.status}",
+                                        stage = ConnectionStage.LIVE_DATA,
                                     )
                                 )
                             }
@@ -297,7 +429,7 @@ class ObdSessionManager(
                         }
                     },
                 )
-                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Monitoring loop stopped unexpectedly"))
+                throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Monitoring loop stopped unexpectedly", stage = ConnectionStage.LIVE_DATA))
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { client.close() }
                 synchronized(lock) { if (activeClient === client) activeClient = null }
@@ -306,6 +438,7 @@ class ObdSessionManager(
                 client.close()
                 synchronized(lock) { if (activeClient === client) activeClient = null }
                 if (!isCurrent(gen)) return
+                val error = RecoveryHints.enrich(e.error, stage)
                 synchronized(lock) {
                     if (gen != generation) return
                     _measurements.value = emptyMap()
@@ -316,16 +449,17 @@ class ObdSessionManager(
                         else s
                     }
                 }
-                lastError = e.error
+                lastError = error
                 if (!desiredConnected) {
                     publishState(gen, SessionState.Disconnected)
                     return
                 }
-                if (e.error.type == ObdErrorType.PERMISSION_DENIED || e.error.type == ObdErrorType.UNSUPPORTED_PROTOCOL) {
+                if (isFatal(error)) {
                     synchronized(lock) {
                         if (gen != generation) return
                         desiredConnected = false
-                        _state.value = SessionState.Failed(name, e.error)
+                        _connectionStage.value = ConnectionStage.FAILED
+                        _state.value = SessionState.Failed(name, error, target = target, stage = ConnectionStage.FAILED)
                     }
                     return
                 }
@@ -342,14 +476,16 @@ class ObdSessionManager(
                         else s
                     }
                 }
-                lastError = ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Unexpected communication error", e)
+                lastError = RecoveryHints.enrich(
+                    ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Unexpected communication error", e, stage = stage),
+                    stage,
+                )
             }
 
             if (!desiredConnected) {
                 synchronized(lock) {
                     if (gen == generation) {
                         _state.value = SessionState.Disconnected
-                        _measurements.value = emptyMap()
                     }
                 }
                 return
@@ -358,7 +494,7 @@ class ObdSessionManager(
             attempt++
             val error = lastError ?: ObdError(ObdErrorType.DISCONNECTED, "Connection lost")
             val backoff = backoffFor(attempt)
-            if (!publishState(gen, SessionState.Reconnecting(name, attempt, backoff, error))) return
+            if (!publishState(gen, SessionState.Reconnecting(name, attempt, backoff, error, target = target, lastStage = stage))) return
             try {
                 delay(backoff)
             } catch (e: CancellationException) {
