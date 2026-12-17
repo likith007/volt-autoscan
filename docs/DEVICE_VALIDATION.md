@@ -1,39 +1,88 @@
 # Physical device validation checklist
 
-**Status: NOT PERFORMED.** The build environment had no K2501 head unit, no ELM327 adapter, no Android device/emulator and no vehicle. Everything below must be executed before claiming production readiness on hardware.
+**Status: PARTIAL.**
+
+- **K2501 UI:** validated on a real K2501 head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi) with the 1.0.1 debug APK — splash, dashboard/rail, full-screen edge-to-edge behaviour, QUICK drawer, About/vehicle-profile dialog, encrypted-backup dialog and inline validation error were exercised; no crash occurred.
+- **K2501 Bluetooth Classic + ELM327:** **BLOCKED by the head-unit ROM** (standard Android Bluetooth stack is stripped/stuck; see diagnosis below).
+- **Physical ELM327 adapter, ECU communication and real vehicle data:** **NOT TESTED** on any device. On a phone/tablet with a working Android Bluetooth Classic stack, still execute sections C–J below.
+
+## Real K2501 UI validation performed
+
+Environment:
+
+- Device: K2501 head unit, Android 10 (API 29), `armeabi-v7a`, 1024×600, 160 dpi.
+- Connection: `adb -s 192.168.29.69:5555` (root shell; Android `uid=0`).
+- APK: final `app-debug.apk` (`com.volt.autoscan.debug`, versionCode 2, versionName `1.0.1-debug`), pure Kotlin with no native `.so` libraries.
+- Verification date: 2026-12-17.
+
+Observed results:
+
+- [x] Debug APK installs and launches on API 29 ARMv7.
+- [x] Launcher activity `SplashActivity` renders the branded splash (gradient background, radar mark, wordmark, tagline) and transitions to `MainActivity` after the first-draw dwell; `mResumedActivity` became `MainActivity`.
+- [x] Dashboard renders at 1024×600 with the six-slot rail on the right, custom Canvas fuel gauge and metric strip; no old blocking top panel.
+- [x] Edge-to-edge full-screen layout with hidden system bars and content insets applied correctly on the K2501; no overlap of the 72 dp top strip.
+- [x] QUICK drawer opens and its actions are reachable; About dialog shows the new primary logo/wordmark, version `1.0.1-debug`, vehicle profile and facts-vs-assumptions text; dialog windows remain edge-to-edge/immersive.
+- [x] Encrypted-backup dialog opens and displays inline validation error (`Use a password of at least 8 characters.` as captured) without crashing or dismissing the screen.
+- [x] `logcat` showed no `FATAL EXCEPTION`/crash from `com.volt.autoscan.debug` during these runs.
+- [x] Debug APK signature verified with `apksigner` (APK Signature Scheme v2, `CN=Android Debug`); debug APK resources inspected: adaptive icon XML, density PNGs, brand drawables and splash resources packaged; no old launcher resource.
+- [ ] Rotation/recreation, long 30+ minute run, SAF backup/restore end-to-end, share sheet, update check on device and full monitoring flow remain unexecuted on this head unit due to the Bluetooth blocker/time constraints.
+
+## K2501 Bluetooth stack diagnosis (blocked — ROM defect, not an app defect)
+
+The user reported that a Bluetooth 2.1 ELM327 scanner does not appear in Android **Pair new device** on this head unit. Read-only device diagnostics showed:
+
+- `dumpsys bluetooth_manager`: adapter reports `enabled: true` but state is `BLE_TURNING_ON`; `AdapterState curState=TurningBleOnState`; bonded device list is empty. `svc bluetooth disable` did not recover the state.
+- Logcat when enabling Bluetooth: `Unable to start service Intent { cmp=com.android.bluetooth/.gatt.GattService } U=0: not found`.
+- The ROM's `/system/app/Bluetooth/Bluetooth.apk` is stripped: manifest/services include `AdapterService` and a Room service but omit `GattService`/standard profile services expected from AOSP Bluetooth. Android's standard Bluetooth Classic path therefore cannot complete initialization or expose pairing/discovery.
+- The vendor Bluetooth stack runs separately:
+  - `gocsdk_8800` (PID 2064, worker 12987), command line `/system/bin/gocsdk_8800 /dev/ttyS1 1500000`.
+  - Worker holds `/dev/ttyS1` open (fd 13) and serves local UNIX sockets `/dev/socket/goc_control`, `goc_data`, `ble_socket`, `ble_cmd_socket`, `goc_spp` (world-rw, SELinux Permissive on this ROM).
+  - Vendor app `com.bt.bc03` (BC03BTService 2.5.6) and `com.nwd.bt.music` etc. use vendor AIDL/LocalSocket APIs (`com.bt.hd.link`, `requestConnectSpp`, `IND_SPP_HEAD`, etc.); `goc_spp` is a proprietary IPC channel, not raw RFCOMM/ELM327 bytes.
+  - No `/dev/rfcomm*` device exists; only `/dev/pts/0`, `/dev/pts/1` PTYs and `/dev/ttyS*` UARTs.
+  - `socat`/Python are not installed on the stereo (only toybox `nc`); Termux on the host is a different device from the stereo.
+- Conclusion: **standard Android Bluetooth Classic is broken at the ROM/system-image level on this K2501**, so system **Pair new device** cannot discover the BT 2.1 ELM327. The app intentionally does not patch system partitions/APKs, connect to vendor-internal sockets, or reverse-engineer the proprietary GOC protocol. Its Bluetooth facade detects transitional states and shows an accurate warning instead of a misleading empty paired-device message.
+
+### Options to get working OBD-II on this head unit
+
+1. **Use another Android phone (e.g. Poco) with a working Bluetooth Classic stack** — pair the ELM327 there and run VOLT AutoScan; the app uses standard public Android Bluetooth APIs.
+2. **Update/replace the K2501 firmware/ROM** with one whose Android Bluetooth stack is intact, or ask the head-unit vendor for a fix; this is outside the app.
+3. A **Wi-Fi/TCP ELM327** or USB-serial adapter would require a separate app transport feature that is not part of 1.0.1 (the current app is Bluetooth Classic SPP only).
+4. The vendor Bluetooth app (`com.bt.bc03`) may pair/manage its own BT devices, but its data path is proprietary and not usable from standard Android Bluetooth APIs without custom vendor integration (scope change; not implemented).
 
 ## Test targets
 
 - **Head unit:** K2501, Android 10 (API 29), ARMv7 (`armeabi-v7a`), 1024×600, 160 dpi, right-hand drive.
-- **Phone/tablet sanity:** one API 33+ device (runtime Bluetooth permissions, notifications, scoped storage/SAF).
-- **Adapter:** ELM327 Bluetooth Classic (SPP) — ideally at least one genuine ELM327 v1.5 and one common clone.
+- **Phone/tablet sanity (recommended for remaining validation):** a phone with a working Bluetooth Classic stack (e.g. Poco), plus ideally one API 33+ device (runtime Bluetooth permissions, notifications, scoped storage/SAF).
+- **Adapter:** ELM327 Bluetooth Classic (SPP) — ideally one genuine ELM327 v1.5 and one common clone; ELM327 v2.1 BT 2.1 adapter is what the user has. Pair PIN usually `1234` or `0000`.
 - **Vehicle:** 2011 Hyundai i20 PB 1.2 Kappa MPI (1197 cc, 4 cyl, petrol), or a bench OBD-II ECU simulator.
 
 ## A. Install and launch
 
-- [ ] `adb install -r app/build/outputs/apk/debug/app-debug.apk` succeeds on API 29 ARMv7.
-- [ ] Debug APK verifies with `apksigner verify` (debug key). Release unsigned APK only used after signing per `docs/SIGNING.md`.
-- [ ] App launches without crash; no action-bar; right rail visible on the right; six slots DRIVE/ENGINE/ADVANCED/HISTORY/QUICK/MODE fit on 1024×600 without scrolling/clipping.
+- [x] `adb install -r app/build/outputs/apk/debug/app-debug.apk` succeeds on API 29 ARMv7 K2501.
+- [x] Debug APK verifies with `apksigner verify --verbose` (debug key, v2 scheme). Release unsigned APK only used after signing per `docs/SIGNING.md`.
+- [x] App launches without crash; branded splash completes; no action-bar; right rail visible with six slots DRIVE/ENGINE/ADVANCED/HISTORY/QUICK/MODE fitting at 1024×600.
 - [ ] Rotate to portrait/landscape (phone/tablet) and confirm layout remains usable (gauges/cards fit or scroll).
-- [ ] Status/navigation bars do not overlap content on Android 10 and on an edge-to-edge Android 15 device.
+- [x] Status/navigation bars do not overlap content on the K2501 Android 10; verify on an edge-to-edge Android 15 phone/tablet.
+- [ ] Verify cold-start splash with reduced motion enabled (system animator scale off).
 
 ## B. Permissions (version-aware)
 
-- [ ] Android 10/11 (API 29/30): no runtime Bluetooth permission prompt appears for bonded-device connection; Bluetooth off shows guidance and opens Bluetooth settings.
+- [ ] Android 10/11 (API 29/30): no runtime Bluetooth permission prompt for bonded-device connection; Bluetooth off shows guidance and opens Bluetooth settings.
 - [ ] Android 12+ (API 31+): QUICK → Connection prompts for Nearby devices/`BLUETOOTH_CONNECT`; denial shows explanation dialog + App settings button; granting then connecting works.
 - [ ] Android 13+: notification permission requested on connect and from Alert centre; denying still allows connection and in-app alerts; granting shows foreground notification and alert notifications.
 - [ ] Offline update check fails gracefully; no other network access occurs (verify with network monitor or airplane mode).
 - [ ] First connect with notifications denied shows no crash in `ObdMonitorService`/`AlertNotifier`.
 
-## C. Bluetooth Classic + ELM327
+## C. Bluetooth Classic + ELM327 (NOT TESTED — K2501 blocked; run on working-BT phone)
 
-- [ ] Pair adapter in system settings; list appears in Connection dialog with name/address.
-- [ ] Secure RFCOMM succeeds; if it fails, insecure fallback connects (logcat check).
+- [ ] Pair adapter in system settings on a phone with working Bluetooth Classic; list appears in Connection dialog with name/address.
+- [ ] Secure RFCOMM succeeds; if it fails, insecure fallback connects (logcat check); failed secure socket is closed cleanly.
 - [ ] ELM init (`ATZ`, `ATE0`, etc.), adapter identity, protocol negotiation and `0100` ECU verification complete; failure messages are clear (wrong PIN, adapter off, not an ELM, ignition off).
 - [ ] Sensor discovery reports advertised PIDs; working count > 0 with ignition on.
 - [ ] Record which PIDs the i20 ECU supports — especially **0x5E fuel rate**, 0x10 MAF, 0x0B MAP, 0x0F IAT, 0x24/0x44 lambda, 0x42 voltage, 0x1F runtime, 0x03 fuel system status. Confirm unsupported PIDs show `--`/excluded, never fabricated values.
 - [ ] Disconnect adapter or power it off while driving: session enters Reconnecting with backoff; reconnecting resumes monitoring; Current Session is preserved (single trip, interruption count incremented).
 - [ ] Bluetooth turned off mid-session: clear error/reconnect behaviour, no crash, FGS notification updates/stops appropriately.
+- [ ] On K2501 specifically: confirm app shows the transitional-Bluetooth warning + Open Bluetooth settings shortcut when the stack is stuck in `BLE_TURNING_ON` (implemented; warning text not separately screenshot-verified).
 
 ## D. Safe-drive lockout
 
@@ -69,7 +118,9 @@
 
 - [ ] HISTORY tabs render long lists smoothly (RecyclerView) on K2501; badges/actions readable in NIGHT, DAY, STEALTH.
 - [ ] Data tab: export CSV and PDF; share sheet opens; exported files contain expected trips/refuels/scans/health/maintenance and open correctly in spreadsheet/PDF viewer.
-- [ ] Backup: CreateDocument writes `.json`; reopen/import on same and another device shows accurate merge preview; merge preserves existing rows and applies settings; duplicate re-import skips duplicates; invalid/large file shows error and changes nothing.
+- [x] Encrypted-backup dialog opens, inline password validation error displays, dialog doesn't crash on K2501. (Full save/restore cycle still to test on a working device.)
+- [ ] Backup plain JSON: CreateDocument writes `.json`; reopen/import on same and another device shows accurate merge preview; merge preserves existing rows and applies settings; duplicate re-import skips duplicates; invalid/large file shows error and changes nothing.
+- [ ] Backup password-encrypted: create file, verify it is unreadable JSON envelope, restore with correct password, reject wrong password/tampered file without changing local data, restore plaintext legacy file still works.
 - [ ] Update check with network: displays installed vs latest release; if no GitHub Release exists shows 404 message; draft/prerelease handled; buttons open only trusted `https://github.com/likith007/volt-autoscan...` URLs in browser; no APK auto-download.
 
 ## H. Background monitoring and alerts
@@ -80,15 +131,15 @@
 - [ ] Auto-reconnect on launch: kill app with monitoring desired, reopen app: attempts once if auto-reconnect enabled, adapter remembered, permission + Bluetooth on. If permission revoked or Bluetooth off, does not crash.
 - [ ] Doze/OEM battery manager behaviour on K2501 noted honestly; verify UI text does not promise guaranteed background operation.
 
-## I. Settings
+## I. Settings and profile
 
-- [ ] Default profile shows 2011 Hyundai i20 (or configured default name), 1197 cc, 4 cylinders, E10, VE 82%, gauge max 30 L/h.
+- [ ] Default profile shows 2011 Hyundai i20 PB 1.2 Kappa MPI, 1197 cc, 4 cylinders, E10, VE 82%, calibration 1.00; About/Vehicle profile dialog presents facts separately from assumptions.
 - [ ] While parked: change vehicle name, displacement, cylinders, fuel blend E0/E10/E20, VE, calibration, price, currency, gauge max, coolant warn/critical, voltage low/high, RPM warning; invalid values rejected with clear messages (e.g. critical ≤ warning); valid values persist across app restart and affect fuel/health/alerts accordingly.
 - [ ] Change vehicle/fuel values with engine running above 5 km/h or stale speed: fields disabled and save rejected.
 - [ ] Display mode and rail side persist across restart; STEALTH wakes on alerts.
 
 ## J. Performance and stability
 
-- [ ] 30+ minutes continuous monitoring on K2501: no ANR, memory growth or adapter buffer corruption; logcat free of repeated exceptions.
+- [ ] 30+ minutes continuous monitoring on K2501/phone: no ANR, memory growth or adapter buffer corruption; logcat free of repeated exceptions.
 - [ ] Rotation / Activity recreation during monitoring and with dialogs open: no crash, telemetry continues, dialogs dismiss cleanly, active trip not duplicated.
 - [ ] Low battery / charging voltage variations display correctly and trigger/clear alerts appropriately.

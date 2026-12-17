@@ -1,0 +1,93 @@
+# Release 1.0.1 — VOLT AutoScan
+
+Release date: 2026-12-17
+`versionCode`: **2** · `versionName`: **1.0.1** · `minSdk`: 29 (Android 10) · `compileSdk`/`targetSdk`: 35 · JVM target: 17
+
+## What is in this release
+
+A production-repair, audit and branding release over 1.0.0. Highlights:
+
+- Fixed the K2501 full-screen/blocking top-panel layout with proper edge-to-edge insets on the drawer and immersive dialog windows.
+- Original OBD-II/radar branding: adaptive + monochrome launcher, legacy density icons, primary logo/wordmark/mark, branded splash and lightweight scan animation with reduced-motion support.
+- Hardened ELM327 parsing, Bluetooth SPP socket cleanup/secure→insecure fallback, generation-token reconnect/session state and Bluetooth transitional-state UI.
+- Sanitised fuel overrides/effective AFR and 24-scenario fuel matrix tests; facts-vs-assumptions vehicle profile for the 2011 Hyundai i20 PB 1.2 Kappa MPI.
+- Optional password-encrypted backup (PBKDF2-HMAC-SHA256 + AES-256-GCM) with legacy plaintext JSON compatibility and 20 MB import cap.
+- Version bump to 1.0.1, environment/base64 release signing support, CI workflow, documentation and 168 passing JVM tests with 0 Lint issues.
+
+Full itemised list: [../CHANGELOG.md](../CHANGELOG.md).
+
+## Build verification (this environment)
+
+Command:
+
+```bash
+./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease --console=plain --rerun-tasks
+```
+
+Result: **BUILD SUCCESSFUL** (286 tasks executed).
+
+- Unit tests: **168 tests, 0 failures, 0 errors, 0 skipped**
+  - `:app` 25: AlertsAndSettings 6, BluetoothFacadeState 2, PersistenceAndTheme 5, TelemetryMapper 9, VehicleProfile 3
+  - `:core-data` 25: BackupCodec 9, ReportExporter 6, UpdateChecker 2, EncryptedBackup 8
+  - `:core-fuel` 71: FuelCalculator 20, FuelScenarioMatrix 24, HealthCalculator 13, TripTracker 14
+  - `:core-obd` 47: Diagnostics 5, Elm327Client 9, MonitorEngine 6, ObdSessionManager 7, PidDecoder 15, SensorDiscovery 5
+- Lint: `lintDebug` — **No issues found** (0 errors, 0 warnings; `abortOnError = true`).
+- APK metadata verified with `aapt2 dump badging`:
+  - Debug: `com.volt.autoscan.debug`, `versionCode=2`, `versionName=1.0.1-debug`, label `VOLT AutoScan`, launcher `com.volt.autoscan.SplashActivity`.
+  - Release: `com.volt.autoscan`, `versionCode=2`, `versionName=1.0.1`, label `VOLT AutoScan`, launcher `com.volt.autoscan.SplashActivity`.
+- Adaptive launcher XML (`res/mipmap-anydpi-v21/ic_launcher.xml`, `ic_launcher_round.xml`), density PNGs, `ic_launcher_{background,foreground,monochrome}`, `ic_brand_{logo,mark,wordmark}`, `bg_splash` and `ic_stat_volt` are present in the debug APK; old `ic_launcher_volt` is absent. Release packaging uses the same resources.
+
+## Artifacts
+
+| Artifact | Package / version | Size (bytes) | SHA-256 |
+| --- | --- | ---: | --- |
+| `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `1.0.1-debug` | 15,384,842 | `94c5c8219aa7653449b2d46eb9a830d69fa3e12cf08b8a0b584479485598d2fc` |
+| `app/build/outputs/apk/release/app-release-unsigned.apk` | `com.volt.autoscan` / `1.0.1` | 12,696,374 | `6e300b5230161d56ab5f423ea9c1f18c15781708a225b1f6299bf0dcee672b2c` |
+
+Copies were placed on the build host at `/storage/emulated/0/Apk/Volt/` as:
+
+- `VOLT-AutoScan-1.0.1-debug.apk`
+- `VOLT-AutoScan-1.0.1-release-unsigned.apk`
+
+The stale 1.0.0 files were removed from that directory. Verify copied checksums with `sha256sum` before sideloading.
+
+## Signing status
+
+- **Debug APK:** signed with the standard Android debug key (`CN=Android Debug`), verified by `apksigner verify --verbose` using APK Signature Scheme v2 (v1/v3 false); signer certificate SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567`. For sideload/testing only, not store distribution.
+- **Release APK:** **unsigned** — `apksigner verify` reports `DOES NOT VERIFY: Missing META-INF/MANIFEST.MF`. No `~/keystores/volt-autoscan.jks` exists and no production key was generated or guessed.
+- To produce a signed release, follow [SIGNING.md](SIGNING.md) using real secrets (`VOLT_KEYSTORE_BASE64` or `VOLT_KEYSTORE_PATH`/keystore file, `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS`/`VOLT_KEY_PASSWORD`). Never commit a keystore.
+
+## Install notes
+
+```bash
+# Debug (separate application ID; can coexist with release)
+adb install -r VOLT-AutoScan-1.0.1-debug.apk
+
+# Release (only after signing; app ID com.volt.autoscan)
+adb install -r VOLT-AutoScan-1.0.1-release-signed.apk
+```
+
+The debug build (`com.volt.autoscan.debug`) and release build (`com.volt.autoscan`) have different application IDs and can be installed side by side. They cannot replace one another in place. Back up data before switching/uninstalling.
+
+## GitHub remote, CI and release status
+
+- Repository: `https://github.com/likith007/volt-autoscan` (remote `origin`).
+- CI workflow file: `.github/workflows/android-ci.yml` (JDK 17 Temurin, Android SDK setup, Gradle caching, `./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease`, test/lint/APK artifacts, optional signing secrets `VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`).
+- **Blocker:** the authenticated `gh` token (`likith007`) has scopes `repo`, `delete_repo`, `gist`, `read:org` but **not `workflow`**. GitHub rejects pushes containing `.github/workflows/*`, so the workflow file is kept locally (untracked/excluded) and could not be pushed. Until `gh auth refresh -s workflow` is run or the file is added via the GitHub web UI, GitHub Actions will not run the new workflow.
+- No production signing secrets are configured on the repository.
+- **Physical device/vehicle caveat:** UI validated on a real K2501 (Android 10, API 29, ARMv7, 1024×600). No physical ELM327 adapter/ECU/vehicle communication was validated. The tested K2501 ROM has a stripped/broken standard Android Bluetooth stack (stuck `BLE_TURNING_ON`; missing `GattService`); vendor Bluetooth uses `/dev/ttyS1` and proprietary sockets with no `/dev/rfcomm*`. See [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+- Track the remote commit and Actions status in `PROJECT_STATUS.md` and the repository history.
+
+## Known limitations / blocked items
+
+| Item | Status |
+| --- | --- |
+| Debug APK build, packaging and debug signature | PASS |
+| 168 JVM unit tests | PASS |
+| Lint (0 issues) | PASS |
+| K2501 UI (splash, dashboard/rail, full-screen dialogs, About/profile, encrypted-backup dialog/validation) | PASS (real device) |
+| Physical ELM327 Bluetooth connection + ECU/vehicle data on K2501 | BLOCKED by K2501 ROM Bluetooth stack |
+| Physical ELM327 + ECU/vehicle data on a phone with working Bluetooth Classic | NOT TESTED |
+| Release signing | BLOCKED / NOT CONFIGURED (no keystore/secrets) |
+| Push CI workflow to GitHub / verify Actions run | BLOCKED by missing `workflow` token scope |
+| GitHub Release publication | NOT DONE (requires signed artifacts and/or release decision) |

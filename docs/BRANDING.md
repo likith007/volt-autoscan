@@ -1,0 +1,64 @@
+# Branding — VOLT AutoScan 1.0.1
+
+## Concept
+
+The 1.0.1 identity is **original vector artwork**, not a recolor or reuse of the old `ic_launcher_volt.xml` asset (which was deleted). It is built around:
+
+- **Palette:** deep black/graphite surfaces, electric blue → cyan gradients, restrained glow/reflections and crisp edges.
+- **Mark:** an OBD-II connector/port silhouette framed by a radar ring/sweep with a subtle vehicle/engine diagnostic pulse cue.
+- **Wordmark:** bold `VOLT` gradient lettering paired with a spaced `AUTOSCAN` descriptor and the `Scan · Monitor · Diagnose · Protect` line.
+- **Variants:** full primary logo, compact standalone launcher icon (with monochrome layer), in-app brand mark and wordmark, notification glyph, splash screen.
+
+The mark is intentionally legible at 48 dp, works as a standalone icon, and adapts to launcher masks via Android adaptive-icon foreground/background layers.
+
+## Asset inventory
+
+| Purpose | Source files |
+| --- | --- |
+| Adaptive launcher background | `app/src/main/res/drawable/ic_launcher_background.xml` |
+| Adaptive launcher foreground | `app/src/main/res/drawable/ic_launcher_foreground.xml` |
+| Monochrome themed icon layer (Android 13+) | `app/src/main/res/drawable/ic_launcher_monochrome.xml` |
+| Adaptive icon descriptors (API 26+ packaged as `mipmap-anydpi-v21` by AGP) | `app/src/main/res/mipmap-anydpi/ic_launcher.xml`, `ic_launcher_round.xml` |
+| Legacy launcher PNGs (mdpi 48, hdpi 72, xhdpi 96, xxhdpi 144, xxxhdpi 192) | `app/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` and `ic_launcher_round.png` |
+| Primary logo (in-app/About + preview) | `app/src/main/res/drawable/ic_brand_logo.xml` |
+| Wordmark | `app/src/main/res/drawable/ic_brand_wordmark.xml` |
+| Compact brand mark | `app/src/main/res/drawable/ic_brand_mark.xml` |
+| Notification small icon | `app/src/main/res/drawable/ic_stat_volt.xml` |
+| Splash gradient background | `app/src/main/res/drawable/bg_splash.xml` |
+| Splash screen | `app/src/main/java/com/volt/autoscan/SplashActivity.kt`, theme `SplashTheme` in `values/styles.xml`, manifest launcher activity |
+| Animated scan mark | `app/src/main/java/com/volt/autoscan/ui/ScanRadarView.kt` (splash + ADVANCED scanning header; active only during scan/splash) |
+
+Manifest references use `@mipmap/ic_launcher` and `@mipmap/ic_launcher_round`; the old `drawable/ic_launcher_volt.xml` resource is gone.
+
+## Preview images
+
+Committed under `docs/branding/`:
+
+- `ic_launcher_512.png` — 512×512 primary standalone icon.
+- `ic_launcher_round_512.png` — 512×512 circular preview.
+- `icon_sizes_48_72_108dp_dark_light.png` — 48/72/108 dp sizes on dark and light backgrounds.
+- `logo_primary_dark_light.png` — primary logo/wordmark on dark and light surfaces.
+- `splash_landscape_1024x600_preview.png` — K2501 1024×600 landscape splash preview.
+- `splash_portrait_phone_preview.png` — portrait phone splash preview.
+
+Real-device 1.0.1 splash/dashboard/About dialog validation on the K2501 1024×600 head unit is recorded in [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+
+## Splash and motion behaviour
+
+- `SplashActivity` shows the `ScanRadarView` mark, wordmark, tagline and app descriptor over `bg_splash`; it is the launcher activity.
+- `SplashTheme` uses `bg_splash` as the window background so the first frame is already branded before the Activity draws, with full-screen/transparent window settings.
+- The splash dwell starts only after the first pre-draw (`OnPreDrawListener`): **1150 ms** with animations enabled, **280 ms** with system animations disabled (reduced motion), and **0 ms** on Activity recreation (so rotation/theme changes do not replay the pause).
+- Navigation is single-shot and the Handler/OnPreDraw callback is cleaned up in `onDestroy`.
+- `ScanRadarView` caches shaders only on `onSizeChanged`, caches the system-animation motion setting on attach/visibility/active changes (no per-frame Settings binder call), preallocates paths/paints/rects, and draws a static frame when inactive or when reduced motion is enabled.
+
+## APK packaging verification (1.0.1)
+
+After a forced clean build (`--rerun-tasks`), `app-debug.apk` was checked with `unzip -l` and `aapt2 dump badging`:
+
+- Contains `res/mipmap-anydpi-v21/ic_launcher.xml` and `res/mipmap-anydpi-v21/ic_launcher_round.xml`.
+- Contains legacy `res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}-v4/ic_launcher.png` and `ic_launcher_round.png`.
+- Contains `res/drawable/ic_brand_logo.xml`, `ic_brand_mark.xml`, `ic_brand_wordmark.xml`, `ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, `bg_splash.xml`, `ic_stat_volt.xml`, `ic_arrow_drop_down.xml`.
+- No `ic_launcher_volt` entry remains.
+- Launcher activity is `com.volt.autoscan.SplashActivity`; application label is `VOLT AutoScan`.
+
+Note for local builds: after adding/removing `mipmap-anydpi` folders, run with `--rerun-tasks` or delete build directories so resource merging repackages the adaptive XML layers.

@@ -2,18 +2,18 @@
 
 **Scan · Monitor · Diagnose · Protect**
 
-VOLT AutoScan is a native Kotlin Android app (Views + ViewBinding, custom Canvas views, no Compose/Flutter/React Native) for Bluetooth Classic ELM327 OBD-II adapters. It is built for the **K2501** Android 10 head unit (ARMv7, 1024×600, 160 dpi) as well as phones and tablets on Android 10–15 (minSdk 29, target/compileSdk 35).
+VOLT AutoScan is a native Kotlin Android app (Views + ViewBinding, custom Canvas views, no Compose/Flutter/React Native) for Bluetooth Classic ELM327 OBD-II adapters. It is built for the **K2501** Android 10 head unit (ARMv7, 1024×600, 160 dpi) as well as phones and tablets on Android 10–15 (minSdk 29, target/compileSdk 35). The app contains no native `.so` libraries and runs on ARMv7, ARM64 and other Android ABIs.
 
 Everything runs on-device: there are no accounts, clouds, ads, analytics or paid APIs. Network access is used only for the manual **Check for app updates** action against GitHub Releases, and the user's browser opens any download link.
 
-> **Verification status:** build, unit tests and lint pass in this environment; **no physical K2501 head unit, ELM327 adapter, or vehicle test has been performed**. Real-device validation remains outstanding — see [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
+> **Verification status:** build, 168 JVM unit tests and Lint (0 issues) pass in this environment. The UI was installed and visually validated on a real K2501 head unit (Android 10, API 29, ARMv7, 1024×600): branded splash, dashboard, full-screen rail layout, QUICK drawer, About/vehicle-profile and encrypted-backup dialogs, and validation errors. **Physical ELM327 adapter, ECU and vehicle communication has not been validated.** The tested K2501 ROM also has a stripped/broken standard Android Bluetooth stack, so Bluetooth Classic pairing is blocked on that head unit — see [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
 
 ## Features
 
 ### DRIVE dashboard
-- **72dp top strip**: vehicle name/profile, live connection pill, speed, parked/locked pill and critical/warning alert pill.
+- **72dp top strip**: brand mark, vehicle name/profile, live connection pill, speed, parked/locked pill and critical/warning alert pill.
 - **~436dp hero**: custom Canvas `FuelGaugeView` with a 270° arc, **88sp** central value, **22sp** `L/h` unit, trend arrow (▲/▼/●), provenance pill (`ECU MEASURED`, `CALCULATED`, `ESTIMATED`, `UNAVAILABLE`) and explanatory status lines. Missing/stale/unreliable values are always shown as `--`; no number is fabricated.
-- **92dp bottom strip**: RPM, Coolant, Voltage and Health cards. Cards show `--` whenever the connection is down or the reading is stale/unreliable. Frosted/semantic colours mark warning/critical ranges.
+- **92dp bottom strip**: RPM, Coolant, Voltage and Health cards. Cards show `--` whenever the connection is down or the reading is stale/unreliable. Semantic colours mark warning/critical ranges.
 - **Passive alert banner** for active warnings/criticals; tap to open the Alert centre.
 
 ### ENGINE
@@ -30,13 +30,18 @@ Everything runs on-device: there are no accounts, clouds, ads, analytics or paid
 - Tabs: **Trips**, **Refuels**, **DTC**, **Health**, **Maintenance**, **Data**.
 - Trips include the in-progress Current Session and completed trips with method, provenance, confidence, fuel-valid fraction, connection interruptions, idle/driving splits and cost estimate.
 - **Reset Totals** is parked-only, confirmed, keeps every trip row in history/exports/backups and marks prior trips as excluded from totals.
-- Data tab: CSV/PDF export, local JSON backup, merge-preview restore, alert centre and update check.
+- Data tab: CSV/PDF export, backup/restore (plain JSON or optional password-encrypted), alert centre and update check.
 
 ### Always-visible rail and QUICK drawer
 - Six rail slots: **DRIVE, ENGINE, ADVANCED, HISTORY, QUICK, MODE**.
 - Right rail by default (RHD-friendly for K2501); switchable to the left rail in MODE or Settings.
 - **QUICK drawer**: Refuel, Notifications, Vehicle Health, Connection, Settings, Reset Current Session.
 - **MODE**: NIGHT (`#0A0D12` / `#131820` / `#DCE4EE`), DAY (`#EEF2F6` / white / `#0F172A`), STEALTH (~35% emphasis blended toward night background with automatic wake to full NIGHT contrast on Warning/Critical alerts, ~15 s per wake, refreshed while an alert persists) and rail side. Display mode and rail side changes are always allowed, even while driving.
+
+### Splash and branding
+- Original OBD-II/radar identity: deep black/graphite, electric blue/cyan gradients, OBD-II connector + scan sweep + subtle diagnostic pulse, bold `VOLT` wordmark with `AUTOSCAN` descriptor.
+- `SplashActivity` shows the mark/wordmark with a lightweight Canvas scan sweep and a first-draw-aware dwell; animations are static/shortened when system animations are disabled (reduced motion).
+- Adaptive + monochrome launcher icon, legacy density launcher PNGs, in-app brand logo/mark, notification icon and splash previews. Details and previews: [docs/BRANDING.md](docs/BRANDING.md).
 
 ### Safe-drive lockout
 Speed must be **fresh** (≤3 s old; normal telemetry freshness ≤5 s for MEDIUM PIDs) and **≤5 km/h**. If speed is missing, stale or above 5 km/h, editing is **LOCKED**:
@@ -45,17 +50,18 @@ Speed must be **fresh** (≤3 s old; normal telemetry freshness ≤5 s for MEDIU
 
 ### Fuel, trip and health engines (`:core-fuel`)
 - Fuel hierarchy: **verified ECU PID 5E** → **MAF** → **MAP speed-density** → **UNAVAILABLE**. Provenance is always displayed. PID 5E is only used after a verified reply; it is never rescaled by the consumption calibration factor and no double fuel-trim correction is applied.
-- Configurable **E0 / E10 / E20** blend (stoichiometric AFR and density), volumetric efficiency (40–120%), calibration factor (0.5–1.5) and optional lambda preference when reliable. Assumptions are listed on the ENGINE screen.
-- Default vehicle profile: **2011 Hyundai i20 PB 1.2 Kappa MPI — 1197 cc, 4 cylinders, petrol, E10 default, VE 82%** (E20 selectable).
+- Configurable **E0 / E10 / E20** blend (stoichiometric AFR and density), volumetric efficiency (40–120%), calibration factor (0.5–1.5) and optional lambda preference when reliable. Overrides are sanitised before use and assumptions are listed on the ENGINE screen.
+- Default vehicle profile: **2011 Hyundai i20 PB 1.2 Kappa MPI — 1197 cc, 4 cylinders, petrol, E10, VE 82%, calibration 1.00**. The About and Vehicle profile dialogs separate supplied vehicle facts from editable assumptions. 24 fuel-scenario matrix tests cover the priority chain, blends, overrides and no-double-trim rules.
 - IDLE displays **L/h** with km/L marked undefined; fuel-cut deceleration is explicitly labelled as inferred.
 - Accumulators are not smoothed; only the live display value uses a light smoother. A temporary disconnection pauses integration but never splits or discards the Current Session.
 - Current Session auto-resets on a new ignition cycle; Totals reset only deliberately. Refuelling entries are separate from fuel consumed by trips.
 - Health scoring is transparent and weighted; missing information lowers confidence instead of inventing data; critical faults are always listed and cap the score.
 
 ### Storage, reports, backup and updates (`:core-data`)
-- Local **Room** database (`volt_autoscan.db`): trips, active trip, refuels, DTC scans + records, health snapshots, maintenance items, alert events. Android cloud backup is disabled (`allowBackup=false` + `dataExtractionRules` excludes).
-- **CSV** and **PDF** reports generated locally and shared via `FileProvider` + Android share sheet.
+- Local **Room** database (`volt_autoscan.db`): trips, active trip, refuels, DTC scans + records, health snapshots, maintenance items, alert events. Android cloud backup is disabled (`allowBackup=false` + data-extraction rules exclusions).
+- **CSV** and **PDF** reports generated locally and shared via a non-exported `FileProvider` + Android share sheet.
 - **Versioned JSON backup/restore** (schema version 1) with content-hash dedupe, additive merge preview (nothing deleted/overwritten), transactional restore and settings update callback.
+- **Optional password-encrypted backups**: PBKDF2-HMAC-SHA256 (default 210,000 iterations) + AES-256-GCM, fresh random 16-byte salt and 12-byte IV per file, header authenticated as additional data, minimum 8-character password. Restore auto-detects encrypted envelopes, rejects wrong passwords/tampering without touching local data, and still accepts legacy plaintext JSON backups. Import size limit is 20 MB.
 - **Manual update checker**: calls `https://api.github.com/repos/likith007/volt-autoscan/releases/latest`, parses via a pure Kotlin parser, compares semantic versions, and only opens trusted `https://github.com/likith007/volt-autoscan...` links in the browser. Never downloads or installs an APK itself.
 
 ### Background monitoring
@@ -67,30 +73,30 @@ Speed must be **fresh** (≤3 s old; normal telemetry freshness ≤5 s for MEDIU
 
 | Module | Purpose |
 | --- | --- |
-| `:core-obd` | Pure Kotlin OBD-II stack: ELM327 init/handshake, transport abstraction + Bluetooth SPP transport, PID catalogue/decoder, sensor discovery, monitor engine, session manager with reconnect, DTC decoding/catalogue, diagnostic operations, fake transport for tests. |
+| `:core-obd` | Pure Kotlin OBD-II stack: ELM327 init/handshake and robust response parsing, transport abstraction + Bluetooth SPP transport, PID catalogue/decoder, sensor discovery, monitor engine, session manager with generation-token reconnect, DTC decoding/catalogue, diagnostic operations, fake transport for tests. |
 | `:core-fuel` | Pure Kotlin fuel calculator, trip state machine, drive-lock, health calculator, display smoother. |
-| `:core-data` | Room entities/DAOs/database, repository, CSV/PDF report builders, versioned backup codec/planner, release JSON parser. |
-| `:app` | Android Views UI, ViewBinding, custom Canvas views, settings, theme palette, telemetry coordinator, Bluetooth facade, foreground service, notifications, dialogs, fragments, file/update flows. |
+| `:core-data` | Room entities/DAOs/database, repository, CSV/PDF report builders, versioned backup codec/planner, encrypted backup envelope, release JSON parser. |
+| `:app` | Android Views UI, ViewBinding, custom Canvas views, branding/splash, settings, theme palette, vehicle profile, telemetry coordinator, Bluetooth facade, foreground service, notifications, dialogs, fragments, file/update flows. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
 
 ## Build and test
 
-Requirements: JDK 17+ (JVM target 17), Android SDK Platform 35, Build Tools, Gradle wrapper 8.9 (included). In this environment AAPT2 is provided by a local override; on a normal workstation Android Studio / `ANDROID_HOME` is sufficient.
+Requirements: JDK 17+ (JVM target 17), Android SDK Platform 35, Build Tools, Gradle wrapper 8.9 (included). On a normal workstation Android Studio / `ANDROID_HOME` is sufficient. In the Termux build environment AAPT2 is provided by a local override in `~/.gradle/gradle.properties`.
 
 ```bash
 # Stage/full verification
 ./gradlew assembleDebug testDebugUnitTest lintDebug
 
-# Final verification
-./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease
+# Final verification (force resource merge with --rerun-tasks or a clean build directory)
+./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease --console=plain --rerun-tasks
 ```
 
 Artifacts:
-- Debug APK (signed with the Android debug keystore): `app/build/outputs/apk/debug/app-debug.apk`
-- Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk` unless a release keystore is configured (see [docs/SIGNING.md](docs/SIGNING.md)).
+- Debug APK (signed with the Android debug keystore): `app/build/outputs/apk/debug/app-debug.apk` — `com.volt.autoscan.debug`, version `1.0.1-debug`.
+- Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk` unless release signing secrets are configured (see [docs/SIGNING.md](docs/SIGNING.md)) — `com.volt.autoscan`, version `1.0.1`.
 
-The app contains no native `.so` libraries, so it installs and runs on both `armeabi-v7a` (K2501 / ARMv7) and `arm64-v8a` devices (and other ABIs Android supports for pure Java/Kotlin apps). `abiFilters` is declared in Gradle for future native code; there are no ABI-specific native artifacts in the APK.
+`app/build.gradle.kts` no longer declares `abiFilters`; the APK has no native libraries, so it installs on any ABI the platform supports.
 
 ## Install
 
@@ -98,15 +104,19 @@ The app contains no native `.so` libraries, so it installs and runs on both `arm
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug build uses application ID `com.volt.autoscan.debug` (so it can coexist with a release build); `FileProvider` authorities use `applicationId`/`BuildConfig.APPLICATION_ID` accordingly.
+The debug build uses application ID `com.volt.autoscan.debug` (so it can coexist with a release build); `FileProvider` authorities use `applicationId`/`BuildConfig.APPLICATION_ID` accordingly. Final 1.0.1 APKs for this project were also copied to `/storage/emulated/0/Apk/Volt/` on the build host.
 
 ## First connection (on device)
 
-1. Pair the Bluetooth Classic ELM327 adapter in Android Bluetooth settings (PIN is usually `1234` or `0000`).
+1. On a phone with a working Bluetooth Classic stack, pair the Bluetooth Classic (SPP) ELM327 adapter in Android system Bluetooth settings (PIN is usually `1234` or `0000`).
 2. Open VOLT AutoScan. On Android 12+ grant **Nearby devices / Bluetooth Connect** when prompted; on Android 13+ optionally allow notifications for background alerts.
 3. Open **QUICK → Connection** (or tap the connection pill on DRIVE), pick the paired adapter and connect.
 4. Keep the ignition on; sensor discovery and live values start after ELM327 handshake and ECU verification. Values remain `--` until each PID returns a validated reply.
-5. On first use while parked, open **QUICK → Settings** and confirm the vehicle profile (default 2011 Hyundai i20 1.2 Kappa MPI, 1197 cc, 4 cylinders, E10, VE 82%).
+5. On first use while parked, open **QUICK → Settings** or **About → Vehicle profile** to confirm the vehicle profile (default 2011 Hyundai i20 1.2 Kappa MPI, 1197 cc, 4 cylinders, E10, VE 82%).
+
+### K2501 head-unit Bluetooth note
+
+On the tested K2501 head unit, Android's standard Bluetooth stack is stripped and gets stuck in a transitional `BLE_TURNING_ON`/`TurningBleOnState` state, while the vendor Bluetooth daemon (`gocsdk_8800`) owns `/dev/ttyS1` and exposes proprietary local sockets (`/dev/socket/goc_spp`, `goc_control`, `goc_data`, `ble_socket`, `ble_cmd_socket`). No `/dev/rfcomm*` device exists. This is a ROM/firmware defect outside the app: Android's **Pair new device** cannot discover a Bluetooth 2.1 ELM327 on that unit, and VOLT AutoScan detects the transitional state and offers an Open Bluetooth settings shortcut rather than claiming there are no devices. Use another Android phone with a working Bluetooth Classic stack, or a head unit ROM/firmware whose standard Bluetooth stack works properly. VOLT AutoScan does not patch system partitions or reverse-engineer vendor sockets.
 
 ## Permissions
 
@@ -125,26 +135,40 @@ Permission denial is handled with an explanation dialog and an app-settings shor
 
 ## Privacy and data safety
 
-- No telemetry upload, no accounts, no ads, no analytics, no crash reporting SDK.
-- Backup files are plain JSON and **not encrypted**; treat them as sensitive (they contain trip, refuel, DTC and maintenance history). They are saved wherever the user chooses via the system document picker.
+- No telemetry upload, no accounts, no ads, no analytics, no crash reporting SDK; cleartext HTTP traffic is disabled.
+- Backups can be saved as **plain JSON (not encrypted)** or with **optional password encryption** (PBKDF2-HMAC-SHA256 + AES-256-GCM). Plain JSON contains trip, refuel, DTC, health, maintenance and settings data; treat it as sensitive. VOLT AutoScan never stores the backup password and cannot recover it.
 - CSV/PDF reports are written to the app cache `exports/` directory and shared through a non-exported `FileProvider`.
-- Uninstalling the app or clearing app storage permanently deletes local data.
+- Uninstalling the app or clearing app storage permanently deletes local data. Android cloud backup/device transfer is disabled. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Signing
 
-`~/keystores/volt-autoscan.jks` **does not exist** in this environment and no production key was generated or guessed. The debug APK is signed with the standard debug keystore. Release builds are produced unsigned. See [docs/SIGNING.md](docs/SIGNING.md) for exact keystore creation, `keytool`/`gradle` instructions and environment variables (`VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`).
+No production keystore exists in this environment and no release key was generated or guessed. The debug APK is signed with the standard Android debug key. Release builds are produced unsigned unless real secrets are provided:
+
+- `VOLT_KEYSTORE_BASE64` (decoded to `app/build/signing/volt-autoscan-release.jks`, never committed)
+- or `VOLT_KEYSTORE_PATH`
+- or default `~/keystores/volt-autoscan.jks`
+- plus `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS` (default `volt-autoscan`), optional `VOLT_KEY_PASSWORD` (defaults to store password).
+
+See [docs/SIGNING.md](docs/SIGNING.md) and [docs/RELEASE.md](docs/RELEASE.md).
+
+## CI
+
+The CI workflow is maintained at `.github/workflows/android-ci.yml` and runs JDK 17, Android SDK setup, Gradle cache, `./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease`, optional release signing from GitHub Actions secrets (`VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`), and uploads test/lint reports and APKs. In this environment the authenticated GitHub token lacks `workflow` scope, so the workflow file could not be pushed; see [docs/RELEASE.md](docs/RELEASE.md) for the exact remote status and how to enable it.
 
 ## Tests
 
-127 JVM unit tests: `:core-obd` 43, `:core-fuel` 47, `:core-data` 17, `:app` 20. See [docs/TESTING.md](docs/TESTING.md) and [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
+168 JVM unit tests: `:core-obd` 47, `:core-fuel` 71, `:core-data` 25, `:app` 25. All pass with 0 failures/errors/skipped; Lint reports 0 issues. See [docs/TESTING.md](docs/TESTING.md) and [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).
 
 ## Documentation
 
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — current stage, verification results and remaining work
+- [docs/RELEASE.md](docs/RELEASE.md) — 1.0.1 release facts, APK sizes/SHA-256, signing and CI status
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — modules, data flow, persistence, service, threading
 - [docs/TESTING.md](docs/TESTING.md) — test inventory and how to run them
 - [docs/SIGNING.md](docs/SIGNING.md) — release keystore instructions
-- [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md) — required physical K2501 / ELM327 / vehicle checks
+- [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md) — real K2501 UI results, Bluetooth blocker evidence and remaining physical checks
+- [docs/SECURITY.md](docs/SECURITY.md) — data, backup encryption and secrets handling
+- [docs/BRANDING.md](docs/BRANDING.md) — branding system, assets, previews and integration
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
