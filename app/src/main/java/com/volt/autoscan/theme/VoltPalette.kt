@@ -31,7 +31,21 @@ data class VoltPalette(
             else -> "NIGHT"
         }
 
+    /** Text/icon colour placed on top of an accent-filled control, chosen by contrast (WCAG relative luminance). */
+    val onAccent: Int
+        get() = if (relativeLuminance(accent) > 0.179f) DARK_ON_ACCENT else LIGHT_ON_ACCENT
+
     companion object {
+        const val DARK_ON_ACCENT = 0xFF0A0D12.toInt()
+        const val LIGHT_ON_ACCENT = 0xFFFFFFFF.toInt()
+
+        internal fun relativeLuminance(color: Int): Double {
+            fun channel(shift: Int): Double {
+                val c = ((color ushr shift) and 0xFF) / 255.0
+                return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
         val Night = VoltPalette(
             background = 0xFF0A0D12.toInt(),
             surface = 0xFF131820.toInt(),

@@ -3,8 +3,10 @@ package com.volt.autoscan.ui
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -21,7 +23,10 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.volt.autoscan.theme.VoltPalette
 import java.util.Locale
 
@@ -44,6 +49,18 @@ object Ui {
         shape = GradientDrawable.OVAL
         setColor(color)
     }
+
+    /** Wraps a rounded shape with a bounded ripple so taps give visible feedback in every palette. */
+    fun ripple(background: GradientDrawable, rippleColor: Int, alpha: Float = 0.18f): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(ColorUtils.setAlphaComponent(rippleColor, (alpha.coerceIn(0f, 1f) * 255f).toInt())),
+            background,
+            null,
+        )
+
+    fun buttonBackground(context: Context, palette: VoltPalette, primary: Boolean): RippleDrawable =
+        if (primary) ripple(rounded(palette.accent, context.dp(12f)), palette.onAccent, 0.24f)
+        else ripple(rounded(palette.accentSoft, context.dp(12f)), palette.accent, 0.20f)
 
     fun text(context: Context, palette: VoltPalette, value: String = "", sizeSp: Float = 14f, color: Int = palette.textPrimary, bold: Boolean = false): TextView =
         TextView(context).apply {
@@ -109,9 +126,10 @@ object Ui {
             isAllCaps = false
             isEnabled = enabled
             alpha = if (enabled) 1f else 0.42f
-            setTextColor(if (primary) palette.background else palette.accent)
+            setTextColor(if (primary) palette.onAccent else palette.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            background = if (primary) rounded(palette.accent, context.dp(12f)) else rounded(palette.accentSoft, context.dp(12f))
+            background = buttonBackground(context, palette, primary)
+            isFocusable = true
             stateListAnimator = null
             minHeight = context.dpInt(40)
             minimumHeight = context.dpInt(40)
@@ -136,8 +154,10 @@ object Ui {
             adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, items) {
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val v = (convertView as? TextView ?: TextView(context).apply {
-                        setPadding(context.dpInt(12), context.dpInt(10), context.dpInt(12), context.dpInt(10))
+                        minHeight = context.dpInt(48)
+                        gravity = Gravity.CENTER_VERTICAL
                     })
+                    v.setPadding(context.dpInt(12), context.dpInt(10), context.dpInt(36), context.dpInt(10))
                     v.text = getItem(position) ?: ""
                     v.setTextColor(palette.textPrimary)
                     v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -158,11 +178,24 @@ object Ui {
             setSelection(selectedIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
             isEnabled = enabled
             alpha = if (enabled) 1f else 0.5f
-            background = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
+            background = dropdownBackground(context, palette)
+            minimumHeight = context.dpInt(48)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = context.dpInt(4)
             }
         }
+
+    /** Rounded field background with a visible dropdown chevron on the end edge. */
+    private fun dropdownBackground(context: Context, palette: VoltPalette): android.graphics.drawable.LayerDrawable {
+        val box = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
+        val arrow = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, com.volt.autoscan.R.drawable.ic_arrow_drop_down)?.mutate()?.apply {
+            setTint(palette.textSecondary)
+        } ?: return android.graphics.drawable.LayerDrawable(arrayOf(box))
+        return android.graphics.drawable.LayerDrawable(arrayOf(box, arrow)).apply {
+            setLayerGravity(1, Gravity.END or Gravity.CENTER_VERTICAL)
+            setLayerInset(1, 0, 0, context.dpInt(10), 0)
+        }
+    }
 
     fun card(context: Context, palette: VoltPalette): LinearLayout =
         LinearLayout(context).apply {
@@ -175,12 +208,23 @@ object Ui {
         }
 
     fun applyWindow(window: Window, palette: VoltPalette) {
-        window.statusBarColor = palette.background
-        window.navigationBarColor = palette.background
         window.decorView.setBackgroundColor(palette.background)
+        applyImmersiveBars(window, palette)
+    }
+
+    /** Transparent, transient system bars for immersive screens and dialogs (no window background change). */
+    fun applyImmersiveBars(window: Window, palette: VoltPalette) {
+        // Glass bars over an edge-to-edge, immersive window; the content background shows through.
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+        }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = palette.isLight
         controller.isAppearanceLightNavigationBars = palette.isLight
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
     fun formatTime(ms: Long): String {
@@ -222,6 +266,9 @@ class DialogHost(private val activity: Activity) {
         build: (LinearLayout) -> Unit,
     ): AlertDialog {
         val ctx = activity
+        val dm = ctx.resources.displayMetrics
+        val width = minOf((dm.widthPixels * (if (wide) 0.94f else 0.92f)).toInt(), ctx.dpInt(760))
+            .coerceAtLeast(minOf(ctx.dpInt(240), dm.widthPixels))
         val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dpInt(20), ctx.dpInt(18), ctx.dpInt(20), ctx.dpInt(14))
@@ -233,60 +280,68 @@ class DialogHost(private val activity: Activity) {
         content.addView(titleView)
         content.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, ctx.dpInt(8)) })
         build(content)
+
+        val dialogRef = arrayOfNulls<AlertDialog>(1)
         if (actions.isNotEmpty()) {
-            val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = ctx.dpInt(8)
-                }
+            val actionArea = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
-            val dialogRef = arrayOfNulls<AlertDialog>(1)
-            for (a in actions) {
-                row.addView(Ui.button(ctx, palette, a.label, a.primary, a.enabled) {
+            val availableWidth = (width - ctx.dpInt(40)).coerceAtLeast(ctx.dpInt(120))
+            val buttons = actions.map { a ->
+                Ui.button(ctx, palette, a.label, a.primary, a.enabled) {
                     if (a.dismissFirst) dialogRef[0]?.dismiss()
                     a.onClick()
-                })
-            }
-            // Put primary action last (right-most) for natural reading order.
-            content.addView(row)
-            val scroll = ScrollView(ctx).apply {
-                isFillViewport = false
-                addView(content)
-            }
-            val dialog = AlertDialog.Builder(ctx).setView(scroll).setCancelable(cancelable).create()
-            dialogRef[0] = dialog
-            dialog.setOnDismissListener { onDismiss?.invoke() }
-            dialog.show()
-            dialog.window?.let { w ->
-                w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-                val dm = ctx.resources.displayMetrics
-                val width = minOf((dm.widthPixels * (if (wide) 0.92f else 0.88f)).toInt(), ctx.dpInt(760))
-                w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
-                scroll.post {
-                    val maxH = (dm.heightPixels * 0.88f).toInt()
-                    if (scroll.height > maxH) {
-                        scroll.layoutParams = scroll.layoutParams.apply { height = maxH }
+                }.apply {
+                    measure(
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    )
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ctx.dpInt(6)
                     }
                 }
             }
-            return dialog
+            // Pack actions into right-aligned rows so long labels never clip on narrow phones.
+            var row: LinearLayout? = null
+            var rowUsed = 0
+            for (b in buttons) {
+                val needed = b.measuredWidth + ctx.dpInt(6)
+                if (row == null || rowUsed + needed > availableWidth) {
+                    row = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    }
+                    actionArea.addView(row)
+                    rowUsed = 0
+                }
+                b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply {
+                    marginStart = if (rowUsed == 0) 0 else ctx.dpInt(6)
+                }
+                row.addView(b)
+                rowUsed += needed
+            }
+            content.addView(actionArea)
         }
-        val scroll = ScrollView(ctx).apply { addView(content) }
+
+        val scroll = MaxHeightScrollView(ctx).apply {
+            isFillViewport = false
+            maxHeightPx = (dm.heightPixels * 0.86f).toInt()
+            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         val dialog = AlertDialog.Builder(ctx).setView(scroll).setCancelable(cancelable).create()
+        dialogRef[0] = dialog
         dialog.setOnDismissListener { onDismiss?.invoke() }
         dialog.show()
         dialog.window?.let { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            val dm = ctx.resources.displayMetrics
-            val width = minOf((dm.widthPixels * (if (wide) 0.92f else 0.88f)).toInt(), ctx.dpInt(760))
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
-            scroll.post {
-                val maxH = (dm.heightPixels * 0.88f).toInt()
-                if (scroll.height > maxH) {
-                    scroll.layoutParams = scroll.layoutParams.apply { height = maxH }
-                }
-            }
+            // Dialogs take window focus; keep the barless full-screen layout on the K2501 head unit
+            // so opening a dialog never uncovers the system bars behind it.
+            WindowCompat.setDecorFitsSystemWindows(w, false)
+            Ui.applyImmersiveBars(w, palette)
         }
         return dialog
     }
@@ -301,4 +356,18 @@ class DialogHost(private val activity: Activity) {
     }
 
     fun closeDialogs() { /* dialogs are owned by callers; placeholder for symmetry */ }
+}
+
+/** Caps a dialog's scrollable content to a fraction of the screen and shrinks further when the IME resizes the window. */
+private class MaxHeightScrollView(context: Context) : ScrollView(context) {
+    var maxHeightPx: Int = Int.MAX_VALUE
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val mode = MeasureSpec.getMode(heightMeasureSpec)
+        val cap = if (mode == MeasureSpec.UNSPECIFIED) maxHeightPx else minOf(maxHeightPx, MeasureSpec.getSize(heightMeasureSpec))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (measuredHeight > cap) {
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.EXACTLY))
+        }
+    }
 }

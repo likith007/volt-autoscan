@@ -18,11 +18,11 @@ enum class RailSide(val label: String) {
  */
 data class AppSettings(
     val vehicleName: String = DEFAULT_VEHICLE_NAME,
-    val displacementCc: Double = 1197.0,
-    val cylinders: Int = 4,
-    val fuelBlend: FuelBlend = FuelBlend.E10,
-    val volumetricEfficiency: Double = 0.82,
-    val calibrationFactor: Double = 1.0,
+    val displacementCc: Double = VehicleProfiles.default.defaultDisplacementCc,
+    val cylinders: Int = VehicleProfiles.default.defaultCylinders,
+    val fuelBlend: FuelBlend = VehicleProfiles.default.defaultFuelBlend,
+    val volumetricEfficiency: Double = VehicleProfiles.default.defaultVolumetricEfficiency,
+    val calibrationFactor: Double = VehicleProfiles.default.defaultCalibrationFactor,
     val fuelPricePerLitre: Double = 0.0,
     val currencySymbol: String = "₹",
     val themeMode: ThemeMode = ThemeMode.NIGHT,

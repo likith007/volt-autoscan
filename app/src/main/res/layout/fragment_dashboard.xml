@@ -16,6 +16,14 @@
         android:paddingStart="16dp"
         android:paddingEnd="16dp">
 
+        <ImageView
+            android:id="@+id/brand_mark"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="10dp"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_brand_mark" />
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"

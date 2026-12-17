@@ -87,7 +87,15 @@ class HistoryFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { graph.themeController.palette.collect { p -> palette = p; renderAll() } }
                 launch { graph.settingsStore.settings.collect { s -> settings = s; renderContent() } }
-                launch { graph.coordinator.fuelUi.collect { s -> fuelUi = s } }
+                launch {
+                    graph.coordinator.fuelUi.collect { s ->
+                        val lockChanged = fuelUi.driveLock != s.driveLock
+                        fuelUi = s
+                        // Re-render only when lock state/reason changes so maintenance rows update
+                        // without rebuilding the list on every fuel tick.
+                        if (lockChanged) renderContent()
+                    }
+                }
                 launch { graph.repository.trips.collect { v -> trips = v; renderContent() } }
                 launch { graph.repository.refuels.collect { v -> refuels = v; renderContent() } }
                 launch { graph.repository.dtcScans.collect { v -> scans = v; renderContent() } }
@@ -554,10 +562,20 @@ class HistoryAdapter(private val paletteProvider: () -> VoltPalette) : RecyclerV
             for ((label, action) in row.actions) {
                 val tv = TextView(ctx).apply {
                     text = label
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    contentDescription = label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     typeface = Typeface.create("sans-serif", Typeface.BOLD)
                     setTextColor(p.accent)
-                    setPadding(ctx.dpInt(10), ctx.dpInt(6), ctx.dpInt(10), ctx.dpInt(6))
+                    gravity = Gravity.CENTER
+                    minHeight = ctx.dpInt(48)
+                    minimumHeight = ctx.dpInt(48)
+                    isClickable = true
+                    isFocusable = true
+                    setPadding(ctx.dpInt(14), 0, ctx.dpInt(14), 0)
+                    background = Ui.ripple(Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)), p.accent, 0.20f)
+                    layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dpInt(48)).apply {
+                        marginEnd = ctx.dpInt(8)
+                    }
                     setOnClickListener { action() }
                 }
                 holder.binding.rowActions.addView(tv)

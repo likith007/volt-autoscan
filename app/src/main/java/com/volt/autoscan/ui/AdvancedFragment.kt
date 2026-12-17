@@ -43,6 +43,7 @@ class AdvancedFragment : Fragment() {
     private var built = false
     private var builtPalette: VoltPalette? = null
     private lateinit var diagStatus: TextView
+    private lateinit var scanIndicator: ScanRadarView
     private lateinit var scanButton: Button
     private lateinit var clearButton: Button
     private lateinit var maintenanceButton: Button
@@ -93,7 +94,19 @@ class AdvancedFragment : Fragment() {
 
         // --- Diagnostics card ---
         val diagCard = Ui.card(ctx, p)
-        diagCard.addView(Ui.text(ctx, p, "DIAGNOSTICS", 11f, p.accent, bold = true).apply { letterSpacing = 0.1f })
+        val diagHeader = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        diagHeader.addView(Ui.text(ctx, p, "DIAGNOSTICS", 11f, p.accent, bold = true).apply {
+            letterSpacing = 0.1f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        scanIndicator = ScanRadarView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(ctx.dpInt(52), ctx.dpInt(52))
+        }
+        diagHeader.addView(scanIndicator)
+        diagCard.addView(diagHeader)
         diagStatus = Ui.body(ctx, p, "", 12f, p.textSecondary)
         diagCard.addView(diagStatus)
         scanButton = Ui.wideButton(ctx, p, "Scan trouble codes (Modes 03 / 07 / 0A / 02)", primary = true) { onScanClicked() }
@@ -219,6 +232,8 @@ class AdvancedFragment : Fragment() {
 
         val lock = fuelUi.driveLock
         val connected = sessionState is SessionState.Monitoring
+        scanIndicator.setActive(scanning)
+        scanIndicator.applyPalette(p)
         diagStatus.text = buildString {
             append("Scan modes: 03 stored · 07 pending · 0A permanent · 02 freeze frame. ")
             append("A scan records whatever the ECU reports, including unknown codes as raw codes; descriptions are never guessed.\n")
@@ -344,8 +359,8 @@ class AdvancedFragment : Fragment() {
     private fun style(b: Button, p: VoltPalette, primary: Boolean, enabled: Boolean) {
         b.isEnabled = enabled
         b.alpha = if (enabled) 1f else 0.42f
-        b.setTextColor(if (primary) p.background else p.accent)
-        b.background = if (primary) Ui.rounded(p.accent, requireContext().dp(12f)) else Ui.rounded(p.accentSoft, requireContext().dp(12f))
+        b.setTextColor(if (primary) p.onAccent else p.accent)
+        b.background = Ui.buttonBackground(requireContext(), p, primary)
     }
 
     override fun onDestroyView() {

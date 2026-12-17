@@ -57,6 +57,9 @@ class DashboardFragment : Fragment() {
         binding.cardVoltage.setOnClickListener {
             (activity as? MainActivity)?.selectTab(MainActivity.Tab.ENGINE)
         }
+        binding.lockPill.setOnClickListener {
+            (activity as? MainActivity)?.showMessage("Edit lock", graph.coordinator.fuelUi.value.driveLock.reason)
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -108,10 +111,7 @@ class DashboardFragment : Fragment() {
         binding.lockPill.text = if (lock.locked) "LOCKED" else "PARKED"
         binding.lockPill.setTextColor(if (lock.locked) p.warning else p.ok)
         binding.lockPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), if (lock.locked) p.warning else p.ok, ctx.dpInt(1))
-        binding.lockPill.contentDescription = lock.reason
-        binding.lockPill.setOnClickListener {
-            (activity as? MainActivity)?.showMessage("Edit lock", lock.reason)
-        }
+        binding.lockPill.contentDescription = "Edit lock: ${if (lock.locked) "locked" else "parked"}. ${lock.reason}. Tap for details."
 
         // Passive alert indicator.
         if (alerts.isEmpty()) {
@@ -132,6 +132,8 @@ class DashboardFragment : Fragment() {
             binding.alertBanner.text = "${worst.title}: ${worst.message}$extra  ·  Tap for alert centre"
         }
 
+        binding.alertPill.contentDescription = if (alerts.isEmpty()) "" else "${alerts.first().level.label} alert. Tap for alert centre."
+
         // Hero gauge.
         binding.fuelGauge.render(fuelUi, p, settings.gaugeMaxLph)
 
@@ -142,8 +144,9 @@ class DashboardFragment : Fragment() {
 
         binding.cardRpm.applyPalette(p)
         val rpm = usable.value(TelemetryMapper.PID_RPM)
+        val rpmValue = if (live && rpm != null) String.format(Locale.US, "%.0f", rpm) else "--"
         binding.cardRpm.setData(
-            title = "RPM", value = if (live && rpm != null) String.format(Locale.US, "%.0f", rpm) else "--",
+            title = "RPM", value = rpmValue,
             unit = "rpm",
             subtitle = when {
                 !live -> "not connected"
@@ -152,6 +155,7 @@ class DashboardFragment : Fragment() {
             },
             valueColor = if (live && rpm != null) p.textPrimary else p.textSecondary,
         )
+        binding.cardRpm.contentDescription = "Engine speed $rpmValue rpm. Tap for live engine sensors."
 
         binding.cardCoolant.applyPalette(p)
         val coolant = usable.value(TelemetryMapper.PID_COOLANT)
@@ -161,18 +165,21 @@ class DashboardFragment : Fragment() {
             coolant >= settings.coolantWarnC -> p.warning
             else -> p.textPrimary
         }
+        val coolantSub = when {
+            !live -> "not connected"
+            coolant == null -> "waiting / stale"
+            coolant >= settings.coolantCriticalC -> "CRITICAL"
+            coolant >= settings.coolantWarnC -> "high"
+            else -> "normal"
+        }
+        val coolantValue = if (live && coolant != null) String.format(Locale.US, "%.0f", coolant) else "--"
         binding.cardCoolant.setData(
-            title = "Coolant", value = if (live && coolant != null) String.format(Locale.US, "%.0f", coolant) else "--",
+            title = "Coolant", value = coolantValue,
             unit = "°C",
-            subtitle = when {
-                !live -> "not connected"
-                coolant == null -> "waiting / stale"
-                coolant >= settings.coolantCriticalC -> "CRITICAL"
-                coolant >= settings.coolantWarnC -> "high"
-                else -> "normal"
-            },
+            subtitle = coolantSub,
             valueColor = coolantColor,
         )
+        binding.cardCoolant.contentDescription = "Coolant temperature $coolantValue degrees Celsius, $coolantSub. Tap for live engine sensors."
 
         binding.cardVoltage.applyPalette(p)
         val voltage = usable.value(TelemetryMapper.PID_VOLTAGE)
@@ -181,18 +188,21 @@ class DashboardFragment : Fragment() {
             voltage < settings.voltageLowV || voltage > settings.voltageHighV -> p.warning
             else -> p.textPrimary
         }
+        val voltageSub = when {
+            !live -> "not connected"
+            voltage == null -> "waiting / stale"
+            voltage < settings.voltageLowV -> "low"
+            voltage > settings.voltageHighV -> "high"
+            else -> "charging range"
+        }
+        val voltageValue = if (live && voltage != null) String.format(Locale.US, "%.1f", voltage) else "--"
         binding.cardVoltage.setData(
-            title = "Voltage", value = if (live && voltage != null) String.format(Locale.US, "%.1f", voltage) else "--",
+            title = "Voltage", value = voltageValue,
             unit = "V",
-            subtitle = when {
-                !live -> "not connected"
-                voltage == null -> "waiting / stale"
-                voltage < settings.voltageLowV -> "low"
-                voltage > settings.voltageHighV -> "high"
-                else -> "charging range"
-            },
+            subtitle = voltageSub,
             valueColor = voltageColor,
         )
+        binding.cardVoltage.contentDescription = "Battery voltage $voltageValue volts, $voltageSub. Tap for live engine sensors."
 
         binding.cardHealth.applyPalette(p)
         val h = health
@@ -202,13 +212,16 @@ class DashboardFragment : Fragment() {
             h.overall < 75 -> p.warning
             else -> p.ok
         }
+        val healthValue = h?.overall?.toString() ?: "--"
+        val healthSub = if (h != null) "${h.confidence.label} confidence · ${h.criticalFaults.size} critical" else "no assessment yet"
         binding.cardHealth.setData(
             title = "Health",
-            value = h?.overall?.toString() ?: "--",
+            value = healthValue,
             unit = "/100",
-            subtitle = if (h != null) "${h.confidence.label} confidence · ${h.criticalFaults.size} critical" else "no assessment yet",
+            subtitle = healthSub,
             valueColor = healthColor,
         )
+        binding.cardHealth.contentDescription = "Vehicle health $healthValue out of 100, $healthSub. Tap for detailed health."
     }
 
     override fun onDestroyView() {

@@ -63,6 +63,31 @@ object Dialogs {
         Toast.makeText(activity.applicationContext, msg, Toast.LENGTH_LONG).show()
     }
 
+    /**
+     * Shows a validation message on the inline error line, scrolls the dialog content to it so it
+     * is never hidden below the fold of a long form, and echoes it as a toast for immediate feedback.
+     */
+    private fun revealError(activity: Activity, error: TextView, message: String, color: Int) {
+        error.text = message
+        error.setTextColor(color)
+        var parent = error.parent
+        while (parent != null) {
+            if (parent is android.widget.ScrollView) {
+                val scroll = parent
+                scroll.post {
+                    val content = scroll.getChildAt(0)
+                    if (content != null && error.parent === content) {
+                        scroll.smoothScrollTo(0, (error.top - error.context.dpInt(12)).coerceAtLeast(0))
+                    }
+                }
+                break
+            }
+            parent = parent.parent
+        }
+        error.announceForAccessibility(message)
+        Toast.makeText(activity.applicationContext, message, Toast.LENGTH_LONG).show()
+    }
+
     // ---------------------------------------------------------------------------------------
     // Refuel
     // ---------------------------------------------------------------------------------------
@@ -115,34 +140,32 @@ object Dialogs {
                 DialogAction("Cancel"),
                 DialogAction("Save refuel", primary = true, dismissFirst = false) {
                     val litres = litresField.text.toString().trim().replace(',', '.').toDoubleOrNull()
-                    val price = priceField.text.toString().trim().replace(',', '.').toDoubleOrNull() ?: 0.0
-                    val totalTyped = totalField.text.toString().trim().replace(',', '.').toDoubleOrNull()
-                    val odo = odoField.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                    val priceText = priceField.text.toString().trim().replace(',', '.')
+                    val price = if (priceText.isEmpty()) 0.0 else priceText.toDoubleOrNull()
+                    val totalText = totalField.text.toString().trim().replace(',', '.')
+                    val totalTyped = if (totalText.isEmpty()) null else totalText.toDoubleOrNull()
+                    val odoText = odoField.text.toString().trim().replace(',', '.')
+                    val odo = if (odoText.isEmpty()) null else odoText.toDoubleOrNull()
                     val current = nowLock(graph)
                     when {
                         current.locked -> {
-                            error.text = "Locked: ${current.reason}"
-                            error.setTextColor(palette.warning)
+                            revealError(activity, error, "Locked: ${current.reason}", palette.warning)
                         }
                         litres == null || !litres.isFinite() || litres <= 0.0 || litres > 500.0 -> {
-                            error.text = "Enter a valid amount between 0 and 500 litres."
-                            error.setTextColor(palette.critical)
+                            revealError(activity, error, "Enter a valid amount between 0 and 500 litres.", palette.critical)
                         }
-                        !price.isFinite() || price < 0.0 || price > 1000.0 -> {
-                            error.text = "Price per litre must be between 0 and 1000."
-                            error.setTextColor(palette.critical)
+                        price == null || !price.isFinite() || price < 0.0 || price > 1000.0 -> {
+                            revealError(activity, error, "Price per litre must be a number between 0 and 1000 (or blank if unknown).", palette.critical)
                         }
-                        odo != null && (!odo.isFinite() || odo < 0.0 || odo > 3_000_000.0) -> {
-                            error.text = "Odometer must be a positive number in km (or left blank)."
-                            error.setTextColor(palette.critical)
+                        odoText.isNotEmpty() && (odo == null || !odo.isFinite() || odo < 0.0 || odo > 3_000_000.0) -> {
+                            revealError(activity, error, "Odometer must be a positive number in km (or left blank).", palette.critical)
                         }
-                        totalTyped != null && (!totalTyped.isFinite() || totalTyped < 0.0 || totalTyped > 1_000_000.0) -> {
-                            error.text = "Total cost must be between 0 and 1,000,000 (or left blank)."
-                            error.setTextColor(palette.critical)
+                        totalText.isNotEmpty() && (totalTyped == null || !totalTyped.isFinite() || totalTyped < 0.0 || totalTyped > 1_000_000.0) -> {
+                            revealError(activity, error, "Total cost must be a number between 0 and 1,000,000 (or left blank).", palette.critical)
                         }
                         else -> {
                             val total = totalTyped ?: run {
-                                val calc = litres * price
+                                val calc = litres!! * price!!
                                 if (calc.isFinite()) Math.round(calc * 100.0) / 100.0 else 0.0
                             }
                             val entity = RefuelEntity(
@@ -424,6 +447,9 @@ object Dialogs {
                 toast(activity, "Rail moved to ${nextSide.label}")
             })
             c.addView(Ui.body(activity, p, "Adapter: ${s.lastAdapterName ?: "none remembered"}${s.lastAdapterAddress?.let { " ($it)" }.orEmpty()} · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}. Background monitoring runs as a foreground service while connected; Android may still stop it under some OEM battery policies.", 11f, p.textSecondary))
+            c.addView(Ui.wideButton(activity, p, "About & vehicle profile (facts vs assumptions)…", primary = false) {
+                showAbout(activity, p, host)
+            })
             c.addView(error)
         }
 
@@ -438,8 +464,7 @@ object Dialogs {
                     }
                     val currentLock = nowLock(graph)
                     if (currentLock.locked) {
-                        error.text = "Vehicle is no longer confirmed parked, so calculation-affecting settings were not changed. ${currentLock.reason}"
-                        error.setTextColor(p.warning)
+                        revealError(activity, error, "Vehicle is no longer confirmed parked, so calculation-affecting settings were not changed. ${currentLock.reason}", p.warning)
                         return@DialogAction
                     }
                     val name = nameField.text.toString().trim()
@@ -473,8 +498,7 @@ object Dialogs {
                         else -> null
                     }
                     if (problem != null) {
-                        error.text = problem
-                        error.setTextColor(p.critical)
+                        revealError(activity, error, problem, p.critical)
                         return@DialogAction
                     }
                     val blend = blends[blendSpinner.selectedItemPosition.coerceIn(0, blends.size - 1)]
@@ -557,8 +581,7 @@ object Dialogs {
         }
 
         fun showError(msg: String) {
-            error.text = msg
-            error.setTextColor(p.critical)
+            revealError(activity, error, msg, p.critical)
         }
 
         fun refreshLock() {
@@ -685,6 +708,60 @@ object Dialogs {
         }
         job = activity.lifecycleScope.launch {
             graph.repository.maintenanceItems.collect { items -> renderItems(items) }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // About & vehicle profile
+    // ---------------------------------------------------------------------------------------
+    fun showAbout(activity: ComponentActivity, palette: VoltPalette, host: DialogHost) {
+        val p = palette
+        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("1.0.1")
+        val profile = com.volt.autoscan.VehicleProfiles.default
+        host.show(
+            p, "About VOLT AutoScan", wide = true,
+            actions = listOf(
+                DialogAction("Vehicle profile…") { showVehicleProfile(activity, p, host) },
+                DialogAction("Close", primary = true),
+            ),
+        ) { c ->
+            c.addView(android.widget.ImageView(activity).apply {
+                setImageResource(com.volt.autoscan.R.drawable.ic_brand_logo)
+                adjustViewBounds = true
+                scaleType = android.widget.ImageView.ScaleType.FIT_START
+                contentDescription = "VOLT AutoScan logo"
+                layoutParams = LinearLayout.LayoutParams(activity.dpInt(220), activity.dpInt(72)).apply {
+                    topMargin = activity.dpInt(4)
+                    bottomMargin = activity.dpInt(6)
+                }
+            })
+            c.addView(Ui.text(activity, p, "Version $version · OBD-II Diagnostics & Vehicle Health", 13f, p.textPrimary, bold = true))
+            c.addView(Ui.body(activity, p, "Scan · Monitor · Diagnose · Protect", 12f, p.accent).apply { letterSpacing = 0.04f })
+            c.addView(Ui.body(activity, p, "Native Android app for Bluetooth Classic ELM327 OBD-II adapters. Everything runs on this device: no accounts, cloud service, ads, analytics or paid APIs. A network request is made only when you explicitly tap Check for updates.", 12f, p.textSecondary))
+            c.addView(Ui.sectionTitle(activity, p, "Default vehicle profile"))
+            c.addView(Ui.text(activity, p, profile.displayName, 13f, p.textPrimary, bold = true))
+            for (f in profile.facts) {
+                c.addView(Ui.body(activity, p, "• ${f.label}: ${f.value}", 12f, p.textSecondary))
+            }
+            c.addView(Ui.body(activity, p, "Factory/identity data is kept separate from calculation assumptions. Starting assumptions (${profile.assumptions.joinToString { "${it.label} ${it.value}" }}); these are editable defaults, not measured or manufacturer-published constants.", 11f, p.textSecondary))
+            c.addView(Ui.body(activity, p, "Original VOLT AutoScan identity: custom OBD-II connector, radar sweep and diagnostic pulse artwork. Not affiliated with or endorsed by any vehicle manufacturer.", 11f, p.textSecondary))
+        }
+    }
+
+    fun showVehicleProfile(activity: ComponentActivity, palette: VoltPalette, host: DialogHost) {
+        val p = palette
+        val profile = com.volt.autoscan.VehicleProfiles.default
+        host.show(p, "Vehicle profile", wide = true, actions = listOf(DialogAction("Close", primary = true))) { c ->
+            c.addView(Ui.body(activity, p, "${profile.displayName} — identity/factory data and editable calculation assumptions are listed separately below.", 12f, p.textSecondary))
+            c.addView(Ui.sectionTitle(activity, p, "Vehicle identity / factory specifications"))
+            for (f in profile.facts) {
+                c.addView(Ui.body(activity, p, "• ${f.label}: ${f.value}", 13f, p.textPrimary))
+            }
+            c.addView(Ui.sectionTitle(activity, p, "Calculation & alerting assumptions (editable)"))
+            for (a in profile.assumptions) {
+                c.addView(Ui.body(activity, p, "• ${a.label}: ${a.value}\n  ${a.note}", 12f, p.textPrimary))
+            }
+            c.addView(Ui.body(activity, p, "These defaults are starting points. Verify against the owner's manual or service data; tune them only while safely parked. No value here is presented as a measured result from your vehicle.", 11f, p.warning))
         }
     }
 

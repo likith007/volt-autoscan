@@ -6,10 +6,13 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -18,7 +21,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.Lifecycle
@@ -28,6 +33,7 @@ import com.volt.autoscan.data.backup.BackupCodec
 import com.volt.autoscan.data.backup.BackupDocument
 import com.volt.autoscan.data.backup.BackupException
 import com.volt.autoscan.data.backup.BackupScan
+import com.volt.autoscan.data.backup.EncryptedBackup
 import com.volt.autoscan.data.report.CsvExporter
 import com.volt.autoscan.data.report.ReportBuilder
 import com.volt.autoscan.data.report.ReportFormat
@@ -87,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private var scanState: ScanUiState = ScanUiState()
     private var alertCount: Int = 0
     private var quickOpen: Boolean = false
+    private var pendingBackupPassword: String? = null
 
     private val slots = LinkedHashMap<String, RailSlotView>()
     private var pendingPermissionAction: ((Boolean) -> Unit)? = null
@@ -98,7 +105,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val createBackupLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) writeBackupToUri(uri)
+        if (uri != null) writeBackupToUri(uri) else pendingBackupPassword = null
     }
 
     private val openBackupLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -107,6 +114,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupFullscreenWindow()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         host = DialogHost(this)
@@ -122,11 +130,34 @@ class MainActivity : AppCompatActivity() {
         binding.quickDrawer.layoutParams = binding.quickDrawer.layoutParams.apply {
             width = minOf(dpInt(340), (screenWidth * 0.86f).toInt())
         }
-        ViewCompat.setOnApplyWindowInsetsListener(binding.drawerLayout) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        // DrawerLayout ignores padding on itself when laying out its children, so insets are
+        // applied to the content row and the quick drawer (on top of their base padding).
+        val mainBase = intArrayOf(
+            binding.mainRow.paddingLeft, binding.mainRow.paddingTop,
+            binding.mainRow.paddingRight, binding.mainRow.paddingBottom,
+        )
+        val quickBase = intArrayOf(
+            binding.quickDrawer.paddingLeft, binding.quickDrawer.paddingTop,
+            binding.quickDrawer.paddingRight, binding.quickDrawer.paddingBottom,
+        )
+        ViewCompat.setOnApplyWindowInsetsListener(binding.drawerLayout) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottom = maxOf(bars.bottom, ime.bottom)
+            binding.mainRow.setPadding(
+                mainBase[0] + bars.left, mainBase[1] + bars.top,
+                mainBase[2] + bars.right, mainBase[3] + bottom,
+            )
+            // The quick drawer is anchored to the end edge, so only the end inset applies horizontally.
+            binding.quickDrawer.setPadding(
+                quickBase[0], quickBase[1] + bars.top,
+                quickBase[2] + bars.right, quickBase[3] + bottom,
+            )
             insets
         }
+        ViewCompat.requestApplyInsets(binding.drawerLayout)
         binding.drawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
             override fun onDrawerOpened(drawerView: android.view.View) { quickOpen = true; renderRail() }
             override fun onDrawerClosed(drawerView: android.view.View) { quickOpen = false; renderRail() }
@@ -164,7 +195,36 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        hideSystemBars()
         graph.sessionManager.onHostResume()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    /** Edge-to-edge, full-screen window: bars are transient and content is laid out behind them. */
+    private fun setupFullscreenWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.attributes = window.attributes.apply {
+            @Suppress("DEPRECATION")
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        // minSdk is 29, so navigation/status bar contrast enforcement APIs are always available.
+        window.isNavigationBarContrastEnforced = false
+        window.isStatusBarContrastEnforced = false
+    }
+
+    private fun hideSystemBars() {
+        if (!::binding.isInitialized) return
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -294,6 +354,7 @@ class MainActivity : AppCompatActivity() {
             "Connection" to { showConnectionDialog() },
             "Settings" to { openSettings() },
             "Reset Current Session" to { openResetCurrentSession() },
+            "About VOLT AutoScan" to { openAbout() },
         )
         for ((label, action) in actions) {
             val b = Button(this).apply {
@@ -301,7 +362,7 @@ class MainActivity : AppCompatActivity() {
                 isAllCaps = false
                 setTextColor(p.textPrimary)
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-                background = Ui.rounded(p.surfaceAlt, dp(12f), p.outline, dpInt(1))
+                background = Ui.ripple(Ui.rounded(p.surfaceAlt, dp(12f), p.outline, dpInt(1)), p.accent, 0.22f)
                 stateListAnimator = null
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setPadding(dpInt(16), 0, dpInt(16), 0)
@@ -347,6 +408,11 @@ class MainActivity : AppCompatActivity() {
         Dialogs.showMaintenance(this, graph, palette, host)
     }
 
+    fun openAbout() {
+        closeQuickDrawer()
+        Dialogs.showAbout(this, palette, host)
+    }
+
     fun showMessage(title: String, message: String, actions: List<DialogAction>? = null) {
         host.message(palette, title, message, actions ?: listOf(DialogAction("Close", true)))
     }
@@ -357,6 +423,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyPalette(p: VoltPalette) {
         palette = p
         Ui.applyWindow(window, p)
+        hideSystemBars()
         binding.root.setBackgroundColor(p.background)
         binding.mainRow.setBackgroundColor(p.background)
         buildQuickActions()
@@ -491,6 +558,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val enabled = graph.bluetooth.isEnabled()
+        val transitioning = enabled && graph.bluetooth.isTransitioning()
         val desired = manager.isDesiredConnected
         val devices = if (enabled) graph.bluetooth.bondedDevices().filter { it.second.isNotBlank() } else emptyList()
         var dialogRef: AlertDialog? = null
@@ -531,9 +599,17 @@ class MainActivity : AppCompatActivity() {
                     }
                 })
             } else {
+                if (transitioning) {
+                    c.addView(Ui.body(this, p, "Bluetooth is still starting or stopping on this device, so paired adapters may not be listed yet. Wait for Bluetooth to finish starting; if it stays in this state, restart the head unit or check Bluetooth in system settings.", 13f, p.warning))
+                }
                 c.addView(Ui.sectionTitle(this, p, if (desired) "Switch paired adapter" else "Paired adapters"))
                 if (devices.isEmpty()) {
-                    c.addView(Ui.body(this, p, "No paired Bluetooth devices found. Pair your ELM327 adapter in Android Bluetooth settings first (Settings → Bluetooth → Pair new device, PIN usually 1234 or 0000), then return here.", 13f, p.warning))
+                    val emptyText = if (transitioning) {
+                        "No paired Bluetooth devices are listed yet because Bluetooth has not finished starting. Wait for Bluetooth to start, then reopen this dialog. Pair your ELM327 adapter in Android Bluetooth settings (Settings → Bluetooth → Pair new device, PIN usually 1234 or 0000)."
+                    } else {
+                        "No paired Bluetooth devices found. Pair your ELM327 adapter in Android Bluetooth settings first (Settings → Bluetooth → Pair new device, PIN usually 1234 or 0000), then return here."
+                    }
+                    c.addView(Ui.body(this, p, emptyText, 13f, p.warning))
                     c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = false) {
                         try {
                             startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -619,11 +695,86 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------------------------------
     fun startBackup() {
         closeQuickDrawer()
+        val p = palette
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        var dialogRef: AlertDialog? = null
+        dialogRef = host.show(
+            p, "Back up local data",
+            actions = listOf(
+                DialogAction("Cancel"),
+                DialogAction("Plain JSON", dismissFirst = false) {
+                    dialogRef?.dismiss()
+                    launchBackupPicker(stamp, null)
+                },
+                DialogAction("Encrypted (password)", primary = true, dismissFirst = false) {
+                    dialogRef?.dismiss()
+                    promptBackupPassword(stamp)
+                },
+            ),
+        ) { c ->
+            c.addView(Ui.body(this, p, "Backups contain your trips, refuels, diagnostic scans, health snapshots, maintenance items, alert events and settings. The file is saved wherever you choose in the system document picker.", 12f, p.textSecondary))
+            c.addView(Ui.body(this, p, "Encrypted backup wraps the same versioned document in AES-256-GCM with a fresh random salt and IV, using a key derived from your password (PBKDF2-HMAC-SHA256). The password is not stored: if you forget it the backup cannot be recovered. Plain JSON backups remain supported for backward compatibility but are not confidential.", 12f, p.textSecondary))
+        }
+    }
+
+    private fun launchBackupPicker(stamp: String, password: String?) {
+        pendingBackupPassword = password
+        val suffix = if (password != null) "-encrypted" else ""
         try {
-            createBackupLauncher.launch("volt-autoscan-backup-$stamp.json")
+            createBackupLauncher.launch("volt-autoscan-backup-$stamp$suffix.json")
         } catch (e: Exception) {
+            pendingBackupPassword = null
             showMessage("Backup unavailable", "No document picker is available on this device to choose a save location: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    private fun promptBackupPassword(stamp: String) {
+        val p = palette
+        val passwordField = Ui.editText(this, p, "", "Password (at least ${EncryptedBackup.MIN_PASSWORD_LENGTH} characters)").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val confirmField = Ui.editText(this, p, "", "Confirm password").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val error = Ui.text(this, p, "", 12f, p.critical, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dpInt(8)
+            }
+        }
+        var dialogRef: AlertDialog? = null
+        dialogRef = host.show(
+            p, "Encrypt backup",
+            actions = listOf(
+                DialogAction("Cancel"),
+                DialogAction("Continue", primary = true, dismissFirst = false) {
+                    val pw = passwordField.text.toString()
+                    val confirm = confirmField.text.toString()
+                    val problem = when {
+                        pw.length < EncryptedBackup.MIN_PASSWORD_LENGTH -> "Use a password of at least ${EncryptedBackup.MIN_PASSWORD_LENGTH} characters."
+                        pw.length > 256 -> "Password is too long (maximum 256 characters)."
+                        pw != confirm -> "The passwords do not match."
+                        else -> null
+                    }
+                    if (problem != null) {
+                        error.text = problem
+                        error.announceForAccessibility(problem)
+                        return@DialogAction
+                    }
+                    dialogRef?.dismiss()
+                    launchBackupPicker(stamp, pw)
+                },
+            ),
+        ) { c ->
+            c.addView(Ui.body(this, p, "Choose a password for this backup file. It is never stored by the app and cannot be recovered if forgotten. You will need it to restore the file on any device.", 12f, p.textSecondary))
+            c.addView(Ui.body(this, p, "Password", 11f, p.textSecondary).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpInt(8) }
+            })
+            c.addView(passwordField)
+            c.addView(Ui.body(this, p, "Confirm password", 11f, p.textSecondary).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpInt(8) }
+            })
+            c.addView(confirmField)
+            c.addView(error)
         }
     }
 
@@ -645,20 +796,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun writeBackupToUri(uri: Uri) {
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
         lifecycleScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 try {
                     val doc = buildBackupDocument()
-                    val json = BackupCodec.encode(doc)
-                    val stream = contentResolver.openOutputStream(uri, "wt") ?: return@withContext Result.failure<BackupDocument>(IOException("Could not open the selected file for writing"))
-                    stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                    Result.success(doc)
+                    val plainJson = BackupCodec.encode(doc)
+                    val output = if (password != null) EncryptedBackup.encrypt(plainJson, password) else plainJson
+                    val stream = contentResolver.openOutputStream(uri, "wt")
+                        ?: return@withContext Result.failure<Pair<BackupDocument, Boolean>>(IOException("Could not open the selected file for writing"))
+                    stream.use { it.write(output.toByteArray(Charsets.UTF_8)) }
+                    Result.success(doc to (password != null))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
             }
-            outcome.onSuccess { doc ->
-                showMessage("Backup saved", "Backup written with ${doc.trips.size} trip(s), ${doc.refuels.size} refuel(s), ${doc.scans.size} DTC scan(s), ${doc.healthSnapshots.size} health snapshot(s), ${doc.maintenance.size} maintenance item(s), ${doc.alertEvents.size} alert event(s) and settings. Keep the .json file safe; it is not encrypted.")
+            outcome.onSuccess { (doc, encrypted) ->
+                val security = if (encrypted) {
+                    "The file is password-encrypted (AES-256-GCM). The password is not stored — keep both the backup and password safe."
+                } else {
+                    "Keep the .json file safe; it is plain JSON and is not encrypted."
+                }
+                showMessage(
+                    "Backup saved",
+                    "Backup written with ${doc.trips.size} trip(s), ${doc.refuels.size} refuel(s), ${doc.scans.size} DTC scan(s), ${doc.healthSnapshots.size} health snapshot(s), ${doc.maintenance.size} maintenance item(s), ${doc.alertEvents.size} alert event(s) and settings. $security",
+                )
             }.onFailure { e ->
                 showMessage("Backup failed", "Could not write the backup: ${e.message ?: "unknown error"}")
             }
@@ -695,9 +858,60 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val text = readLimitedText(uri)
-                    val document = BackupCodec.decode(text)
-                    val plan = graph.repository.planRestore(document, graph.settingsStore.backupMap())
-                    plan
+                    text to EncryptedBackup.isEncrypted(text)
+                }
+            }
+            result.onFailure { e ->
+                showMessage("Restore failed", "${e.message ?: "Could not read the selected file."}\n\nNo data on this device was changed.")
+            }
+            result.onSuccess { (text, encrypted) ->
+                if (encrypted) promptRestorePassword(text) else previewRestore(text, null)
+            }
+        }
+    }
+
+    private fun promptRestorePassword(text: String) {
+        val p = palette
+        val passwordField = Ui.editText(this, p, "", "Password for this encrypted backup").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val error = Ui.text(this, p, "", 12f, p.critical, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dpInt(8)
+            }
+        }
+        var dialogRef: AlertDialog? = null
+        dialogRef = host.show(
+            p, "Encrypted backup",
+            actions = listOf(
+                DialogAction("Cancel"),
+                DialogAction("Unlock & preview", primary = true, dismissFirst = false) {
+                    val pw = passwordField.text.toString()
+                    if (pw.isEmpty()) {
+                        error.text = "Enter the backup password."
+                        error.announceForAccessibility(error.text)
+                        return@DialogAction
+                    }
+                    dialogRef?.dismiss()
+                    previewRestore(text, pw)
+                },
+            ),
+        ) { c ->
+            c.addView(Ui.body(this, p, "This backup file is encrypted. Enter the password that was set when it was created. Decryption and integrity verification happen on this device; a wrong password or modified file is rejected before any data is read.", 12f, p.textSecondary))
+            c.addView(Ui.body(this, p, "Password", 11f, p.textSecondary).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpInt(8) }
+            })
+            c.addView(passwordField)
+            c.addView(error)
+        }
+    }
+
+    private fun previewRestore(text: String, password: String?) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val document = EncryptedBackup.decode(text, password)
+                    graph.repository.planRestore(document, graph.settingsStore.backupMap())
                 }
             }
             result.onFailure { e ->

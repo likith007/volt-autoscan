@@ -19,6 +19,7 @@ class MetricCardView @JvmOverloads constructor(
 
     private val binding = ViewMetricCardBinding.inflate(LayoutInflater.from(context), this)
     private var palette: VoltPalette = VoltPalette.Night
+    private var paletteApplied = false
 
     init {
         orientation = VERTICAL
@@ -30,8 +31,10 @@ class MetricCardView @JvmOverloads constructor(
     }
 
     fun applyPalette(p: VoltPalette) {
+        if (paletteApplied && p == palette) return
         palette = p
-        background = Ui.rounded(p.surface, context.dp(14f), p.outline, context.dpInt(1))
+        paletteApplied = true
+        background = Ui.ripple(Ui.rounded(p.surface, context.dp(14f), p.outline, context.dpInt(1)), p.accent, 0.14f)
         binding.metricTitle.setTextColor(p.textSecondary)
         binding.metricValue.setTextColor(p.textPrimary)
         binding.metricUnit.setTextColor(p.textSecondary)
@@ -39,19 +42,18 @@ class MetricCardView @JvmOverloads constructor(
     }
 
     fun setData(title: String, value: String, unit: String, subtitle: String, accent: Boolean = false, valueColor: Int? = null, onClick: (() -> Unit)? = null) {
-        binding.metricTitle.text = title.uppercase()
+        binding.metricTitle.text = title.uppercase(java.util.Locale.US)
         binding.metricValue.text = value
         binding.metricUnit.text = unit
         binding.metricUnit.visibility = if (unit.isBlank()) GONE else VISIBLE
         binding.metricSub.text = subtitle
         binding.metricValue.setTextColor(valueColor ?: if (accent) palette.accent else palette.textPrimary)
         binding.metricValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (value.length > 4) 21f else 26f)
+        // Never clear a listener installed by the host: telemetry re-renders call setData() every tick.
         if (onClick != null) {
             isClickable = true
+            isFocusable = true
             setOnClickListener { onClick() }
-        } else {
-            isClickable = false
-            setOnClickListener(null)
         }
     }
 }

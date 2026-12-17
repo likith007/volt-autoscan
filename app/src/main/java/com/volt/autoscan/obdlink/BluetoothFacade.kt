@@ -21,6 +21,16 @@ class BluetoothFacade(context: Context) {
 
     fun isEnabled(): Boolean = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
 
+    /**
+     * True while the adapter is starting or stopping. Some Android head-unit ROMs report
+     * isEnabled() == true while stuck in a BLE turning-on state, with no bonded devices visible.
+     */
+    fun isTransitioning(): Boolean {
+        val a = adapter ?: return false
+        val state = try { a.state } catch (e: SecurityException) { return false }
+        return isTransitionalState(state)
+    }
+
     /** Bonded (already paired) adapters. Returns empty list if permission is missing or Bluetooth is off. */
     @SuppressLint("MissingPermission")
     fun bondedDevices(): List<Pair<String, String>> {
@@ -51,5 +61,19 @@ class BluetoothFacade(context: Context) {
             throw ObdException(ObdError(ObdErrorType.CONNECTION_FAILED, "Invalid Bluetooth adapter address", e))
         }
         return BluetoothSppTransport(device, a)
+    }
+
+    companion object {
+        // BluetoothAdapter STATE_TURNING_ON/OFF and BLE_TURNING_ON/OFF values. The BLE_* constants
+        // exist as hidden/framework values on older releases (e.g. API 29 head units), so compare
+        // the stable numeric values rather than touching version-specific fields.
+        private const val STATE_TURNING_ON = 11
+        private const val STATE_TURNING_OFF = 13
+        private const val STATE_BLE_TURNING_ON = 14
+        private const val STATE_BLE_TURNING_OFF = 16
+
+        fun isTransitionalState(state: Int): Boolean =
+            state == STATE_TURNING_ON || state == STATE_TURNING_OFF ||
+                state == STATE_BLE_TURNING_ON || state == STATE_BLE_TURNING_OFF
     }
 }

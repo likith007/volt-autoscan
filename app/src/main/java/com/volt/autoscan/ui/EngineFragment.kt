@@ -238,6 +238,7 @@ class EngineFragment : Fragment() {
             holder.unit.setTextColor(p.textSecondary)
             holder.status.text = statusText
             holder.status.setTextColor(if (fresh) p.ok else if (rec?.status == Reliability.UNRELIABLE) p.warning else p.textSecondary)
+            holder.container.contentDescription = "${def.name}: $valueText ${def.unit}, $statusText"
         }
         emptyNote.visibility = if (visible == 0) View.VISIBLE else View.GONE
     }

@@ -91,7 +91,7 @@ class NavIconView @JvmOverloads constructor(
             NavIcon.QUICK -> {
                 val cell = r * 0.72f
                 val gap = r * 0.28f
-                for (dx in listOf(-1, 1)) for (dy in listOf(-1, 1)) {
+                for (dx in -1..1 step 2) for (dy in -1..1 step 2) {
                     rect.set(
                         cx + dx * (gap + cell / 2f) - cell / 2f, cy + dy * (gap + cell / 2f) - cell / 2f,
                         cx + dx * (gap + cell / 2f) + cell / 2f, cy + dy * (gap + cell / 2f) + cell / 2f,
@@ -102,7 +102,8 @@ class NavIconView @JvmOverloads constructor(
             NavIcon.MODE -> {
                 canvas.drawCircle(cx, cy, r, paint)
                 path.reset()
-                path.addArc(RectF(cx - r, cy - r, cx + r, cy + r), -90f, 180f)
+                rect.set(cx - r, cy - r, cx + r, cy + r)
+                path.addArc(rect, -90f, 180f)
                 path.close()
                 canvas.drawPath(path, fill)
             }
