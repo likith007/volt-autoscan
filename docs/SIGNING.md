@@ -87,7 +87,7 @@ The workflow at `.github/workflows/android-ci.yml` exposes these GitHub Actions 
 
 When all required secrets are configured, CI signs the release APK and uploads it in the `apks` artifact. Without them, CI still passes and uploads `app-release-unsigned.apk`. Never echo/PIN secrets in workflow logs; uploaded artifacts should be treated as private if a signed APK is produced.
 
-**Current limitation:** the local `gh` token lacks the `workflow` scope, so `.github/workflows/android-ci.yml` could only be kept locally (and `.github/workflows/ci.yml` is ignored via `.git/info/exclude`). Run `gh auth refresh -s workflow` and push the workflow, or add the file through the GitHub web UI, before expecting GitHub Actions to run it.
+**Current limitation:** the local `gh` token lacks the `workflow` scope, so `.github/workflows/android-ci.yml` could only be kept locally (excluded via `.git/info/exclude`). Run `gh auth refresh -s workflow` and push the workflow, or add the file through the GitHub web UI, before expecting GitHub Actions to run it.
 
 ## Versioning and release checks
 

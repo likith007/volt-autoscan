@@ -115,7 +115,7 @@ Artifacts:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug build uses application ID `com.volt.autoscan.debug` (so it can coexist with a release build); `FileProvider` authorities use `applicationId`/`BuildConfig.APPLICATION_ID` accordingly. Final 1.0.1 APKs for this project were also copied to `/storage/emulated/0/Apk/Volt/` on the build host.
+The debug build uses application ID `com.volt.autoscan.debug` (so it can coexist with a release build); `FileProvider` authorities use `applicationId`/`BuildConfig.APPLICATION_ID` accordingly. The verified Checkpoint A source is tagged `v1.0.1-checkpoint-a`; the existing `v1.0.1` GitHub pre-release assets remain available.
 
 ## First connection (on device)
 

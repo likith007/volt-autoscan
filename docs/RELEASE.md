@@ -44,13 +44,11 @@ Result: **BUILD SUCCESSFUL** (286 tasks executed).
 | `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `1.0.1-debug` | 15,384,842 | `94c5c8219aa7653449b2d46eb9a830d69fa3e12cf08b8a0b584479485598d2fc` |
 | `app/build/outputs/apk/release/app-release-unsigned.apk` | `com.volt.autoscan` / `1.0.1` | 12,696,374 | `6e300b5230161d56ab5f423ea9c1f18c15781708a225b1f6299bf0dcee672b2c` |
 
-Copies were placed on the build host at `/storage/emulated/0/Apk/Volt/` as:
-
-- `VOLT-AutoScan-1.0.1-debug.apk`
-- `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (testing-only copy signed with the Android debug key)
-- `VOLT-AutoScan-1.0.1-release-unsigned.apk` (Gradle release output awaiting real signing)
-
-The stale 1.0.0 files were removed from that directory. Verify copied checksums with `sha256sum` before sideloading.
+During 1.0.1 release preparation, copies were placed on the build host at
+`/storage/emulated/0/Apk/Volt/` (`VOLT-AutoScan-1.0.1-debug.apk`,
+`VOLT-AutoScan-1.0.1-release-debug-signed.apk` and
+`VOLT-AutoScan-1.0.1-release-unsigned.apk`). Those old device-storage copies were removed during
+post-Checkpoint-A cleanup; the v1.0.1 GitHub pre-release assets above remain unchanged.
 
 ## Signing status
 

@@ -43,8 +43,8 @@ Updated: 2026-12-17
   - Connection dialog tabs for BT Classic, BLE, Wi-Fi TCP and USB/OTG; BLE scan/profile selection; USB permission flow; stage/protocol/error/recovery display; target persistence in SharedPreferences and exclusion from backups; optional hardware features so Wi-Fi/USB-only devices can install; no new Gradle dependencies.
 - **Documentation**
   - Added `docs/ADAPTER_COMPATIBILITY.md` with honest hardware/interface matrix; updated README, CHANGELOG, ARCHITECTURE, TESTING, SECURITY, THIRD_PARTY_NOTICES (MIT attribution for the USB serial reference).
-- **Backup**
-  - Branch `backup/pre-volt-universal-upgrade` created at `1e358dd` before Checkpoint A.
+- **Stable source tag**
+  - Annotated tag `v1.0.1-checkpoint-a` marks the verified Checkpoint A source at `7e7fa03` and was pushed to `origin`; no production-signed APK is claimed. Obsolete local backup branches were removed after tagging, and existing v1.0.1 GitHub pre-release assets remain unchanged.
 
 ### Checkpoint A verification
 
@@ -117,8 +117,9 @@ pre-release assets remain untouched by Checkpoint A.
 
 - Baseline and 1.0.1 history are preserved on `main` through `1e358dd`; see `git log --oneline`
   and `docs/RELEASE.md`.
-- `backup/pre-volt-universal-upgrade` points at `1e358dd`.
-- Checkpoint A code/tests/docs commit(s) are on local `main` — see `git log --oneline` (and
+- Verified Checkpoint A stable source is tagged `v1.0.1-checkpoint-a` at `7e7fa03` (pushed to
+  `origin`). Obsolete local backup branches were removed after tagging.
+- Checkpoint A code/tests/docs commit(s) are on `main` — see `git log --oneline` (and the
   repository section below for push status).
 
 ## Repository and CI
