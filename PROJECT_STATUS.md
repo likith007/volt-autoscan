@@ -76,7 +76,7 @@ Baseline before the 1.0.1 repair/branding pass (pushed to `origin/main`):
 ## Repository and CI
 
 - Remote: `https://github.com/likith007/volt-autoscan` (public), branch `main`.
-- Prior baseline `889c9d8` is on `origin/main`. Pushing the 1.0.1 commits requires no `workflow` paths in history; see `docs/RELEASE.md` for the exact current remote state after this pass.
+- Prior baseline `889c9d8` is on `origin/main`. The 1.0.1 commits `f658ae9` (core-obd), `7c64e83` (core-fuel), `d3d3614` (core-data), `f745fab` (app), `5ba16a3` (build) and `f3dc8ed` (docs) were pushed to `origin/main` on 2026-12-17. No GitHub Actions runs and no GitHub Releases exist.
 - `gh` is authenticated as `likith007` with scopes `repo`, `delete_repo`, `gist`, `read:org` — **without `workflow` scope**. GitHub rejects pushes that add or modify `.github/workflows/*`.
 - The finished 1.0.1 workflow is kept locally at `.github/workflows/android-ci.yml` (JDK 17 Temurin, Android SDK setup, Gradle cache, clean build/tests/lint/release APKs, test/lint/APK artifacts, optional release-signing secrets). It is not pushed.
 - To enable CI on GitHub: run `gh auth refresh -s workflow`, then add/push `.github/workflows/android-ci.yml` (or paste it via the GitHub web UI). Until then CI does not run on GitHub; local verification is authoritative.

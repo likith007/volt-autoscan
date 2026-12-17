@@ -72,6 +72,8 @@ The debug build (`com.volt.autoscan.debug`) and release build (`com.volt.autosca
 ## GitHub remote, CI and release status
 
 - Repository: `https://github.com/likith007/volt-autoscan` (remote `origin`).
+- Remote status (2026-12-17): 1.0.1 commits `f658ae9` (core-obd), `7c64e83` (core-fuel), `d3d3614` (core-data), `f745fab` (app), `5ba16a3` (build) and `f3dc8ed` (docs) were pushed from `main` over baseline `889c9d8` (push succeeded: `889c9d8..f3dc8ed main -> main`).
+- `gh run list --repo likith007/volt-autoscan` returned no workflow runs; `gh release list --repo likith007/volt-autoscan` returned no releases. GitHub Release URL: none (not published).
 - CI workflow file: `.github/workflows/android-ci.yml` (JDK 17 Temurin, Android SDK setup, Gradle caching, `./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease`, test/lint/APK artifacts, optional signing secrets `VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`).
 - **Blocker:** the authenticated `gh` token (`likith007`) has scopes `repo`, `delete_repo`, `gist`, `read:org` but **not `workflow`**. GitHub rejects pushes containing `.github/workflows/*`, so the workflow file is kept locally (untracked/excluded) and could not be pushed. Until `gh auth refresh -s workflow` is run or the file is added via the GitHub web UI, GitHub Actions will not run the new workflow.
 - No production signing secrets are configured on the repository.
