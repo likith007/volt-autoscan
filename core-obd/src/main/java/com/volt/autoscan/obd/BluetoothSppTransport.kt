@@ -3,6 +3,7 @@ package com.volt.autoscan.obd
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothSocket
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -26,9 +27,13 @@ class BluetoothSppTransport(
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
     }
 
-    private var socket: android.bluetooth.BluetoothSocket? = null
-    private var input: InputStream? = null
-    private var output: OutputStream? = null
+    @Volatile private var socket: BluetoothSocket? = null
+    @Volatile private var input: InputStream? = null
+    @Volatile private var output: OutputStream? = null
+
+    private fun closeQuietly(s: BluetoothSocket?) {
+        runCatching { s?.close() }
+    }
 
     override val isOpen: Boolean
         get() = socket?.isConnected == true && input != null && output != null
@@ -38,43 +43,69 @@ class BluetoothSppTransport(
         close()
         try {
             runCatching { adapter?.cancelDiscovery() }
-            var lastError: Throwable? = null
-            val opened = try {
-                device.createRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
-            } catch (e: SecurityException) {
-                throw ObdException(ObdError(ObdErrorType.PERMISSION_DENIED, "Bluetooth permission denied", e))
-            } catch (e: IOException) {
-                lastError = e
-                runCatching { /* secure socket already closed by connect failure */ }
+            val opened: BluetoothSocket = try {
+                var secure: BluetoothSocket? = null
                 try {
-                    device.createInsecureRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
-                } catch (e2: SecurityException) {
-                    throw ObdException(ObdError(ObdErrorType.PERMISSION_DENIED, "Bluetooth permission denied", e2))
-                } catch (e2: IOException) {
-                    e2.addSuppressed(lastError)
-                    throw ObdException(
-                        ObdError(ObdErrorType.CONNECTION_FAILED, "Could not open RFCOMM socket (${e2.message ?: "connection failed"})", e2)
-                    )
+                    val candidate = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                    secure = candidate
+                    candidate.connect()
+                    candidate
+                } catch (e: IOException) {
+                    // Always release the failed secure socket before attempting the clone-friendly fallback.
+                    closeQuietly(secure)
+                    var insecure: BluetoothSocket? = null
+                    try {
+                        val candidate = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+                        insecure = candidate
+                        candidate.connect()
+                        candidate
+                    } catch (e2: IOException) {
+                        closeQuietly(insecure)
+                        e2.addSuppressed(e)
+                        throw ObdException(
+                            ObdError(ObdErrorType.CONNECTION_FAILED, "Could not open RFCOMM socket (${e2.message ?: "connection failed"})", e2)
+                        )
+                    } catch (e2: SecurityException) {
+                        closeQuietly(insecure)
+                        throw ObdException(ObdError(ObdErrorType.PERMISSION_DENIED, "Bluetooth permission denied", e2))
+                    } catch (e2: Exception) {
+                        closeQuietly(insecure)
+                        throw e2
+                    }
+                } catch (e: SecurityException) {
+                    closeQuietly(secure)
+                    throw ObdException(ObdError(ObdErrorType.PERMISSION_DENIED, "Bluetooth permission denied", e))
+                } catch (e: Exception) {
+                    closeQuietly(secure)
+                    throw e
                 }
+            } catch (e: ObdException) {
+                throw e
+            } catch (e: Exception) {
+                throw ObdException(ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Bluetooth connection failed", e))
             }
+            coroutineContext.ensureActive()
             try {
                 socket = opened
                 input = opened.inputStream
                 output = opened.outputStream
             } catch (e: IOException) {
-                runCatching { opened.close() }
+                closeQuietly(opened)
                 socket = null
                 input = null
                 output = null
                 throw ObdException(ObdError(ObdErrorType.CONNECTION_FAILED, "Connected socket streams unavailable", e))
             } catch (e: SecurityException) {
-                runCatching { opened.close() }
+                closeQuietly(opened)
                 socket = null
                 input = null
                 output = null
                 throw ObdException(ObdError(ObdErrorType.PERMISSION_DENIED, "Bluetooth permission denied", e))
             }
         } catch (e: ObdException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            close()
             throw e
         } catch (e: Exception) {
             throw ObdException(ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Bluetooth connection failed", e))
@@ -105,7 +136,10 @@ class BluetoothSppTransport(
                     throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Bluetooth read failed: ${e.message ?: "I/O error"}", e))
                 }
                 if (available > 0) {
-                    val read = inp.read(buffer, 0, minOf(available, buffer.size))
+                    val read = runCatching { inp.read(buffer, 0, minOf(available, buffer.size)) }.getOrElse { e ->
+                        close()
+                        throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Bluetooth read failed: ${e.message ?: "I/O error"}", e))
+                    }
                     if (read < 0) return@withContext TransportRead(sb.toString(), eof = true)
                     var foundPrompt = false
                     for (i in 0 until read) {
@@ -114,7 +148,11 @@ class BluetoothSppTransport(
                         sb.append(ch)
                     }
                     if (foundPrompt) return@withContext TransportRead(sb.toString())
-                    // Any bytes after '>' are left for drain(); ELM stops transmitting at the prompt.
+                    // Bytes after the prompt are intentionally not consumed here; drain() clears them
+                    // before the next command is written, so a late trailing CR/LF cannot poison a reply.
+                    if (SystemClock.elapsedRealtime() >= deadline) {
+                        return@withContext TransportRead(sb.toString(), timedOut = true)
+                    }
                 } else {
                     if (socket?.isConnected != true) return@withContext TransportRead(sb.toString(), eof = true)
                     if (SystemClock.elapsedRealtime() >= deadline) {
@@ -123,6 +161,8 @@ class BluetoothSppTransport(
                     Thread.sleep(4)
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: ObdException) {
             throw e
         } catch (e: IOException) {

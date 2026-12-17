@@ -92,6 +92,51 @@ class PidDecoderTest {
         assertEquals("U0100", PidDecoder.dtcFromBytes(0xC1, 0x00))
     }
 
+    @Test fun parsedDtcResponsesHandleFormattingContinuationAndCanHeaders() {
+        // ELM327 multi-frame, headers off: length marker plus formatted line numbers.
+        val formatted = "014\r0: 43 01 33 03 00 04 20\r1: 00 00 00 00 00\r"
+        assertEquals(
+            listOf("P0133", "P0300", "P0420"),
+            PidDecoder.parseDtcCodes(formatted, DtcMode.STORED),
+        )
+        // Continuation line without repeated 43 header (plain multi-line clone output).
+        assertEquals(
+            listOf("P0133", "P0300", "P0420"),
+            PidDecoder.parseDtcCodes("43 01 33 03 00 04 20 00\n00 00", DtcMode.STORED),
+        )
+        // ATH1 11-bit CAN multi-frame with headers and ISO-TP PCI bytes (two messages/ECUs).
+        val can = "7E8 10 09 43 01 33 03 00 00 00\n" +
+            "7E8 21 04 20 00 00 00 00 00\n" +
+            "7E9 06 43 01 71 00 00 00 00"
+        assertEquals(
+            listOf("P0133", "P0300", "P0420", "P0171"),
+            PidDecoder.parseDtcCodes(can, DtcMode.STORED),
+        )
+        // Unknown manufacturer/code values are preserved, not dropped.
+        assertEquals(listOf("P1A2B", "U0100"), PidDecoder.parseDtcCodes("43 1A 2B C1 00 00 00", DtcMode.STORED))
+    }
+
+    @Test fun mode01BytesSurviveELMFormattingAndCanHeaders() {
+        val formatted = "0: 41 0C 1A F8\r"
+        assertEquals(1726.0, PidDecoder.decode(formatted, 0x0C)!!, 0.001)
+        val can = "7E8 04 41 0C 1A F8 00 00 00"
+        assertEquals(1726.0, PidDecoder.decode(can, 0x0C)!!, 0.001)
+        // Two ECUs answered: matching ECU for 0x0C must be selected rather than mixing headers.
+        val multiEcu = "7E8 03 41 0D 32 00 00 00 00\n7E9 04 41 0C 1A F8 00 00 00"
+        assertEquals(50.0, PidDecoder.decode(multiEcu, 0x0D)!!, 0.001)
+        assertEquals(1726.0, PidDecoder.decode(multiEcu, 0x0C)!!, 0.001)
+        val t0 = 100L
+        val m = PidDecoder.toMeasurement(0x0C, "7E8 04 41 0C 1A F8 00 00 00", t0)!!
+        assertEquals(Reliability.WORKING, m.reliability)
+        assertEquals(1726.0, m.value!!, 0.001)
+    }
+
+    @Test fun mode02FreezeFrameParsesFormattedResponse() {
+        val m = PidDecoder.toFreezeFrameMeasurement(0x0C, "0: 42 0C 00 1A F8", 5L)
+        assertNotNull(m)
+        assertEquals(1726.0, m!!.value!!, 0.001)
+    }
+
     @Test fun dtcCatalogueDescribesKnownAndNeverGuessesUnknownCodes() {
         val known = DtcCatalog.describe("p0300", "Pending")
         assertTrue(known.known)

@@ -165,6 +165,47 @@ class ObdSessionManagerTest {
         runCurrent()
     }
 
+    @Test fun reconnectDuringOldInitializationKeepsNewerSessionState() = runTest {
+        val clock = { testScheduler.currentTime }
+        fun validHandler(delayAtz: Long = 0): (String) -> FakeObdTransport.FakeResponse = { cmd ->
+            when (cmd) {
+                "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5", delayMs = delayAtz)
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
+                "0100" -> FakeObdTransport.FakeResponse("41 00 00 18 00 00")
+                "ATDPN" -> FakeObdTransport.FakeResponse("A6")
+                "010C" -> FakeObdTransport.FakeResponse("41 0C 1A F8")
+                "010D" -> FakeObdTransport.FakeResponse("41 0D 32")
+                else -> FakeObdTransport.FakeResponse("NO DATA")
+            }
+        }
+        val oldTransport = FakeObdTransport(handler = validHandler(delayAtz = 1500))
+        val newTransport = FakeObdTransport(handler = validHandler())
+        val manager = ObdSessionManager(
+            transportFactory = { address -> if (address == "OLD") oldTransport else newTransport },
+            scope = this, clock = clock,
+            monitorEngineFactory = { query, heartbeat ->
+                MonitorEngine(query, heartbeat, clock, fastIntervalMs = 100, mediumIntervalMs = 200, slowIntervalMs = 300)
+            },
+        )
+        manager.connect("OLD", "Old adapter")
+        advanceTimeBy(50)
+        runCurrent()
+        manager.connect("NEW", "New adapter")
+        advanceTimeBy(2000)
+        runCurrent()
+        val state = manager.state.value
+        assertTrue("Expected newer session Monitoring, got $state", state is SessionState.Monitoring)
+        assertEquals("New adapter", (state as SessionState.Monitoring).name)
+        assertEquals("NEW", manager.connectedAddress)
+        assertFalse(oldTransport.isOpen)
+        assertTrue(newTransport.isOpen)
+        assertTrue(manager.measurements.value.containsKey(0x0C))
+        manager.disconnect()
+        runCurrent()
+        assertTrue(manager.state.value is SessionState.Disconnected)
+    }
+
     @Test fun onHostResumeTriggersReconnectOnlyWhenDesired() = runTest {
         val chip = Chip()
         val transport = FakeObdTransport(handler = chip.handler)

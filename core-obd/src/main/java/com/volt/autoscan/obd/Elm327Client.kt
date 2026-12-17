@@ -57,7 +57,6 @@ object ElmParser {
         val upper = raw.uppercase(Locale.US)
         if (upper.isBlank()) return ElmStatus.EMPTY
         if (upper.contains("UNABLE TO CONNECT")) return ElmStatus.UNABLE_TO_CONNECT
-        if (upper.contains("NO DATA")) return ElmStatus.NO_DATA
         if (upper.contains("STOPPED")) return ElmStatus.STOPPED
         val errorMarkers = listOf(
             "CAN ERROR", "BUS ERROR", "DATA ERROR", "FB ERROR", "BUFFER FULL", "LV RESET",
@@ -72,9 +71,17 @@ object ElmParser {
             return if (normalized.isNotBlank() || upper.contains("OK")) ElmStatus.OK else ElmStatus.MALFORMED
         }
         val tokens = PidDecoder.hexTokens(raw)
-        if (tokens.isEmpty()) return ElmStatus.MALFORMED
+        if (tokens.isEmpty()) {
+            return if (upper.contains("NO DATA")) ElmStatus.NO_DATA else ElmStatus.MALFORMED
+        }
         val mode = cmd.take(2).toIntOrNull(16) ?: return ElmStatus.OK
         val expectedPositive = mode + 0x40
+        // Negative response: 7F <service> <NRC>. 11/12 mean service/subfunction not supported.
+        val negIdx = tokens.indexOf(0x7F)
+        if (negIdx >= 0 && negIdx + 2 < tokens.size && tokens[negIdx + 1] == mode) {
+            val nrc = tokens[negIdx + 2]
+            return if (nrc == 0x11 || nrc == 0x12) ElmStatus.UNSUPPORTED_COMMAND else ElmStatus.MALFORMED
+        }
         if (tokens.none { it == expectedPositive }) return ElmStatus.MALFORMED
         if (mode == 1 || mode == 2) {
             val requested = cmd.drop(2).take(2).toIntOrNull(16)

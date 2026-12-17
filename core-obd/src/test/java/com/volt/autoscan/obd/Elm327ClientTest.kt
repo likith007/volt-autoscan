@@ -36,6 +36,11 @@ class Elm327ClientTest {
         assertEquals(ElmStatus.MALFORMED, ElmParser.classify("010C", "41 0D 10\r"))
         assertEquals(ElmStatus.OK, ElmParser.classify("ATE0", "OK\r"))
         assertEquals(ElmStatus.OK, ElmParser.classify("ATZ", "ELM327 v1.5\r"))
+        assertEquals(ElmStatus.UNSUPPORTED_COMMAND, ElmParser.classify("010C", "7F 01 12\r"))
+        assertEquals(ElmStatus.MALFORMED, ElmParser.classify("010C", "7F 01 31\r"))
+        assertEquals(ElmStatus.OK, ElmParser.classify("010C", "7E8 04 41 0C 1A F8 00 00 00\r"))
+        assertEquals(ElmStatus.OK, ElmParser.classify("010C", "NO DATA\r\n41 0C 1A F8\r"))
+        assertEquals(ElmStatus.OK, ElmParser.classify("03", "014\r0: 43 01 33 03 00 04 20\r1: 00 00 00\r"))
     }
 
     @Test fun initializeToleratesUnsupportedOptionalCommandsAndVerifiesEcu() = runTest {

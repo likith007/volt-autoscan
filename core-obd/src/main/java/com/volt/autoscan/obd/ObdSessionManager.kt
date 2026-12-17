@@ -76,6 +76,7 @@ class ObdSessionManager(
     @Volatile private var desiredConnected: Boolean = false
     @Volatile private var currentAddress: String? = null
     @Volatile private var currentName: String? = null
+    private var generation: Long = 0L
     private var connectionJob: Job? = null
     private var activeClient: Elm327Client? = null
 
@@ -84,12 +85,26 @@ class ObdSessionManager(
     val connectedAddress: String? get() = currentAddress
     val connectedName: String? get() = currentName
 
+    private fun isCurrent(gen: Long): Boolean = synchronized(lock) { gen == generation }
+
+    private fun ensureCurrent(gen: Long) {
+        if (!isCurrent(gen)) throw CancellationException("Connection superseded by a newer request")
+    }
+
+    private fun publishState(gen: Long, state: SessionState): Boolean = synchronized(lock) {
+        if (gen != generation) return false
+        _state.value = state
+        true
+    }
+
     /** User-initiated connect. Replaces any previous connection or backoff wait immediately. */
     fun connect(address: String, name: String) {
         synchronized(lock) {
             desiredConnected = true
             currentAddress = address
             currentName = name
+            generation++
+            val gen = generation
             connectionJob?.cancel()
             activeClient?.close()
             activeClient = null
@@ -97,7 +112,7 @@ class ObdSessionManager(
             _adapterInfo.value = null
             _lastConnectedAtMs.value = null
             _state.value = SessionState.Connecting(address, name)
-            connectionJob = scope.launch { connectionLoop(address, name) }
+            connectionJob = scope.launch { connectionLoop(gen, address, name) }
         }
     }
 
@@ -109,16 +124,17 @@ class ObdSessionManager(
             desiredConnected = false
             currentAddress = null
             currentName = null
+            generation++
             job = connectionJob
             connectionJob = null
             client = activeClient
             activeClient = null
+            _measurements.value = emptyMap()
+            _lastConnectedAtMs.value = null
+            _state.value = SessionState.Disconnected
         }
         job?.cancel()
         client?.close()
-        _measurements.value = emptyMap()
-        _lastConnectedAtMs.value = null
-        _state.value = SessionState.Disconnected
     }
 
     /** Immediately retries using the current adapter, resetting any pending backoff. */
@@ -127,12 +143,16 @@ class ObdSessionManager(
         val name = currentName ?: address
         synchronized(lock) {
             desiredConnected = true
+            generation++
+            val gen = generation
             connectionJob?.cancel()
             activeClient?.close()
             activeClient = null
             _measurements.value = emptyMap()
+            _adapterInfo.value = null
+            _lastConnectedAtMs.value = null
             _state.value = SessionState.Connecting(address, name)
-            connectionJob = scope.launch { connectionLoop(address, name) }
+            connectionJob = scope.launch { connectionLoop(gen, address, name) }
         }
     }
 
@@ -153,47 +173,75 @@ class ObdSessionManager(
         if (desiredConnected && currentAddress != null && _state.value is SessionState.Reconnecting) reconnectNow()
     }
 
-    private suspend fun connectionLoop(address: String, name: String) {
+    private suspend fun connectionLoop(gen: Long, address: String, name: String) {
         var attempt = 0
         var lastError: ObdError? = null
         while (currentCoroutineContext().isActive) {
-            if (!desiredConnected) return
-            _state.value = SessionState.Connecting(address, name)
+            if (!desiredConnected || !isCurrent(gen)) return
+            if (!publishState(gen, SessionState.Connecting(address, name))) return
             val transport = try {
                 transportFactory(address)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val error = ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Bluetooth unavailable", e)
                 lastError = error
                 attempt++
                 val backoff = backoffFor(attempt)
-                _state.value = SessionState.Reconnecting(name, attempt, backoff, error)
+                if (!publishState(gen, SessionState.Reconnecting(name, attempt, backoff, error))) return
                 delay(backoff)
                 continue
             }
             val client = Elm327Client(transport, clock)
-            synchronized(lock) {
-                if (!desiredConnected) { transport.close(); return }
-                activeClient = client
+            val registered = synchronized(lock) {
+                if (gen == generation && desiredConnected) {
+                    activeClient = client
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!registered) {
+                transport.close()
+                return
             }
             try {
                 client.open()
-                _state.value = SessionState.Initializing(address, name)
-                val info = client.initialize()
-                _adapterInfo.value = info
-                _state.value = SessionState.Discovering(address, name, "Reading supported PID bitmaps")
-                val discovery = SensorDiscovery(client, clock, validationTimeoutMs).discover(info.initialPidBitmapResponse) { progress ->
-                    val current = _state.value
-                    if (current is SessionState.Discovering) _state.value = current.copy(progress = progress)
+                ensureCurrent(gen)
+                if (!publishState(gen, SessionState.Initializing(address, name))) {
+                    throw CancellationException("Connection superseded by a newer request")
                 }
-                _sensors.value = discovery.sensors
-                _measurements.value = emptyMap()
-                attempt = 0
-                lastError = null
-                _lastConnectedAtMs.value = clock()
-                _state.value = SessionState.Monitoring(
+                val info = client.initialize()
+                ensureCurrent(gen)
+                synchronized(lock) {
+                    if (gen != generation) throw CancellationException("Connection superseded by a newer request")
+                    _adapterInfo.value = info
+                }
+                if (!publishState(gen, SessionState.Discovering(address, name, "Reading supported PID bitmaps"))) {
+                    throw CancellationException("Connection superseded by a newer request")
+                }
+                val discovery = SensorDiscovery(client, clock, validationTimeoutMs).discover(info.initialPidBitmapResponse) { progress ->
+                    synchronized(lock) {
+                        if (gen == generation) {
+                            val current = _state.value
+                            if (current is SessionState.Discovering) _state.value = current.copy(progress = progress)
+                        }
+                    }
+                }
+                ensureCurrent(gen)
+                val monitoring = SessionState.Monitoring(
                     address = address, name = name, adapterInfo = info, protocol = info.protocolDescription,
                     workingSensors = discovery.workingCount, advertisedSensors = discovery.advertisedSensorCount,
                 )
+                synchronized(lock) {
+                    if (gen != generation) throw CancellationException("Connection superseded by a newer request")
+                    _sensors.value = discovery.sensors
+                    _measurements.value = emptyMap()
+                    _lastConnectedAtMs.value = clock()
+                    _state.value = monitoring
+                }
+                attempt = 0
+                lastError = null
                 val engine = monitorEngineFactory(
                     { pid ->
                         diagnosticGate.withLock {
@@ -217,71 +265,100 @@ class ObdSessionManager(
                 engine.run(
                     initial = discovery.sensors,
                     onSensor = { updated ->
-                        _sensors.value = SensorInventory.replace(_sensors.value, updated)
-                        if (updated.status == Reliability.UNRELIABLE) {
-                            val previous = _measurements.value[updated.pid]
-                            val def = PidCatalog.get(updated.pid)
-                            if (def != null) {
-                                _measurements.value = _measurements.value + (
-                                    updated.pid to Measurement(
-                                        pid = updated.pid, name = def.name, value = null, unit = def.unit,
-                                        source = "ELM327 Mode 01", timestampMs = updated.lastTimestampMs ?: clock(),
-                                        reliability = Reliability.UNRELIABLE, raw = updated.raw.orEmpty(),
-                                        detail = updated.lastError ?: "Sensor stopped returning valid data",
-                                        priority = def.priority,
-                                    )
-                                )
-                            } else if (previous != null) {
-                                _measurements.value = _measurements.value + (
-                                    updated.pid to previous.copy(value = null, reliability = Reliability.UNRELIABLE,
-                                        detail = updated.lastError ?: "Sensor stopped returning valid data")
-                                )
+                        synchronized(lock) {
+                            if (gen == generation) {
+                                _sensors.value = SensorInventory.replace(_sensors.value, updated)
+                                if (updated.status == Reliability.UNRELIABLE) {
+                                    val previous = _measurements.value[updated.pid]
+                                    val def = PidCatalog.get(updated.pid)
+                                    if (def != null) {
+                                        _measurements.value = _measurements.value + (
+                                            updated.pid to Measurement(
+                                                pid = updated.pid, name = def.name, value = null, unit = def.unit,
+                                                source = "ELM327 Mode 01", timestampMs = updated.lastTimestampMs ?: clock(),
+                                                reliability = Reliability.UNRELIABLE, raw = updated.raw.orEmpty(),
+                                                detail = updated.lastError ?: "Sensor stopped returning valid data",
+                                                priority = def.priority,
+                                            )
+                                        )
+                                    } else if (previous != null) {
+                                        _measurements.value = _measurements.value + (
+                                            updated.pid to previous.copy(value = null, reliability = Reliability.UNRELIABLE,
+                                                detail = updated.lastError ?: "Sensor stopped returning valid data")
+                                        )
+                                    }
+                                }
                             }
                         }
                     },
-                    onMeasurement = { m -> _measurements.value = _measurements.value + (m.pid to m) },
+                    onMeasurement = { m ->
+                        synchronized(lock) {
+                            if (gen == generation) _measurements.value = _measurements.value + (m.pid to m)
+                        }
+                    },
                 )
                 throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Monitoring loop stopped unexpectedly"))
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { client.close() }
-                if (activeClient === client) activeClient = null
+                synchronized(lock) { if (activeClient === client) activeClient = null }
                 throw e
             } catch (e: ObdException) {
                 client.close()
-                if (activeClient === client) activeClient = null
-                _measurements.value = emptyMap()
-                // A dropped link invalidates live values in the sensor inventory too.
-                _sensors.value = _sensors.value.map { s ->
-                    if (s.status == Reliability.WORKING || s.status == Reliability.UNRELIABLE)
-                        s.copy(status = Reliability.NOT_TESTED, detail = "Connection interrupted; awaiting revalidation")
-                    else s
+                synchronized(lock) { if (activeClient === client) activeClient = null }
+                if (!isCurrent(gen)) return
+                synchronized(lock) {
+                    if (gen != generation) return
+                    _measurements.value = emptyMap()
+                    // A dropped link invalidates live values in the sensor inventory too.
+                    _sensors.value = _sensors.value.map { s ->
+                        if (s.status == Reliability.WORKING || s.status == Reliability.UNRELIABLE)
+                            s.copy(status = Reliability.NOT_TESTED, detail = "Connection interrupted; awaiting revalidation")
+                        else s
+                    }
                 }
                 lastError = e.error
                 if (!desiredConnected) {
-                    _state.value = SessionState.Disconnected
+                    publishState(gen, SessionState.Disconnected)
                     return
                 }
                 if (e.error.type == ObdErrorType.PERMISSION_DENIED || e.error.type == ObdErrorType.UNSUPPORTED_PROTOCOL) {
-                    desiredConnected = false
-                    _state.value = SessionState.Failed(name, e.error)
+                    synchronized(lock) {
+                        if (gen != generation) return
+                        desiredConnected = false
+                        _state.value = SessionState.Failed(name, e.error)
+                    }
                     return
                 }
             } catch (e: Exception) {
                 client.close()
-                if (activeClient === client) activeClient = null
-                _measurements.value = emptyMap()
+                synchronized(lock) { if (activeClient === client) activeClient = null }
+                if (!isCurrent(gen)) return
+                synchronized(lock) {
+                    if (gen != generation) return
+                    _measurements.value = emptyMap()
+                    _sensors.value = _sensors.value.map { s ->
+                        if (s.status == Reliability.WORKING || s.status == Reliability.UNRELIABLE)
+                            s.copy(status = Reliability.NOT_TESTED, detail = "Connection interrupted; awaiting revalidation")
+                        else s
+                    }
+                }
                 lastError = ObdError(ObdErrorType.CONNECTION_FAILED, e.message ?: "Unexpected communication error", e)
             }
 
             if (!desiredConnected) {
-                _state.value = SessionState.Disconnected
-                _measurements.value = emptyMap()
+                synchronized(lock) {
+                    if (gen == generation) {
+                        _state.value = SessionState.Disconnected
+                        _measurements.value = emptyMap()
+                    }
+                }
                 return
             }
+            if (!isCurrent(gen)) return
             attempt++
             val error = lastError ?: ObdError(ObdErrorType.DISCONNECTED, "Connection lost")
             val backoff = backoffFor(attempt)
-            _state.value = SessionState.Reconnecting(name, attempt, backoff, error)
+            if (!publishState(gen, SessionState.Reconnecting(name, attempt, backoff, error))) return
             try {
                 delay(backoff)
             } catch (e: CancellationException) {
