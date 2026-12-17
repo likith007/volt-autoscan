@@ -41,7 +41,7 @@ class ObdMonitorService : Service() {
         val channel = NotificationChannel(
             CHANNEL_MONITOR, "OBD monitoring", NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Ongoing connection status for the ELM327 adapter (no sound)"
+            description = "Ongoing connection status for the OBD-II adapter (no sound)"
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -142,14 +142,14 @@ class ObdMonitorService : Service() {
 
     private fun describe(state: SessionState): Pair<String, String> = when (state) {
         is SessionState.Disconnected -> "VOLT AutoScan · Disconnected" to "No adapter connected"
-        is SessionState.Connecting -> "VOLT AutoScan · Connecting" to "${state.name} (${state.address})"
-        is SessionState.Initializing -> "VOLT AutoScan · Initialising adapter" to "${state.name} — ELM327 handshake"
+        is SessionState.Connecting -> "VOLT AutoScan · Connecting" to "${state.name} (${state.address}) — ${state.stage.label}"
+        is SessionState.Initializing -> "VOLT AutoScan · Initialising adapter" to "${state.name} — ${state.stage.label}"
         is SessionState.Discovering -> "VOLT AutoScan · Discovering sensors" to "${state.name} — ${state.progress}"
         is SessionState.Monitoring -> "VOLT AutoScan · Monitoring live" to
-            "${state.name} · ${state.protocol} · ${state.workingSensors} live / ${state.advertisedSensors} advertised sensors"
+            "${state.name} · ${state.vehicleProtocol?.standard?.takeIf { it.isNotBlank() } ?: state.protocol} · ${state.workingSensors} live / ${state.advertisedSensors} advertised sensors"
         is SessionState.Reconnecting -> "VOLT AutoScan · Reconnecting" to
             "${state.name} — attempt ${state.attempt} in ${state.retryInMs / 1000}s (${state.lastError.message})"
-        is SessionState.Failed -> "VOLT AutoScan · Connection failed" to "${state.name} — ${state.error.message}"
+        is SessionState.Failed -> "VOLT AutoScan · Connection failed" to "${state.name} — ${state.error.message}${state.error.recovery?.let { " · $it" } ?: ""}"
     }
 
     override fun onDestroy() {

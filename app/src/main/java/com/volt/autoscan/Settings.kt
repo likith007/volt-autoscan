@@ -2,6 +2,11 @@ package com.volt.autoscan
 
 import com.volt.autoscan.fuel.FuelAssumptions
 import com.volt.autoscan.fuel.FuelBlend
+import com.volt.autoscan.obd.AdapterTarget
+import com.volt.autoscan.obd.BleProfileRegistry
+import com.volt.autoscan.obd.TransportKind
+import com.volt.autoscan.obd.UsbSerialChipsetId
+import com.volt.autoscan.obd.WifiEndpoint
 import com.volt.autoscan.telemetry.SettingsValidator
 
 enum class ThemeMode(val label: String) {
@@ -36,6 +41,18 @@ data class AppSettings(
     val lastAdapterAddress: String? = null,
     val lastAdapterName: String? = null,
     val autoReconnect: Boolean = false,
+    // Selected adapter target (not included in backup files). Kept separate from lastAdapterAddress
+    // so existing Bluetooth Classic reconnect behaviour and backups stay compatible.
+    val lastTransportKind: TransportKind = TransportKind.BLUETOOTH_CLASSIC,
+    val lastBleProfileId: String = BleProfileRegistry.AUTO_PROFILE_ID,
+    val lastWifiHost: String? = null,
+    val lastWifiPort: Int = AdapterTarget.DEFAULT_PORT,
+    val lastWifiTimeoutMs: Int = AdapterTarget.DEFAULT_TIMEOUT_MS,
+    val lastUsbDeviceName: String? = null,
+    val lastUsbVendorId: Int? = null,
+    val lastUsbProductId: Int? = null,
+    val lastUsbChipset: UsbSerialChipsetId? = null,
+    val lastUsbBaudRate: Int = AdapterTarget.DEFAULT_USB_BAUD,
 ) {
     fun fuelAssumptions(): FuelAssumptions = FuelAssumptions(
         displacementCc = displacementCc,
@@ -129,5 +146,81 @@ object BackupSettings {
         if (s.coolantCriticalC <= s.coolantWarnC) s = s.copy(coolantCriticalC = s.coolantWarnC + 5.0)
         if (s.voltageHighV <= s.voltageLowV) s = s.copy(voltageHighV = s.voltageLowV + 1.0)
         return s
+    }
+}
+
+
+/**
+ * Reconstructs the last persisted adapter target for launch reconnect. Returns null when the
+ * stored target is incomplete, unsupported or fails current validation (for example a non-local
+ * Wi-Fi host); nothing is auto-connected in that case.
+ */
+fun AppSettings.lastAdapterTarget(): AdapterTarget? = when (lastTransportKind) {
+    TransportKind.BLUETOOTH_CLASSIC -> {
+        val address = lastAdapterAddress?.trim().orEmpty()
+        if (address.isEmpty()) null else AdapterTarget.BluetoothClassic(address, lastAdapterName?.trim().orEmpty().ifBlank { address })
+    }
+    TransportKind.BLUETOOTH_LE -> {
+        val address = lastAdapterAddress?.trim().orEmpty()
+        if (address.isEmpty()) {
+            null
+        } else {
+            val profileId = lastBleProfileId.takeIf { it == BleProfileRegistry.AUTO_PROFILE_ID || BleProfileRegistry.profileById(it) != null }
+                ?: BleProfileRegistry.AUTO_PROFILE_ID
+            AdapterTarget.Ble(address, lastAdapterName?.trim().orEmpty().ifBlank { address }, profileId)
+        }
+    }
+    TransportKind.WIFI_TCP -> {
+        val host = lastWifiHost?.trim().orEmpty()
+        if (host.isEmpty()) {
+            null
+        } else {
+            WifiEndpoint.parse(host, lastWifiPort.toString(), lastWifiTimeoutMs.toString()).getOrNull()?.toTarget()
+        }
+    }
+    TransportKind.USB_SERIAL -> {
+        val deviceName = lastUsbDeviceName?.trim().orEmpty()
+        val vid = lastUsbVendorId
+        val pid = lastUsbProductId
+        val chipset = lastUsbChipset
+        if (deviceName.isEmpty() || vid == null || pid == null || chipset == null ||
+            vid !in 0..0xFFFF || pid !in 0..0xFFFF || chipset == UsbSerialChipsetId.UNKNOWN ||
+            lastUsbBaudRate !in 1200..3_500_000
+        ) {
+            null
+        } else {
+            AdapterTarget.UsbSerial(deviceName, vid, pid, chipset, lastUsbBaudRate)
+        }
+    }
+}
+
+
+/** Pure persistence mapping for the selected target; adapter target fields stay out of backups. */
+fun AppSettings.rememberingTarget(target: AdapterTarget): AppSettings = copy(
+    lastTransportKind = target.kind,
+    autoReconnect = true,
+).let { base ->
+    when (target) {
+        is AdapterTarget.BluetoothClassic -> base.copy(
+            lastAdapterAddress = target.address.trim(),
+            lastAdapterName = target.name.trim(),
+        )
+        is AdapterTarget.Ble -> base.copy(
+            lastAdapterAddress = target.address.trim(),
+            lastAdapterName = target.name.trim(),
+            lastBleProfileId = target.profileId,
+        )
+        is AdapterTarget.WifiTcp -> base.copy(
+            lastWifiHost = target.host.trim(),
+            lastWifiPort = target.port,
+            lastWifiTimeoutMs = target.connectTimeoutMs,
+        )
+        is AdapterTarget.UsbSerial -> base.copy(
+            lastUsbDeviceName = target.deviceName.trim(),
+            lastUsbVendorId = target.vendorId,
+            lastUsbProductId = target.productId,
+            lastUsbChipset = target.chipset,
+            lastUsbBaudRate = target.baudRate,
+        )
     }
 }

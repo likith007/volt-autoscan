@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.volt.autoscan.AppGraph
+import com.volt.autoscan.lastAdapterTarget
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.RailSide
 import com.volt.autoscan.ThemeMode
@@ -446,7 +447,9 @@ object Dialogs {
                 graph.settingsStore.setRailSide(nextSide)
                 toast(activity, "Rail moved to ${nextSide.label}")
             })
-            c.addView(Ui.body(activity, p, "Adapter: ${s.lastAdapterName ?: "none remembered"}${s.lastAdapterAddress?.let { " ($it)" }.orEmpty()} · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}. Background monitoring runs as a foreground service while connected; Android may still stop it under some OEM battery policies.", 11f, p.textSecondary))
+            val remembered = s.lastAdapterTarget()
+            val rememberedText = remembered?.let { "${it.displayName} — ${it.kind.label}" } ?: "none remembered"
+            c.addView(Ui.body(activity, p, "Adapter: $rememberedText · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}. Background monitoring runs as a foreground service while connected; Android may still stop it under some OEM battery policies.", 11f, p.textSecondary))
             c.addView(Ui.wideButton(activity, p, "About & vehicle profile (facts vs assumptions)…", primary = false) {
                 showAbout(activity, p, host)
             })

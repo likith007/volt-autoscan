@@ -11,7 +11,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.TextView
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -40,7 +43,13 @@ import com.volt.autoscan.data.report.ReportFormat
 import com.volt.autoscan.data.report.ReportPdf
 import com.volt.autoscan.data.update.ReleaseJsonParser
 import com.volt.autoscan.databinding.ActivityMainBinding
+import com.volt.autoscan.obd.AdapterTarget
+import com.volt.autoscan.obd.BleProfileRegistry
 import com.volt.autoscan.obd.SessionState
+import com.volt.autoscan.obd.TransportKind
+import com.volt.autoscan.obd.UsbSerialChipsetId
+import com.volt.autoscan.obd.WifiEndpoint
+import com.volt.autoscan.obdlink.BleScanDevice
 import com.volt.autoscan.obdlink.BluetoothPermissions
 import com.volt.autoscan.telemetry.ActiveAlert
 import com.volt.autoscan.telemetry.DisplayFormat
@@ -97,6 +106,9 @@ class MainActivity : AppCompatActivity() {
 
     private val slots = LinkedHashMap<String, RailSlotView>()
     private var pendingPermissionAction: ((Boolean) -> Unit)? = null
+    private var connectionTab: TransportKind = TransportKind.BLUETOOTH_CLASSIC
+    private var selectedBleProfileId: String = BleProfileRegistry.AUTO_PROFILE_ID
+    private var bleScanList: LinearLayout? = null
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val action = pendingPermissionAction
@@ -197,6 +209,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         hideSystemBars()
         graph.sessionManager.onHostResume()
+    }
+
+    override fun onDestroy() {
+        graph.ble.stopScan()
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -505,25 +522,115 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun connectWithPermissions(address: String, name: String) {
-        requestPermissions(BluetoothPermissions.connectPermissions()) { granted ->
+    private fun openBluetoothSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+    }
+
+    private fun connectTargetWithPermissions(target: AdapterTarget) {
+        val needed = when (target) {
+            is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> BluetoothPermissions.connectPermissions()
+            is AdapterTarget.WifiTcp, is AdapterTarget.UsbSerial -> emptyArray()
+        }
+        requestPermissions(needed) { granted ->
             if (!granted) {
-                showPermissionDenied("Connecting to a paired ELM327 adapter")
+                showPermissionDenied("Connecting to the selected adapter")
                 return@requestPermissions
             }
             // POST_NOTIFICATIONS is optional: requested so monitoring/alert notifications are visible, never blocking connection.
             requestPermissions(BluetoothPermissions.notificationPermissions()) { _ ->
-                if (!BluetoothPermissions.hasConnect(this)) {
-                    showPermissionDenied("Connecting to a paired ELM327 adapter")
-                    return@requestPermissions
-                }
-                val started = graph.connectAdapter(address, name)
+                val started = graph.connectAdapter(target)
                 if (!started) {
-                    showPermissionDenied("Connecting to a paired ELM327 adapter")
+                    when (target) {
+                        is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> showPermissionDenied("Connecting to the selected adapter")
+                        is AdapterTarget.WifiTcp -> showMessage(
+                            "Wi-Fi adapter not ready",
+                            "Check that the local IP address/port are valid and this device is connected to the adapter's Wi-Fi network, then retry. Only TCP is supported; UDP is not implemented.",
+                        )
+                        is AdapterTarget.UsbSerial -> showMessage(
+                            "USB adapter not ready",
+                            "The USB adapter is detached, unsupported or USB permission was not granted. Reconnect the OTG adapter and allow the Android USB permission dialog, then retry.",
+                        )
+                    }
                 } else {
-                    Toast.makeText(applicationContext, "Connecting to $name… monitoring runs in a foreground service while connected.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(applicationContext, "Connecting to ${target.displayName}… monitoring runs in a foreground service while connected.", Toast.LENGTH_LONG).show()
                 }
             }
+        }
+    }
+
+    private fun yesNo(value: Boolean): String = if (value) "yes" else "no"
+
+    private fun describeConnectionState(state: SessionState): String = when (state) {
+        SessionState.Disconnected -> "Not connected."
+        is SessionState.Connecting ->
+            "Connecting to ${state.name}…\nStage: ${state.stage.label}" + if (state.detail.isNotBlank()) "\n${state.detail}" else ""
+        is SessionState.Initializing ->
+            "Physical transport is connected. Initialising the adapter protocol on ${state.name}…\nStage: ${state.stage.label}" +
+                (if (state.detail.isNotBlank()) "\n${state.detail}" else "")
+        is SessionState.Discovering ->
+            "Adapter initialised and the ECU replied. Discovering supported sensors on ${state.name}…\n${state.progress}"
+        is SessionState.Monitoring -> buildString {
+            val info = state.adapterInfo
+            val vp = state.vehicleProtocol
+            append("Connected and monitoring: ${state.name}\n")
+            append("Stage: ${state.stage.label}\n")
+            append("Adapter (reported): ${info.identity}\n")
+            val caps = info.adapterCapabilities
+            if (caps != null) {
+                append("Adapter command set: ${caps.commandSet.label}\n")
+                append("Genuine chipset identity verified: ${yesNo(caps.genuineIdentityVerified)} (identity is only what the adapter reported)\n")
+                if (caps.stnProbeSucceeded) {
+                    append("STN probe: responded${caps.reportedStnVersion?.let { " ($it)" } ?: ""}${caps.reportedStnDeviceId?.let { " / $it" } ?: ""}; STN-specific commands are not implemented\n")
+                }
+            }
+            append("Adapter-reported protocol: ${info.protocolDescription}\n")
+            if (vp != null) {
+                append("Vehicle protocol: ${vp.name} [${vp.implementationLabel}]\n")
+                append("Detected: ${yesNo(vp.detected)} · Implemented: ${yesNo(vp.implemented)} · ECU responding: ${yesNo(vp.ecuResponding)} · Verified by ECU reply: ${yesNo(vp.verifiedByEcuResponse)} · Hardware-tested: ${if (vp.hardwareTested) "yes" else "no (not hardware-verified)"}\n")
+            }
+            append("Sensors: ${state.workingSensors} live / ${state.advertisedSensors} advertised\n")
+            append("Note: PID 5E support depends on the vehicle ECU; it is used only after a verified reply.")
+        }
+        is SessionState.Reconnecting ->
+            "Reconnecting to ${state.name} (attempt ${state.attempt}, next try in ${(state.retryInMs / 100.0).toLong() / 10.0}s)…\n" +
+                "Last error: ${state.lastError.message}\nLast stage: ${state.lastStage?.label ?: "unknown"}\n" +
+                "Recovery: ${state.lastError.recovery ?: "Check adapter power/connection; retry automatically or tap Reconnect now."}"
+        is SessionState.Failed ->
+            "Connection failed at stage: ${state.error.stage?.label ?: state.stage.label}\n" +
+                "${state.error.type}: ${state.error.message}\n" +
+                "Recovery: ${state.error.recovery ?: "Check the adapter and settings, then retry."}" +
+                if (state.target is AdapterTarget.WifiTcp) "\nNo vehicle/ECU data was read." else "\nNo vehicle data is read from a failed session."
+    }
+
+    private fun addTransportTabRow(parent: LinearLayout, p: com.volt.autoscan.theme.VoltPalette, dialogRef: AlertDialog?) {
+        val rows = listOf(
+            listOf(TransportKind.BLUETOOTH_CLASSIC to "BT Classic", TransportKind.BLUETOOTH_LE to "BLE"),
+            listOf(TransportKind.WIFI_TCP to "Wi-Fi TCP", TransportKind.USB_SERIAL to "USB / OTG"),
+        )
+        for (rowItems in rows) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((kind, label) in rowItems) {
+                val selected = connectionTab == kind
+                val button = Ui.button(this, p, (if (selected) "✓ " else "") + label, primary = selected) {
+                    connectionTab = kind
+                    dialogRef?.dismiss()
+                    showConnectionDialog()
+                }
+                button.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    topMargin = dpInt(6)
+                    marginStart = dpInt(4)
+                    marginEnd = dpInt(4)
+                }
+                row.addView(button)
+            }
+            parent.addView(row)
         }
     }
 
@@ -535,46 +642,17 @@ class MainActivity : AppCompatActivity() {
         val p = palette
         val manager = graph.sessionManager
         val state = manager.state.value
-        val adapter = graph.bluetooth.adapter
-
-        if (!graph.bluetooth.isSupported() || adapter == null) {
-            host.message(p, "Bluetooth unavailable", "This device does not report a Bluetooth Classic adapter. VOLT AutoScan needs Bluetooth Classic (SPP) to talk to an ELM327 adapter.", listOf(DialogAction("Close", true)))
-            return
-        }
-        if (!BluetoothPermissions.hasConnect(this)) {
-            host.message(
-                p, "Bluetooth permission needed",
-                "Android 12+ requires the Nearby devices / Bluetooth Connect permission to list paired adapters and connect. The permission is used only for the selected ELM327 adapter.",
-                listOf(
-                    DialogAction("Cancel"),
-                    DialogAction("Grant permission", primary = true) {
-                        requestPermissions(BluetoothPermissions.connectPermissions()) { granted ->
-                            if (granted) showConnectionDialog() else showPermissionDenied("Connecting to a paired ELM327 adapter")
-                        }
-                    },
-                ),
-            )
-            return
-        }
-
-        val enabled = graph.bluetooth.isEnabled()
-        val transitioning = enabled && graph.bluetooth.isTransitioning()
-        val desired = manager.isDesiredConnected
-        val devices = if (enabled) graph.bluetooth.bondedDevices().filter { it.second.isNotBlank() } else emptyList()
         var dialogRef: AlertDialog? = null
+        val connectTarget: (AdapterTarget) -> Unit = { target ->
+            dialogRef?.dismiss()
+            connectTargetWithPermissions(target)
+        }
 
         val content: (LinearLayout) -> Unit = { c ->
-            val statusText = when (state) {
-                SessionState.Disconnected -> if (desired) "Waiting for connection…" else "Not connected."
-                is SessionState.Connecting -> "Connecting to ${state.name} (${state.address})…"
-                is SessionState.Initializing -> "Initialising ELM327 on ${state.name}…\n${state.name} responded; setting protocol and echo options."
-                is SessionState.Discovering -> "Discovering supported sensors on ${state.name}…\n${state.progress}"
-                is SessionState.Monitoring -> "Connected and monitoring: ${state.name}\nProtocol: ${state.protocol}\nAdapter: ${state.adapterInfo.identity} (${state.adapterInfo.protocolDescription})\nSensors: ${state.workingSensors} live / ${state.advertisedSensors} advertised\nNote: PID 5E support depends on the vehicle ECU; it is used only after a verified reply."
-                is SessionState.Reconnecting -> "Reconnecting to ${state.name} (attempt ${state.attempt}, next try in ${state.retryInMs / 1000}s)…\nLast error: ${state.lastError.message}. The Current Session is preserved while the link is down."
-                is SessionState.Failed -> "Connection failed: ${state.name}\n${state.error.message}"
-            }
+            c.addView(Ui.sectionTitle(this, p, "Connection status"))
+            val statusText = describeConnectionState(state)
             c.addView(Ui.body(this, p, statusText, 13f, if (state is SessionState.Monitoring) p.ok else p.textPrimary))
-
+            val desired = manager.isDesiredConnected
             if (desired) {
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 row.addView(Ui.button(this, p, "Disconnect", primary = false) {
@@ -589,53 +667,275 @@ class MainActivity : AppCompatActivity() {
                 c.addView(row)
             }
 
-            if (!enabled) {
-                c.addView(Ui.body(this, p, "Bluetooth is turned off. Enable Bluetooth in system settings, pair your ELM327 adapter, then return here.", 13f, p.warning))
-                c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = true) {
-                    try {
-                        startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                    } catch (_: ActivityNotFoundException) {
-                        try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: ActivityNotFoundException) {}
-                    }
-                })
-            } else {
-                if (transitioning) {
-                    c.addView(Ui.body(this, p, "Bluetooth is still starting or stopping on this device, so paired adapters may not be listed yet. Wait for Bluetooth to finish starting; if it stays in this state, restart the head unit or check Bluetooth in system settings.", 13f, p.warning))
-                }
-                c.addView(Ui.sectionTitle(this, p, if (desired) "Switch paired adapter" else "Paired adapters"))
-                if (devices.isEmpty()) {
-                    val emptyText = if (transitioning) {
-                        "No paired Bluetooth devices are listed yet because Bluetooth has not finished starting. Wait for Bluetooth to start, then reopen this dialog. Pair your ELM327 adapter in Android Bluetooth settings (Settings → Bluetooth → Pair new device, PIN usually 1234 or 0000)."
+            c.addView(Ui.sectionTitle(this, p, "Transport"))
+            addTransportTabRow(c, p, dialogRef)
+            c.addView(Ui.body(this, p, "All transports feed the same ELM327-compatible adapter protocol driver and diagnostic engine. Compatibility labels are interface-level only: no transport or adapter is labelled TESTED without physical hardware validation, which has not been performed.", 11f, p.textSecondary))
+
+            when (connectionTab) {
+                TransportKind.BLUETOOTH_CLASSIC -> {
+                    c.addView(Ui.sectionTitle(this, p, "Bluetooth Classic (SPP / RFCOMM)"))
+                    if (!graph.bluetooth.isSupported()) {
+                        c.addView(Ui.body(this, p, "This device does not report a Bluetooth Classic adapter. Other transports (BLE, Wi-Fi TCP, USB) remain available above.", 12f, p.warning))
+                    } else if (!BluetoothPermissions.hasConnect(this)) {
+                        c.addView(Ui.body(this, p, "Android 12+ requires the Nearby devices / Bluetooth Connect permission to list paired adapters and connect. The permission is used only for the selected adapter.", 12f, p.warning))
+                        c.addView(Ui.wideButton(this, p, "Grant Bluetooth permission", primary = true) {
+                            requestPermissions(BluetoothPermissions.connectPermissions()) { granted ->
+                                if (granted) {
+                                    dialogRef?.dismiss()
+                                    showConnectionDialog()
+                                } else {
+                                    showPermissionDenied("Connecting to a paired Bluetooth adapter")
+                                }
+                            }
+                        })
+                    } else if (!graph.bluetooth.isEnabled()) {
+                        c.addView(Ui.body(this, p, "Bluetooth is turned off. Enable Bluetooth in system settings, pair your ELM327 adapter, then return here.", 12f, p.warning))
+                        c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = true) { openBluetoothSettings() })
                     } else {
-                        "No paired Bluetooth devices found. Pair your ELM327 adapter in Android Bluetooth settings first (Settings → Bluetooth → Pair new device, PIN usually 1234 or 0000), then return here."
+                        val transitioning = graph.bluetooth.isTransitioning()
+                        if (transitioning) {
+                            c.addView(Ui.body(this, p, "Bluetooth is still starting or stopping on this device, so paired adapters may not be listed yet. Wait for Bluetooth to finish starting; if it stays in this state, restart the head unit or check Bluetooth in system settings.", 12f, p.warning))
+                        }
+                        val devices = graph.bluetooth.bondedDevices().filter { it.second.isNotBlank() }
+                        if (devices.isEmpty()) {
+                            val emptyText = if (transitioning) {
+                                "No paired Bluetooth devices are listed yet because Bluetooth has not finished starting. Wait for Bluetooth to start, then reopen this dialog. Pair your ELM327 adapter in Android Bluetooth settings (PIN usually 1234 or 0000)."
+                            } else {
+                                "No paired Bluetooth devices found. Pair your ELM327 adapter in Android Bluetooth settings first (PIN usually 1234 or 0000), then return here. Bluetooth Classic may be unavailable on some head-unit ROMs; BLE, Wi-Fi TCP and USB are also supported."
+                            }
+                            c.addView(Ui.body(this, p, emptyText, 12f, p.warning))
+                            c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = false) { openBluetoothSettings() })
+                        } else {
+                            for ((address, name) in devices) {
+                                val isCurrent = address == manager.connectedAddress
+                                c.addView(Ui.wideButton(this, p, (if (isCurrent) "✓ " else "") + "$name · $address", primary = isCurrent) {
+                                    connectTarget(AdapterTarget.BluetoothClassic(address, name))
+                                })
+                            }
+                        }
                     }
-                    c.addView(Ui.body(this, p, emptyText, 13f, p.warning))
-                    c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = false) {
-                        try {
-                            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                        } catch (_: ActivityNotFoundException) {
+                }
+
+                TransportKind.BLUETOOTH_LE -> {
+                    c.addView(Ui.sectionTitle(this, p, "Bluetooth LE (GATT)"))
+                    c.addView(Ui.body(this, p, "BLE adapters use vendor-specific GATT services; there is no single universal OBD-II BLE UUID. The selected profile is an interface profile, not a brand guarantee, and BLE hardware is not verified. Device names/manufacturer strings are never used to infer adapter identity; scanning only lists devices for explicit selection.", 11f, p.textSecondary))
+                    if (!graph.ble.isSupported()) {
+                        c.addView(Ui.body(this, p, "BLE is not supported on this device (no Bluetooth LE feature/adapter).", 12f, p.warning))
+                    } else {
+                        val profileNames = listOf("Auto-detect GATT profile") + BleProfileRegistry.profiles.map { "${it.displayName} · ${it.status.label}" }
+                        val selectedIndex = BleProfileRegistry.profiles.indexOfFirst { it.id == selectedBleProfileId } + 1
+                        val notesView = Ui.body(this, p, "", 11f, p.textSecondary)
+                        fun profileNote(): String {
+                            val known = BleProfileRegistry.profiles.firstOrNull { it.id == selectedBleProfileId }
+                            return if (known != null) "${known.displayName}: ${known.notes}" else
+                                "Auto-detect tries known interface profiles in order (FFE0/FFE1, FFF0/FFF1/FFF2, Nordic UART) then discovers any writable characteristic with a notify/indicate characteristic. Not all adapters expose these; no universal UUID is assumed."
+                        }
+                        notesView.text = profileNote()
+                        c.addView(Ui.body(this, p, "GATT profile (discovered after connecting)", 11f, p.textSecondary))
+                        val profileSpinner = Ui.spinner(this, p, profileNames, selectedIndex)
+                        profileSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                                selectedBleProfileId = if (position <= 0) {
+                                    BleProfileRegistry.AUTO_PROFILE_ID
+                                } else {
+                                    BleProfileRegistry.profiles.getOrNull(position - 1)?.id ?: BleProfileRegistry.AUTO_PROFILE_ID
+                                }
+                                notesView.text = profileNote()
+                            }
+
+                            override fun onNothingSelected(parent: AdapterView<*>?) {}
+                        }
+                        c.addView(profileSpinner)
+                        c.addView(notesView)
+                        if (!BluetoothPermissions.hasConnect(this) || !BluetoothPermissions.hasScan(this)) {
+                            c.addView(Ui.body(this, p, "BLE scanning needs the Nearby devices / Bluetooth Scan and Connect permission (or location on Android 10–11). Without it the app cannot discover or connect a BLE adapter.", 12f, p.warning))
+                            c.addView(Ui.wideButton(this, p, "Grant BLE scan permission", primary = true) {
+                                requestPermissions(BluetoothPermissions.scanPermissions()) { granted ->
+                                    if (granted) {
+                                        dialogRef?.dismiss()
+                                        showConnectionDialog()
+                                    } else {
+                                        showPermissionDenied("Scanning for BLE adapters")
+                                    }
+                                }
+                            })
+                        } else if (!graph.ble.isEnabled()) {
+                            c.addView(Ui.body(this, p, "Bluetooth is turned off. Enable Bluetooth to scan for BLE adapters.", 12f, p.warning))
+                            c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = true) { openBluetoothSettings() })
+                        } else {
+                            c.addView(Ui.wideButton(this, p, "Scan for BLE adapters", primary = true) {
+                                dialogRef?.dismiss()
+                                showBleScanDialog()
+                            })
+                        }
+                    }
+                }
+
+                TransportKind.WIFI_TCP -> {
+                    c.addView(Ui.sectionTitle(this, p, "Wi-Fi TCP adapter"))
+                    c.addView(Ui.body(this, p, "TCP only (UDP is not implemented). Only local/private numeric IPv4/IPv6 addresses (10.x, 172.16–31.x, 192.168.x, 169.254.x, fc00::/7, localhost) are accepted; public addresses and hostnames are rejected and no subnet scan is performed. When Wi-Fi is not the default route, the socket is bound to the available Wi-Fi network so an adapter network without internet works; process-wide routing is never changed.", 11f, p.textSecondary))
+                    val saved = graph.settingsStore.settings.value
+                    val hostField = Ui.editText(this, p, saved.lastWifiHost.orEmpty(), "Adapter IP (e.g. 192.168.0.10)")
+                    val portField = Ui.editText(this, p, saved.lastWifiPort.toString(), "Port (default 35000)", numeric = true)
+                    val timeoutField = Ui.editText(this, p, saved.lastWifiTimeoutMs.toString(), "Connect timeout ms (500–30000)", numeric = true)
+                    val errorView = Ui.body(this, p, "", 12f, p.warning).apply { visibility = View.GONE }
+                    c.addView(Ui.body(this, p, "Adapter IP address", 11f, p.textSecondary))
+                    c.addView(hostField)
+                    c.addView(Ui.body(this, p, "TCP port", 11f, p.textSecondary))
+                    c.addView(portField)
+                    c.addView(Ui.body(this, p, "Connect timeout (milliseconds)", 11f, p.textSecondary))
+                    c.addView(timeoutField)
+                    c.addView(errorView)
+                    c.addView(Ui.wideButton(this, p, "Connect Wi-Fi TCP", primary = true) {
+                        val parsed = WifiEndpoint.parse(
+                            hostField.text?.toString().orEmpty(),
+                            portField.text?.toString().orEmpty(),
+                            timeoutField.text?.toString().orEmpty(),
+                        )
+                        parsed.onSuccess { endpoint ->
+                            dialogRef?.dismiss()
+                            connectTargetWithPermissions(endpoint.toTarget())
+                        }.onFailure { error ->
+                            errorView.text = error.message ?: "Invalid Wi-Fi endpoint"
+                            errorView.visibility = View.VISIBLE
                         }
                     })
-                } else {
-                    for ((address, name) in devices) {
-                        val isCurrent = address == manager.connectedAddress
-                        c.addView(Ui.wideButton(this, p, (if (isCurrent) "✓ " else "") + "$name · $address", primary = isCurrent) {
-                            dialogRef?.dismiss()
-                            connectWithPermissions(address, name)
-                        })
+                    c.addView(Ui.body(this, p, "Wi-Fi adapters are commonly ELM327-compatible TCP servers on port 35000. No packet is sent until you tap Connect; socket success is still verified against an actual ECU 0100 reply during initialisation.", 11f, p.textSecondary))
+                }
+
+                TransportKind.USB_SERIAL -> {
+                    c.addView(Ui.sectionTitle(this, p, "USB / OTG serial"))
+                    c.addView(Ui.body(this, p, "Implemented pure-Java chipset drivers (no root, no native libraries): CDC ACM, FTDI, CP210x, CH340/CH341. All are interface-level compatible only and NOT VERIFIED on physical adapters. Unknown VID/PID/serial interfaces are shown as UNSUPPORTED and are never opened. Android asks for USB permission per device.", 11f, p.textSecondary))
+                    if (!graph.usb.isSupported()) {
+                        c.addView(Ui.body(this, p, "USB host mode is not reported on this device.", 12f, p.warning))
+                    } else {
+                        val saved = graph.settingsStore.settings.value
+                        val baudField = Ui.editText(this, p, saved.lastUsbBaudRate.toString(), "Baud rate (default 38400)", numeric = true)
+                        val baudError = Ui.body(this, p, "", 12f, p.warning).apply { visibility = View.GONE }
+                        c.addView(Ui.body(this, p, "Serial baud rate (common ELM327 USB values: 38400 or 115200)", 11f, p.textSecondary))
+                        c.addView(baudField)
+                        c.addView(baudError)
+                        val candidates = graph.usb.listAttached()
+                        if (candidates.isEmpty()) {
+                            c.addView(Ui.body(this, p, "No USB devices attached. Connect an OTG cable and ELM327 USB adapter, then reopen this dialog.", 12f, p.warning))
+                        }
+                        for (candidate in candidates) {
+                            val supported = candidate.chipset != UsbSerialChipsetId.UNKNOWN && candidate.compatibility.label != "UNSUPPORTED"
+                            val permissionText = if (candidate.hasPermission) "USB permission granted" else "USB permission requested on connect"
+                            c.addView(Ui.sectionTitle(this, p, candidate.displayName))
+                            c.addView(Ui.body(this, p, "Interface status: ${candidate.compatibility.label} · $permissionText\n${candidate.chipset.notes}", 11f, if (supported) p.textPrimary else p.warning))
+                            if (supported) {
+                                c.addView(Ui.wideButton(this, p, "Connect via USB (${candidate.chipset.displayName})", primary = false) {
+                                    val baud = baudField.text?.toString()?.trim()?.toIntOrNull()
+                                    if (baud == null || baud !in 1200..3_500_000) {
+                                        baudError.text = "Enter a baud rate between 1200 and 3500000."
+                                        baudError.visibility = View.VISIBLE
+                                        return@wideButton
+                                    }
+                                    val target = AdapterTarget.UsbSerial(
+                                        deviceName = candidate.device.deviceName,
+                                        vendorId = candidate.descriptor.vendorId,
+                                        productId = candidate.descriptor.productId,
+                                        chipset = candidate.chipset,
+                                        baudRate = baud,
+                                    )
+                                    if (candidate.hasPermission) {
+                                        connectTarget(target)
+                                    } else {
+                                        graph.usb.requestPermission(candidate.device) { granted ->
+                                            if (isFinishing || isDestroyed) return@requestPermission
+                                            dialogRef?.dismiss()
+                                            if (granted) {
+                                                connectTargetWithPermissions(target)
+                                            } else {
+                                                showMessage(
+                                                    "USB permission denied",
+                                                    "Android did not grant USB permission for ${candidate.displayName}. No USB data was read and no adapter was opened. Reconnect the OTG adapter and allow the permission dialog to retry.",
+                                                )
+                                            }
+                                        }
+                                    }
+                                })
+                            }
+                        }
+                        val unknownCount = candidates.count { it.chipset == UsbSerialChipsetId.UNKNOWN }
+                        if (unknownCount > 0) {
+                            c.addView(Ui.body(this, p, "$unknownCount attached USB device(s) are not recognised as supported serial adapters (UNSUPPORTED) and cannot be opened.", 11f, p.warning))
+                        }
+                        c.addView(Ui.body(this, p, "If the USB adapter detaches, the session records the loss and reconnects when the adapter returns and permission is still granted.", 11f, p.textSecondary))
                     }
                 }
             }
-            c.addView(Ui.body(this, p, "Pairing is done in Android settings; VOLT AutoScan lists bonded adapters and connects over Bluetooth Classic SPP (RFCOMM). While connected, monitoring runs in a foreground service with an ongoing notification and Disconnect action. Android and OEM battery policies may still stop background services — background operation is never guaranteed; reconnecting restores monitoring without discarding the Current Session.", 11f, p.textSecondary).apply {
+
+            c.addView(Ui.body(this, p, "Honest compatibility: TESTED requires real adapter/ECU hardware validation. For every transport in this build the hardware status is NOT VERIFIED or COMPATIBLE BY INTERFACE/PARTIALLY SUPPORTED as documented in docs/ADAPTER_COMPATIBILITY.md. Pairing/socket success is never treated as ECU success. While connected, monitoring runs in a foreground service with an ongoing notification and Disconnect action. Android and OEM battery policies may still stop background services — background operation is never guaranteed; reconnecting restores monitoring without discarding the Current Session.", 11f, p.textSecondary).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpInt(12) }
             })
         }
 
         dialogRef = host.show(
-            p, "ELM327 connection", wide = true,
+            p, "Adapter connection", wide = true,
             actions = listOf(DialogAction("Close", primary = true)),
             build = content,
         )
+    }
+
+    private fun showBleScanDialog() {
+        if (!BluetoothPermissions.hasScan(this)) {
+            showPermissionDenied("Scanning for BLE adapters")
+            return
+        }
+        if (!graph.ble.isEnabled()) {
+            showMessage("Bluetooth unavailable", "Enable Bluetooth to scan for BLE adapters.")
+            return
+        }
+        val p = palette
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bleScanList = list
+        val seen = LinkedHashMap<String, BleScanDevice>()
+        var statusView: TextView? = null
+        var dialogRef: AlertDialog? = null
+        dialogRef = host.show(
+            p, "Scan for BLE adapters", wide = true,
+            actions = listOf(DialogAction("Close", primary = true)),
+            onDismiss = {
+                graph.ble.stopScan()
+                if (bleScanList === list) bleScanList = null
+            },
+        ) { c ->
+            c.addView(Ui.body(this, p, "Device names are shown only to help you pick your adapter; they are never used to identify adapter type or genuine hardware. BLE GATT services are discovered after you select a device.", 12f, p.textSecondary))
+            statusView = Ui.body(this, p, "Scanning for nearby BLE devices…", 12f, p.warning)
+            c.addView(statusView)
+            c.addView(list)
+        }
+        val started = graph.ble.startScan(
+            onDevice = { device ->
+                runOnUiThread {
+                    if (bleScanList !== list) return@runOnUiThread
+                    val isNew = seen.put(device.address, device) == null
+                    if (isNew) {
+                        statusView?.text = "Found ${seen.size} device(s). Tap your adapter to connect. Scan stops after ${com.volt.autoscan.obdlink.BleFacade.SCAN_DURATION_MS / 1000}s."
+                        val button = Ui.wideButton(this, p, "${device.name} · ${device.address} · RSSI ${device.rssi}", primary = false) {
+                            dialogRef?.dismiss()
+                            graph.ble.stopScan()
+                            connectTargetWithPermissions(AdapterTarget.Ble(device.address, device.name, selectedBleProfileId))
+                        }
+                        list.addView(button)
+                    }
+                }
+            },
+            onError = { message ->
+                runOnUiThread {
+                    if (bleScanList === list) {
+                        statusView?.text = message
+                        statusView?.setTextColor(p.warning)
+                    }
+                }
+            },
+        )
+        if (!started) {
+            statusView?.text = "BLE scan could not start. Check Bluetooth and scan permission, then retry."
+            statusView?.setTextColor(p.warning)
+        }
     }
 
     // ---------------------------------------------------------------------------------------

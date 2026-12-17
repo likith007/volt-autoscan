@@ -3,11 +3,20 @@ package com.volt.autoscan
 import android.app.Application
 import com.volt.autoscan.data.VoltDatabase
 import com.volt.autoscan.data.VoltRepository
+import com.volt.autoscan.obd.AdapterTarget
+import com.volt.autoscan.obd.ObdError
+import com.volt.autoscan.obd.ObdErrorType
+import com.volt.autoscan.obd.ObdException
 import com.volt.autoscan.obd.ObdSessionManager
+import com.volt.autoscan.obd.ObdTransport
+import com.volt.autoscan.obd.WifiEndpoint
 import com.volt.autoscan.obdlink.AlertNotifier
+import com.volt.autoscan.obdlink.BleFacade
 import com.volt.autoscan.obdlink.BluetoothFacade
 import com.volt.autoscan.obdlink.BluetoothPermissions
 import com.volt.autoscan.obdlink.ObdMonitorService
+import com.volt.autoscan.obdlink.UsbSerialFacade
+import com.volt.autoscan.obdlink.WifiFacade
 import com.volt.autoscan.store.SettingsStore
 import com.volt.autoscan.telemetry.TelemetryCoordinator
 import com.volt.autoscan.theme.ThemeController
@@ -18,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * Manual dependency graph owned by the Application so monitoring survives Activity recreation.
  * When the process dies, the Room-backed active trip and history are recovered on next launch.
+ * All physical transports feed the same adapter protocol driver and diagnostic engine.
  */
 class AppGraph(private val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -26,10 +36,14 @@ class AppGraph(private val app: Application) {
     val settingsStore = SettingsStore(app)
     val themeController = ThemeController(settingsStore, scope)
     val bluetooth = BluetoothFacade(app)
+    val ble = BleFacade(app)
+    val wifi = WifiFacade(app)
+    val usb = UsbSerialFacade(app)
     private val alertNotifier = AlertNotifier(app)
 
     val sessionManager = ObdSessionManager(
         transportFactory = { address -> bluetooth.transportFor(address) },
+        targetTransportFactory = { target -> transportFor(target) },
         scope = scope,
         clock = { System.currentTimeMillis() },
     )
@@ -50,21 +64,44 @@ class AppGraph(private val app: Application) {
         coordinator.start()
     }
 
+    private fun transportFor(target: AdapterTarget): ObdTransport = when (target) {
+        is AdapterTarget.BluetoothClassic -> bluetooth.transportFor(target.address)
+        is AdapterTarget.Ble -> ble.transportFor(target)
+        is AdapterTarget.WifiTcp -> wifi.transportFor(target)
+        is AdapterTarget.UsbSerial -> usb.transportFor(target)
+    }
+
     /**
-     * Connect from a foreground UI action. Returns false when the Bluetooth connect permission is
-     * missing (the caller must request it first). Remembering the adapter enables launch reconnect.
+     * Checks that the selected transport is available and permitted before starting a session.
+     * USB runtime permission is requested separately by the USB UI before this is called.
      */
-    fun connectAdapter(address: String, name: String): Boolean {
-        if (!BluetoothPermissions.hasConnect(app)) return false
-        settingsStore.rememberAdapter(address, name)
-        sessionManager.connect(address, name)
-        val fgsStarted = ObdMonitorService.start(app)
-        if (!fgsStarted) {
-            // Monitoring still works while the Activity is alive; the UI reports that background
-            // monitoring could not be started instead of promising it.
-        }
+    fun canConnectTarget(target: AdapterTarget): Boolean = when (target) {
+        is AdapterTarget.BluetoothClassic ->
+            BluetoothPermissions.hasConnect(app) && bluetooth.isSupported() && bluetooth.isEnabled()
+        is AdapterTarget.Ble ->
+            BluetoothPermissions.hasConnect(app) && ble.isSupported() && ble.isEnabled()
+        is AdapterTarget.WifiTcp ->
+            WifiEndpoint.isAllowedLocalHost(target.host) &&
+                target.port in 1..65535 &&
+                target.connectTimeoutMs in WifiEndpoint.MIN_TIMEOUT_MS..WifiEndpoint.MAX_TIMEOUT_MS
+        is AdapterTarget.UsbSerial -> usb.canConnect(target)
+    }
+
+    /**
+     * Connects any supported adapter target from a foreground UI action. Returns false when a
+     * required permission or transport prerequisite is missing (the caller must request it).
+     */
+    fun connectAdapter(target: AdapterTarget): Boolean {
+        if (!canConnectTarget(target)) return false
+        settingsStore.rememberTarget(target)
+        sessionManager.connect(target)
+        ObdMonitorService.start(app)
         return true
     }
+
+    /** Bluetooth Classic compatibility wrapper; remembers the adapter for launch reconnect. */
+    fun connectAdapter(address: String, name: String): Boolean =
+        connectAdapter(AdapterTarget.BluetoothClassic(address, name))
 
     fun disconnectAdapter() {
         settingsStore.clearAutoReconnect()
@@ -80,12 +117,10 @@ class AppGraph(private val app: Application) {
         launchResumeAttempted = true
         val s = settingsStore.settings.value
         if (!s.autoReconnect) return false
-        val address = s.lastAdapterAddress ?: return false
-        if (!BluetoothPermissions.hasConnect(app)) return false
-        if (!bluetooth.isEnabled()) return false
+        val target = s.lastAdapterTarget() ?: return false
+        if (!canConnectTarget(target)) return false
         if (sessionManager.isDesiredConnected) return false
-        val name = s.lastAdapterName ?: address
-        sessionManager.connect(address, name)
+        sessionManager.connect(target)
         ObdMonitorService.start(app)
         return true
     }
