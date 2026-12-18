@@ -20,8 +20,8 @@ Updated: 2026-12-18
 | Debug and release builds, lint | See final 2.0.0 verification below |
 | Physical adapter / ECU / vehicle validation | **NOT VERIFIED for all transports** (Bluetooth Classic, BLE, Wi-Fi TCP, USB) — no physical hardware available in this environment |
 | K2501 Bluetooth Classic pairing | **BLOCKED by ROM firmware** (stripped/broken AOSP stack, vendor proprietary daemon) |
-| Release signing | **NOT CONFIGURED — no production keystore; release APK unsigned** |
-| GitHub Release | **v1.0.1 pre-release unchanged**; no 2.0.0 release published |
+| Release signing | **DONE for 2.0.0** — release-key signed using the user-confirmed external keystore (keystore not committed); debug key for debug APK |
+| GitHub Release | **v2.0.0 published** (signed release APK + debug APK + checksums); v1.0.1 pre-release unchanged |
 | Checkpoints C/D | **NOT STARTED — awaiting user approval after Checkpoint B** |
 
 ## Checkpoint B — multi-vehicle garage (2.0.0)
@@ -89,12 +89,15 @@ Artifacts verified with the AAPT2 override (`aapt2 dump badging`), `apksigner`, 
 | Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
 | --- | --- | ---: | --- | --- |
 | `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `2.0.0-debug` (`versionCode` 3) | 15,966,302 | `edcd2f2bb9ed257fdddd3fb7af2cd34fdf322e28d9ccdb7059780592605b8ad3` | Android Debug key, APK Signature Scheme v2 verified (`CN=Android Debug`) |
-| `app/build/outputs/apk/release/app-release-unsigned.apk` | `com.volt.autoscan` / `2.0.0` (`versionCode` 3) | 13,158,334 | `7bdf27137b1bb8bddf5dcab2acc6b8180b7e2808d5f5c71d79aaec93e61f0280` | Unsigned (`DOES NOT VERIFY: Missing META-INF/MANIFEST.MF`) |
+| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `2.0.0` (`versionCode` 3) | 13,166,526 | `b3825e2ea4565a9053f90bb86b22e71ebd5281503e2f53bf796ac9d9a5640957` | Release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
 
 - No native `.so` entries in either APK; pure Kotlin/Java, installable on `armeabi-v7a`,
   `arm64-v8a` and other ABIs. minSdk 29, targetSdk 35.
-- These are local build outputs only; no 2.0.0 release was published and the v1.0.1 pre-release
-  assets were not touched.
+- Copies of the signed release APK (`VOLT-AutoScan-2.0.0.apk`), debug APK
+  (`VOLT-AutoScan-2.0.0-debug.apk`) and `SHA256SUMS-2.0.0.txt` are in
+  `/storage/emulated/0/Apk/Volt/` and attached to GitHub Release `v2.0.0`. The 2.0.0 release APK
+  was signed with the user-confirmed external keystore (not committed); the earlier v1.0.1
+  pre-release assets were not touched.
 
 ### Honest limitations after Checkpoint B
 
@@ -111,8 +114,9 @@ Artifacts verified with the AAPT2 override (`aapt2 dump badging`), `apksigner`, 
   K2501.
 - **K2501 Bluetooth** remains blocked by the ROM's stripped standard Bluetooth stack; no ROM
   patching or vendor-socket integration is attempted. BLE is similarly unavailable on that ROM.
-- **Release signing** remains unavailable (no production keystore/secrets); the Gradle release APK
-  is unsigned and no 2.0.0 GitHub release has been published.
+- **Release signing:** 2.0.0 is signed with the user-confirmed external release keystore
+  (not committed); the keystore/passwords must be preserved to sign future updates. The 2.0.0
+  GitHub release is published; v1.0.1 pre-release assets remain unchanged.
 - Fuel/health/safe-drive/diagnostics remain untested against a running vehicle; fuel defaults are
   explicit assumptions.
 
@@ -173,8 +177,8 @@ Details, sizes/SHA-256 and the K2501 UI validation are in `docs/RELEASE.md`,
    refuels.
 6. **Background operation is best-effort** — foreground service may be stopped by OEM battery
    managers; disclosed in UI.
-7. **Release signing** — no production keystore/secrets; release APK unsigned. Follow
-   `docs/SIGNING.md`; never fabricate signing material.
+7. **Release signing** — 2.0.0 was signed with the user-confirmed external keystore; keep that
+   keystore and its passwords safe for future updates (they are not stored in the repo).
 8. **CI on GitHub** — workflow file cannot be pushed without `workflow` token scope.
 9. **`WAKE_LOCK`** permission is declared but no app code acquires a wake lock directly.
 

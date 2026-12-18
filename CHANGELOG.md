@@ -64,14 +64,18 @@ adapters/ECUs/vehicles**; see `docs/ADAPTER_COMPATIBILITY.md`.
   status/text contrast ≥4.5:1 on stealth surfaces, and assorted core-obd/session/parser audit
   fixes carried in this release.
 
-### Tests and docs
+### Tests, release and docs
 - **261 JVM unit tests pass**: `:app` 45, `:core-data` 36, `:core-obd` 109, `:core-fuel` 71 —
   0 failures, 0 errors, 0 skipped; Lint 0 errors. New tests cover Room v1→v2 migration against a
   real SQLite engine, backup schema v2/v1 planner semantics, settings-store migration/sync/
   rollback, vehicle settings, backup text limits and cross-vehicle isolation.
+- **Release `v2.0.0`**: release APK signed with the user-confirmed external keystore (not
+  committed) via environment variables; GitHub Release `v2.0.0` published with
+  `VOLT-AutoScan-2.0.0.apk`, `VOLT-AutoScan-2.0.0-debug.apk` and `SHA256SUMS-2.0.0.txt`; copies in
+  `/storage/emulated/0/Apk/Volt/`. The v1.0.1 pre-release assets are untouched.
 - Updated README, CHANGELOG, PROJECT_STATUS, ARCHITECTURE, TESTING, RELEASE, SECURITY, BRANDING
-  and device-validation docs for 2.0.0. **No physical adapter/ECU/vehicle validation**; no
-  production signing material exists.
+  and device-validation docs for 2.0.0. **No physical adapter/ECU/vehicle validation** (physical
+  verification paused); no hardware path is marked TESTED.
 
 ## Checkpoint A — universal adapter connectivity (included in 2.0.0)
 

@@ -84,7 +84,7 @@ When the user chooses encrypted backup, the existing versioned `BackupCodec` JSO
 ## Release signing and CI secrets
 
 - Never commit a keystore, `*.jks`, `*.keystore`, base64 keystore blob or passwords. `.gitignore` excludes keystore files.
-- `app/build.gradle.kts` accepts signing material only from environment variables: `VOLT_KEYSTORE_BASE64` (written under `app/build/signing/`, which is build output and not committed), `VOLT_KEYSTORE_PATH`, fallback `~/keystores/volt-autoscan.jks`, plus `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS` and `VOLT_KEY_PASSWORD`. If they are absent, the release APK is built unsigned.
+- `app/build.gradle.kts` accepts signing material only from environment variables: `VOLT_KEYSTORE_BASE64` (written under `app/build/signing/`, which is build output and not committed), `VOLT_KEYSTORE_PATH`, fallback `~/keystores/volt-autoscan.jks`, plus `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS` and `VOLT_KEY_PASSWORD`. If they are absent, the release APK is built unsigned. The 2.0.0 release APK was signed locally with a user-confirmed external keystore (path/credentials not stored in the repository).
 - GitHub Actions secrets used by `.github/workflows/android-ci.yml`: `VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`. Workflow logs must not echo secret values.
 
 ## Known device-stack caveat (K2501)

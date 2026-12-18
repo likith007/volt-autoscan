@@ -1,11 +1,12 @@
-# Release 2.0.0 — VOLT AutoScan (local verification; not published)
+# Release 2.0.0 — VOLT AutoScan
 
-Prepared: 2026-12-18
+Released: 2026-12-18
 `versionCode`: **3** · `versionName`: **2.0.0** · `minSdk`: 29 (Android 10) · `compileSdk`/`targetSdk`: 35 · JVM target: 17
 
-**Status:** built and tested locally in this environment. **No production-signed APK exists and no
-2.0.0 GitHub release has been published.** The published v1.0.1 pre-release assets remain
-unchanged. All hardware paths remain NOT VERIFIED.
+**Status:** built, tested and **release-key signed** in this environment and published as GitHub
+Release `v2.0.0` (tag `v2.0.0` on `main`). Copies are in `/storage/emulated/0/Apk/Volt/`. The
+published v1.0.1 pre-release assets remain unchanged. **Physical adapter/ECU/vehicle validation is
+paused/not done and remains NOT VERIFIED.**
 
 ## What is in this release
 
@@ -46,31 +47,33 @@ Result: **BUILD SUCCESSFUL in 2m 12s** (286 tasks executed, `--offline`).
 | Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
 | --- | --- | ---: | --- | --- |
 | `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `2.0.0-debug` | 15,966,302 | `edcd2f2bb9ed257fdddd3fb7af2cd34fdf322e28d9ccdb7059780592605b8ad3` | Android debug key, APK Signature Scheme v2 verified (`CN=Android Debug`) |
-| `app/build/outputs/apk/release/app-release-unsigned.apk` | `com.volt.autoscan` / `2.0.0` | 13,158,334 | `7bdf27137b1bb8bddf5dcab2acc6b8180b7e2808d5f5c71d79aaec93e61f0280` | Unsigned (`DOES NOT VERIFY: Missing META-INF/MANIFEST.MF`) |
+| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `2.0.0` | 13,166,526 | `b3825e2ea4565a9053f90bb86b22e71ebd5281503e2f53bf796ac9d9a5640957` | Release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
 
 ## Signing status
 
-- **Debug APK:** signed with the standard Android debug key (`CN=Android Debug`) — sideload/testing
-  only.
-- **Release APK (Gradle output):** **unsigned** — no production keystore/secrets exist in this
-  environment and none were fabricated. Do not publish it as an installable release.
-- To produce a production-signed 2.0.0 release, follow [SIGNING.md](SIGNING.md) with real secrets.
-- A sibling project on this machine contains a keystore file; it was **not** used or copied
-  because its relevance/ownership/credentials are unconfirmed.
+- **Debug APK:** signed with the standard Android debug key (`CN=Android Debug`) — sideload/testing only.
+- **Release APK:** signed with the user-confirmed external release keystore
+  (`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`) via environment variables at build time.
+  The keystore and passwords are not committed to the repository; back them up safely for future
+  updates. `apksigner verify` passes with APK Signature Scheme v2.
+- The earlier v1.0.1 `com.volt.autoscan` testing copy was debug-key-signed, so uninstall it (after
+  backing up data) before installing the 2.0.0 release APK.
 
-## GitHub remote, CI and release status
+## Distribution and GitHub remote status
 
 - Repository: `https://github.com/likith007/volt-autoscan` (remote `origin`), branch `main`.
-- The 2.0.0 source/tests/docs are committed and pushed if the current token permits normal
-  (non-workflow) pushes.
+- Release tag **`v2.0.0`** pushed; GitHub Release **v2.0.0** published with
+  `VOLT-AutoScan-2.0.0.apk`, `VOLT-AutoScan-2.0.0-debug.apk` and `SHA256SUMS-2.0.0.txt`.
+- Device storage copies (`/storage/emulated/0/Apk/Volt/`):
+  `VOLT-AutoScan-2.0.0.apk`, `VOLT-AutoScan-2.0.0-debug.apk`, `SHA256SUMS-2.0.0.txt`.
 - CI workflow file `.github/workflows/android-ci.yml` remains local-only because the authenticated
   `gh` token lacks `workflow` scope; no GitHub Actions runs exist.
-- GitHub Release **v1.0.1 pre-release** remains as published; 2.0.0 does not overwrite it.
+- GitHub Release **v1.0.1 pre-release** remains as published; 2.0.0 did not overwrite it.
 - **Physical device/vehicle caveat:** UI was validated on a real K2501 for the 1.0.1 baseline only;
   2.0.0 garage/migration/backup flows are not device-validated. No physical adapter/ECU/vehicle
-  communication has been validated.
+  communication has been validated; physical verification is explicitly paused.
 
-## Known limitations / blocked items
+## Known limitations / status
 
 | Item | Status |
 | --- | --- |
@@ -79,9 +82,10 @@ Result: **BUILD SUCCESSFUL in 2m 12s** (286 tasks executed, `--offline`).
 | Lint (0 errors) | PASS |
 | Room v1→v2 migration SQL against real SQLite | PASS (JVM) |
 | 2.0.0 garage/scoping/backup flows on device | NOT TESTED |
-| Physical adapter/ECU/vehicle validation | NOT VERIFIED |
-| Release signing | BLOCKED / NOT CONFIGURED (no production keystore/secrets; release APK unsigned) |
-| 2.0.0 GitHub release publication | NOT DONE (no signed APK) |
+| Physical adapter/ECU/vehicle validation | NOT VERIFIED (paused) |
+| Release signing | PASS (user-confirmed external keystore) |
+| 2.0.0 GitHub release publication | PASS — `v2.0.0` with signed release + debug APKs + SHA-256 sums |
+| Storage copies `/storage/emulated/0/Apk/Volt/` | PASS |
 | Push CI workflow to GitHub / verify Actions run | BLOCKED by missing `workflow` token scope |
 
 ---

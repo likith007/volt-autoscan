@@ -129,7 +129,7 @@ Requirements: JDK 17+ (JVM target 17), Android SDK Platform 35, Build Tools, Gra
 
 Artifacts:
 - Debug APK (signed with the Android debug keystore): `app/build/outputs/apk/debug/app-debug.apk` — `com.volt.autoscan.debug`, version `2.0.0-debug`.
-- Release APK: `app/build/outputs/apk/release/app-release-unsigned.apk` unless release signing secrets are configured (see [docs/SIGNING.md](docs/SIGNING.md)) — `com.volt.autoscan`, version `2.0.0`.
+- Release APK (signed with the user-confirmed release keystore): `app/build/outputs/apk/release/app-release.apk` — `com.volt.autoscan`, version `2.0.0`. Copies of the signed release APK, debug APK and `SHA256SUMS-2.0.0.txt` are in `/storage/emulated/0/Apk/Volt/`; the same APKs are attached to the GitHub `v2.0.0` release.
 
 `app/build.gradle.kts` declares no `abiFilters`; the APK has no native libraries, so it installs on any ABI the platform supports.
 
@@ -184,12 +184,14 @@ Permission denial is handled with an explanation dialog and an app-settings shor
 
 ## Signing
 
-No production keystore exists in this environment and no release key was generated or guessed. The debug APK is signed with the standard Android debug key. Release builds are produced unsigned unless real secrets are provided:
+The 2.0.0 release APK was signed locally with the user-confirmed release keystore (`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, certificate `CN=VOLT Launcher`, SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). The keystore and passwords are **not** stored in this repository or committed. The debug APK is signed with the standard Android debug key. Signing inputs are environment-only:
 
 - `VOLT_KEYSTORE_BASE64` (decoded to `app/build/signing/volt-autoscan-release.jks`, never committed)
 - or `VOLT_KEYSTORE_PATH`
 - or default `~/keystores/volt-autoscan.jks`
 - plus `VOLT_KEYSTORE_PASSWORD`, optional `VOLT_KEY_ALIAS` (default `volt-autoscan`), optional `VOLT_KEY_PASSWORD` (defaults to store password).
+
+Without those inputs the release build remains unsigned. Because the earlier v1.0.1 pre-release's `com.volt.autoscan` APK was signed with the Android debug key, uninstall it (after backing up) before installing the 2.0.0 release APK signed with the release key.
 
 See [docs/SIGNING.md](docs/SIGNING.md) and [docs/RELEASE.md](docs/RELEASE.md).
 
@@ -197,7 +199,7 @@ See [docs/SIGNING.md](docs/SIGNING.md) and [docs/RELEASE.md](docs/RELEASE.md).
 
 The CI workflow is maintained at `.github/workflows/android-ci.yml` and runs JDK 17, Android SDK setup, Gradle cache, `./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease`, optional release signing from GitHub Actions secrets (`VOLT_KEYSTORE_BASE64`, `VOLT_KEYSTORE_PASSWORD`, `VOLT_KEY_ALIAS`, `VOLT_KEY_PASSWORD`), and uploads test/lint reports and APKs. In this environment the authenticated GitHub token lacks `workflow` scope, so the workflow file could not be pushed; see [docs/RELEASE.md](docs/RELEASE.md) for the exact remote status and how to enable it.
 
-GitHub Release: [v1.0.1 pre-release](https://github.com/likith007/volt-autoscan/releases/tag/v1.0.1) — debug-signed debug APK, a testing-only release copy signed with the Android debug key (`VOLT-AutoScan-1.0.1-release-debug-signed.apk`), and SHA-256 checksums. No production-signed release exists because no release keystore/secrets are configured; the unsigned Gradle release APK is not uploaded as an installable asset. The debug-key-signed release copy uses the production app ID `com.volt.autoscan`, so switching to a future production-signed release will require uninstalling it first (back up data).
+GitHub Releases: [v2.0.0](https://github.com/likith007/volt-autoscan/releases/tag/v2.0.0) — signed release APK (`VOLT-AutoScan-2.0.0.apk`, release key), debug APK and SHA-256 checksums. The previous [v1.0.1 pre-release](https://github.com/likith007/volt-autoscan/releases/tag/v1.0.1) remains unchanged (debug-key-signed testing builds only); uninstall any debug-key-signed `com.volt.autoscan` build before installing the 2.0.0 release.
 
 ## Tests
 

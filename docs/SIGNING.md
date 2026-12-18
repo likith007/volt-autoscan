@@ -1,6 +1,11 @@
 # Signing the release APK
 
-For 2.0.0, `~/keystores/volt-autoscan.jks` **does not exist** in the build environment, and no production key was generated or guessed. The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is signed with the standard Android debug key; the release APK produced here is **unsigned** (`app/build/outputs/apk/release/app-release-unsigned.apk`).
+For 2.0.0, the release APK was signed with the user-confirmed external keystore
+(`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, certificate `CN=VOLT Launcher`) supplied via
+environment variables at build time; the keystore and passwords are not in this repository. No
+keystore was generated or guessed. The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is
+signed with the standard Android debug key. Without signing environment variables the release
+build remains unsigned (`app/build/outputs/apk/release/app-release-unsigned.apk`).
 
 ## 1. Create the keystore (once, keep it safe)
 
@@ -93,6 +98,6 @@ When all required secrets are configured, CI signs the release APK and uploads i
 
 Bump `versionCode` and `versionName` in `app/build.gradle.kts` (`defaultConfig`) before each release and update `CHANGELOG.md`.
 
-The in-app update checker compares the GitHub latest release `tag_name` (e.g. `v1.0.1`) against `BuildConfig.VERSION_NAME` using semantic-version comparison. Publish GitHub Releases with production-signed APK assets attached when distributing publicly. The existing GitHub `v1.0.1` release is a **pre-release** containing debug-key-signed testing APKs only: `VOLT-AutoScan-1.0.1-debug.apk` and `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (release build signed locally with the Android debug key; not production signed). Because the latter uses app ID `com.volt.autoscan`, a future production-signed release will require uninstalling it first. The unsigned Gradle release APK is not uploaded as an installable asset; sign it with a real release keystore per the steps above before publishing a production release. **2.0.0 is not published**; no production-signed 2.0.0 APK exists.
+The in-app update checker compares the GitHub latest release `tag_name` (e.g. `v2.0.0`) against `BuildConfig.VERSION_NAME` using semantic-version comparison. Publish GitHub Releases with signed APK assets attached when distributing publicly. GitHub Release **v2.0.0** contains the release-key-signed `VOLT-AutoScan-2.0.0.apk`, `VOLT-AutoScan-2.0.0-debug.apk` and `SHA256SUMS-2.0.0.txt`. The older GitHub `v1.0.1` release remains a **pre-release** with debug-key-signed testing APKs only. Because the v1.0.1 `com.volt.autoscan` testing copy used the debug key, a production/release-key-signed 2.0.0 install requires uninstalling it first (back up data).
 
 For final APK sizes and SHA-256 values, see [RELEASE.md](RELEASE.md).
