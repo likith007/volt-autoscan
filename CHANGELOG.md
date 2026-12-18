@@ -1,11 +1,83 @@
 # Changelog
 
-## Unreleased — Checkpoint A: universal adapter connectivity
+## 2.0.0 — 2026-12-18
 
-Checkpoint A adds real multi-transport adapter connectivity while preserving Bluetooth Classic
-SPP, existing data/features and the 1.0.1 baseline. No version bump or release was made. **All
-hardware paths remain NOT VERIFIED on physical adapters/ECUs/vehicles**; see
-`docs/ADAPTER_COMPATIBILITY.md`.
+Multi-vehicle garage, Room schema v2 with in-place v1 migration, backup schema v2, per-vehicle
+settings/history isolation and the Checkpoint A universal-adapter work. Version bump:
+`versionCode` 3, `versionName` 2.0.0. **All hardware paths remain NOT VERIFIED on physical
+adapters/ECUs/vehicles**; see `docs/ADAPTER_COMPATIBILITY.md`.
+
+### Multi-vehicle garage (`:core-data`, `:app`)
+- Added Room schema v2: `vehicles` (per-vehicle profile, fuel assumptions, gauge/alert
+  thresholds, timestamps) and `app_state` (persisted active vehicle). Every vehicle-scoped table
+  (`trips`, `active_trip`, `refuels`, `dtc_scans`, `dtc_records`, `health_snapshots`,
+  `maintenance_items`, `alert_events`) now carries a `vehicleId`; `active_trip` is keyed by
+  `vehicleId`.
+- Added `MIGRATION_1_2` (plain SQL in `VoltMigrations.V1_TO_V2`): seeds the default 2011 Hyundai
+  i20 profile, maps every existing row to vehicle `id=1`, re-keys active trips, adds indexes and
+  the `app_state` row. Verified in JVM tests against the committed v1 schema with a real SQLite
+  engine (`RoomMigrationTest`); committed `2.json` schema export.
+- Added repository operations for vehicle CRUD, active-vehicle persistence, per-vehicle scoped
+  flows/queries and per-vehicle deletion; active-vehicle reconciliation runs under the telemetry
+  coordinator's state mutex. The last vehicle cannot be deleted; deleting a vehicle removes only
+  that vehicle's scoped history/active session and falls back to the earliest remaining vehicle.
+- Added garage UI (`QUICK → Garage`): add/edit/delete/select vehicles with per-vehicle profile,
+  fuel assumptions, gauge scale and alert thresholds; delete confirmation and "at least one
+  vehicle" enforcement; drive-lock safeguards (fresh ≤5 km/h speed) for switching/adding/editing/
+  deleting while the garage remains inspectable.
+- Settings are split into global (theme, rail side, adapter target) and per-vehicle values.
+  `SettingsStore` syncs the active vehicle profile into `AppSettings`, writes per-vehicle changes
+  back to Room, imports legacy v1 SharedPreferences vehicle fields once, and supports restore
+  snapshot rollback. Per-vehicle fuel assumptions flow through
+  `VehicleEntity.applyToSettings`/`AppSettings.fuelAssumptions()`.
+- `TelemetryCoordinator` reloads/switches vehicle state atomically: scopes DB writes to the
+  vehicle active at operation start, persists the previous vehicle's active trip on switch only
+  if it still exists, drops pending completions for deleted vehicles, bounds the pending
+  completion queue (16), and resets smoother/health persistence on vehicle change while
+  preserving alert dedupe.
+
+### Backup and restore (`:core-data`, `:app`)
+- Backup schema bumped to **v2**: the snapshot includes `vehicles` and a `vehicleId` on scoped
+  rows. `VoltRepository.exportBackup` is the single all-vehicle snapshot helper; restore plans and
+  applies rows transactionally, including the active-vehicle row update.
+- **v1 backups remain readable** and merge into the active vehicle with legacy full-settings
+  semantics; v2 restores apply only global settings (`theme`, `rail_side`) and never rewrite
+  existing vehicle profiles. `BackupPlanner` marks `legacyBackup`; `SettingsStore.applyBackupMap`
+  mirrors the distinction.
+- MainActivity snapshots `AppSettings` before restore and restores the snapshot if the enclosing
+  restore throws, keeping preferences aligned with Room rollback. Backup text reads are capped at
+  20 MB (`BackupTextReader`, `MAX_BACKUP_CHARS`).
+- Export cache now retains the 8 most recent reports / 7 days.
+
+### App and UI audit fixes
+- Retained fragment instances per tab (hide/show) so switching tabs no longer resets scroll/state;
+  `onDestroy` stops BLE scanning only if the Activity owns the scan list.
+- Mode dialog refreshes labels/colours/backgrounds/content descriptions in place without
+  dismissing; BLE scan updates existing device rows by address and reads the latest seen device.
+- Restore/overwrite-safe backup picker result handling, permission-continuation state restoration,
+  success-only `coordinator.reloadActiveVehicle()`, and transaction-safe legacy restore
+  transformer.
+- Notifications acknowledge/clear actions re-check the drive lock immediately before mutation;
+  settings fields opened while locked stay fail-closed for the dialog lifetime; maintenance dialog
+  refreshes and re-checks the lock.
+- Accessibility/layout fixes: `MetricCardView` minimum height, history rows, header layouts,
+  status/text contrast ≥4.5:1 on stealth surfaces, and assorted core-obd/session/parser audit
+  fixes carried in this release.
+
+### Tests and docs
+- **261 JVM unit tests pass**: `:app` 45, `:core-data` 36, `:core-obd` 109, `:core-fuel` 71 —
+  0 failures, 0 errors, 0 skipped; Lint 0 errors. New tests cover Room v1→v2 migration against a
+  real SQLite engine, backup schema v2/v1 planner semantics, settings-store migration/sync/
+  rollback, vehicle settings, backup text limits and cross-vehicle isolation.
+- Updated README, CHANGELOG, PROJECT_STATUS, ARCHITECTURE, TESTING, RELEASE, SECURITY, BRANDING
+  and device-validation docs for 2.0.0. **No physical adapter/ECU/vehicle validation**; no
+  production signing material exists.
+
+## Checkpoint A — universal adapter connectivity (included in 2.0.0)
+
+Checkpoint A added real multi-transport adapter connectivity while preserving Bluetooth Classic
+SPP, existing data/features and the 1.0.1 baseline. **All hardware paths remain NOT VERIFIED on
+physical adapters/ECUs/vehicles**; see `docs/ADAPTER_COMPATIBILITY.md`.
 
 ### Architecture and adapter protocol (`:core-obd`)
 - Added clean separation between `ObdTransport` (physical link), `AdapterDriver`

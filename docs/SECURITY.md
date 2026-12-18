@@ -8,7 +8,7 @@ Report security or privacy issues privately to the repository maintainer before 
 
 VOLT AutoScan keeps all data local:
 
-- Room database `volt_autoscan.db`: trips, active trip, refuels, DTC scans and records, health snapshots, maintenance items and alert events.
+- Room database `volt_autoscan.db` (schema v2): vehicles, active vehicle/app state, trips, per-vehicle active trips, refuels, DTC scans and records, health snapshots, maintenance items and alert events. Vehicle-scoped rows carry `vehicleId`; queries and flows are filtered to the active vehicle. A schema v1 database is migrated in place with all existing rows mapped to the seeded default vehicle.
 - SharedPreferences: settings, thresholds, theme/rail choice, last adapter address/name and auto-reconnect preference, plus the last selected adapter target (transport kind, BLE profile id, Wi-Fi host/port/timeout, USB device name/VID/PID/chipset/baud). Adapter target fields are **excluded from backup files** so restoring a backup never changes the device's connection target; backup restore preserves the current target.
 - App cache `exports/`: generated CSV/PDF reports awaiting sharing.
 
@@ -36,7 +36,7 @@ Backup files are chosen and stored by the user through the system document picke
 
 ### Plain JSON (legacy/default)
 
-Plain backups remain supported for backward compatibility and merge/restore. They are **not encrypted** and contain vehicle profile/settings, trips, active trip, refuels, DTC scans/records, health, maintenance and alert events. Anyone with the file can read its contents. Adapter connection target fields (Bluetooth/BLE address, Wi-Fi host/port, USB device identifiers) are deliberately excluded from backup files and restore preserves the current target.
+Plain backups remain supported for backward compatibility and merge/restore. They are **not encrypted** and contain all vehicles' profiles/settings plus per-vehicle trips, active trips, refuels, DTC scans/records, health, maintenance and alert events. Anyone with the file can read its contents. Adapter connection target fields (Bluetooth/BLE address, Wi-Fi host/port, USB device identifiers) are deliberately excluded from backup files and restore preserves the current target. Backup schema v2 stores `vehicles` and each row's `vehicleId`; schema v1 files remain readable and merge into the active vehicle with legacy full-settings semantics, while v2 restores apply only global settings (theme, rail side) and preserve existing vehicle profiles.
 
 ### Optional password encryption
 
@@ -61,7 +61,7 @@ When the user chooses encrypted backup, the existing versioned `BackupCodec` JSO
 - Decryption rejects malformed JSON, missing/unsupported format or version, invalid iteration ranges, malformed lengths and failed authentication. A wrong password or modified/corrupted file produces `"Incorrect password, or the encrypted backup file is corrupted or was modified."` and no local data is changed.
 - The backup password is entered at export/import time, used only in memory for key derivation and never stored in preferences, the database or backup files. It cannot be recovered if forgotten.
 - Plaintext backup restore ignores any password; encrypted backups cannot be restored without the password.
-- Backup file import is capped at 20 MB of text by the backup UI/flow; schema validation and transactional restore run only after successful decode/decryption.
+- Backup file import is capped at 20 MB of text (`BackupTextReader.MAX_BACKUP_CHARS = 20_000_000`) before decoding; schema validation and transactional restore run only after successful decode/decryption.
 
 ### Cryptographic limitations
 
@@ -93,4 +93,4 @@ On the tested K2501 head unit, the ROM's standard Bluetooth stack is stripped/br
 
 ## Dependency and supply-chain notes
 
-The project uses pinned Gradle/AndroidX/Kotlin versions from `gradle/libs.versions.toml`/module build files and standard Android SDK components. Local verification uses the checked-in Gradle wrapper. The pure-Java USB serial chipset drivers are original Kotlin code derived from public chip documentation and protocol sequences in the MIT-licensed `usb-serial-for-android` project; attribution is recorded in `THIRD_PARTY_NOTICES.md`. No third-party USB library or native library is bundled. Review dependency updates before release; Lint runs with `abortOnError = true` and reported 0 errors for Checkpoint A (`:app` reported “No issues found.”; core modules only reported dependency/KAPT update warnings).
+The project uses pinned Gradle/AndroidX/Kotlin versions from `gradle/libs.versions.toml`/module build files and standard Android SDK components. Local verification uses the checked-in Gradle wrapper. The pure-Java USB serial chipset drivers are original Kotlin code derived from public chip documentation and protocol sequences in the MIT-licensed `usb-serial-for-android` project; attribution is recorded in `THIRD_PARTY_NOTICES.md`. No third-party USB library or native library is bundled. Review dependency updates before release; Lint runs with `abortOnError = true` and reported 0 errors for 2.0.0 (`:app` reported “No issues found.”; core modules only reported dependency/KAPT update warnings).

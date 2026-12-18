@@ -18,12 +18,14 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -101,6 +103,9 @@ object Ui {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             background = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
             setPadding(context.dpInt(12), context.dpInt(10), context.dpInt(12), context.dpInt(10))
+            minHeight = context.dpInt(48)
+            minimumHeight = context.dpInt(48)
+            gravity = Gravity.CENTER_VERTICAL
             inputType = when {
                 decimal -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 numeric -> InputType.TYPE_CLASS_NUMBER
@@ -118,6 +123,11 @@ object Ui {
             setTextColor(palette.textPrimary)
             buttonTintList = ColorStateList.valueOf(palette.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dpInt(4), context.dpInt(8), context.dpInt(4), context.dpInt(8))
+            minHeight = context.dpInt(48)
+            minimumHeight = context.dpInt(48)
+            minWidth = context.dpInt(48)
         }
 
     fun button(context: Context, palette: VoltPalette, label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit): Button =
@@ -131,9 +141,10 @@ object Ui {
             background = buttonBackground(context, palette, primary)
             isFocusable = true
             stateListAnimator = null
-            minHeight = context.dpInt(40)
-            minimumHeight = context.dpInt(40)
-            setPadding(context.dpInt(14), context.dpInt(6), context.dpInt(14), context.dpInt(6))
+            minHeight = context.dpInt(48)
+            minimumHeight = context.dpInt(48)
+            gravity = Gravity.CENTER
+            setPadding(context.dpInt(14), context.dpInt(8), context.dpInt(14), context.dpInt(8))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = context.dpInt(6)
                 topMargin = context.dpInt(6)
@@ -271,18 +282,40 @@ class DialogHost(private val activity: Activity) {
             .coerceAtLeast(minOf(ctx.dpInt(240), dm.widthPixels))
         val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dpInt(20), ctx.dpInt(18), ctx.dpInt(20), ctx.dpInt(14))
+            setPadding(ctx.dpInt(20), ctx.dpInt(4), ctx.dpInt(20), ctx.dpInt(14))
+        }
+        val surface = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
             background = Ui.rounded(palette.surface, ctx.dp(18f), palette.outline, ctx.dpInt(1))
         }
         val titleView = Ui.text(ctx, palette, title, 18f, palette.textPrimary, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            ViewCompat.setAccessibilityHeading(this, true)
         }
-        content.addView(titleView)
-        content.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, ctx.dpInt(8)) })
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpInt(20), ctx.dpInt(18), ctx.dpInt(20), ctx.dpInt(8))
+        }
+        header.addView(titleView)
+        surface.addView(header)
+
         build(content)
+        val scroll = MaxHeightScrollView(ctx).apply {
+            isFillViewport = false
+            maxHeightPx = (dm.heightPixels * 0.86f).toInt()
+            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        surface.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val dialogRef = arrayOfNulls<AlertDialog>(1)
-        if (actions.isNotEmpty()) {
+        val footer: LinearLayout? = if (actions.isNotEmpty()) {
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(ctx.dpInt(20), ctx.dpInt(4), ctx.dpInt(20), ctx.dpInt(14))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+        } else null
+        if (footer != null) {
             val actionArea = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -322,27 +355,47 @@ class DialogHost(private val activity: Activity) {
                 row.addView(b)
                 rowUsed += needed
             }
-            content.addView(actionArea)
+            footer.addView(actionArea)
+            surface.addView(footer)
         }
 
-        val scroll = MaxHeightScrollView(ctx).apply {
-            isFillViewport = false
-            maxHeightPx = (dm.heightPixels * 0.86f).toInt()
-            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // The outer layer handles system-bar/cutout/IME insets while the rounded surface stays
+        // centered in the remaining visible area. Actions live outside the scroll view (sticky).
+        val outer = FrameLayout(ctx).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         }
-        val dialog = AlertDialog.Builder(ctx).setView(scroll).setCancelable(cancelable).create()
+        val updateScrollCap = {
+            val available = (dm.heightPixels - outer.paddingTop - outer.paddingBottom).coerceAtLeast(ctx.dpInt(200))
+            val chrome = (header.measuredHeight.takeIf { it > 0 } ?: ctx.dpInt(56)) +
+                ((footer?.measuredHeight ?: 0).takeIf { it > 0 } ?: if (footer == null) 0 else ctx.dpInt(64)) +
+                ctx.dpInt(16)
+            scroll.maxHeightPx = minOf((dm.heightPixels * 0.86f).toInt(), (available - chrome).coerceAtLeast(ctx.dpInt(140)))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(outer) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottom = maxOf(bars.bottom, ime.bottom)
+            v.setPadding(bars.left, bars.top, bars.right, bottom)
+            updateScrollCap()
+            insets
+        }
+        surface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateScrollCap() }
+        val dialog = AlertDialog.Builder(ctx).setView(outer).setCancelable(cancelable).create()
         dialogRef[0] = dialog
         dialog.setOnDismissListener { onDismiss?.invoke() }
         dialog.show()
         dialog.window?.let { w ->
             w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
+            w.setLayout(width, ViewGroup.LayoutParams.MATCH_PARENT)
             // Dialogs take window focus; keep the barless full-screen layout on the K2501 head unit
             // so opening a dialog never uncovers the system bars behind it.
             WindowCompat.setDecorFitsSystemWindows(w, false)
             Ui.applyImmersiveBars(w, palette)
         }
+        ViewCompat.requestApplyInsets(outer)
+        updateScrollCap()
         return dialog
     }
 
@@ -361,6 +414,12 @@ class DialogHost(private val activity: Activity) {
 /** Caps a dialog's scrollable content to a fraction of the screen and shrinks further when the IME resizes the window. */
 private class MaxHeightScrollView(context: Context) : ScrollView(context) {
     var maxHeightPx: Int = Int.MAX_VALUE
+        set(value) {
+            if (field != value) {
+                field = value
+                requestLayout()
+            }
+        }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val mode = MeasureSpec.getMode(heightMeasureSpec)

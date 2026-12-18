@@ -8,8 +8,8 @@ import com.volt.autoscan.fuel.HealthAssessment
 import com.volt.autoscan.fuel.TripState
 
 object TripPersistence {
-    fun TripState.toEntity(): ActiveTripEntity = ActiveTripEntity(
-        id = 1,
+    fun TripState.toEntity(vehicleId: Long = 1L): ActiveTripEntity = ActiveTripEntity(
+        vehicleId = vehicleId,
         startedAtMs = startedAtMs, updatedAtMs = updatedAtMs,
         drivingSec = drivingSec, idleSec = idleSec, unclassifiedSec = unclassifiedSec,
         distanceKm = distanceKm, fuelUsedL = fuelUsedL, idleFuelL = idleFuelL,

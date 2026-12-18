@@ -1,6 +1,7 @@
 package com.volt.autoscan.obd
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -169,25 +170,35 @@ class ObdSessionManager(
 
     /** User-initiated connect for any supported physical transport. Replaces any prior session. */
     fun connect(target: AdapterTarget) {
+        val oldJob: Job?
+        val oldClient: Elm327Client?
+        val job: Job
         synchronized(lock) {
+            oldJob = connectionJob
+            oldClient = activeClient
             desiredConnected = true
             currentTarget = target
             currentAddress = target.stableId
             currentName = target.displayName
             generation++
             val gen = generation
-            connectionJob?.cancel()
-            activeClient?.close()
+            connectionJob = null
             activeClient = null
             _measurements.value = emptyMap()
+            _sensors.value = SensorInventory.initialNotTested()
             _adapterInfo.value = null
             _vehicleProtocol.value = null
             _adapterCapabilities.value = null
             _lastConnectedAtMs.value = null
             _connectionStage.value = ConnectionStage.ADAPTER_DISCOVERED
             _state.value = SessionState.Connecting(target.stableId, target.displayName, stage = ConnectionStage.ADAPTER_DISCOVERED)
-            connectionJob = scope.launch { connectionLoop(gen, target) }
+            job = scope.launch(start = CoroutineStart.LAZY) { connectionLoop(gen, target) }
+            connectionJob = job
         }
+        // Closing transports can block on I/O; never do it while holding the state lock.
+        oldJob?.cancel()
+        oldClient?.close()
+        job.start()
     }
 
     /** User-initiated disconnect. Cancels reconnection and closes the transport. */
@@ -205,6 +216,7 @@ class ObdSessionManager(
             client = activeClient
             activeClient = null
             _measurements.value = emptyMap()
+            _sensors.value = SensorInventory.initialNotTested()
             _adapterInfo.value = null
             _vehicleProtocol.value = null
             _adapterCapabilities.value = null
@@ -218,23 +230,32 @@ class ObdSessionManager(
 
     /** Immediately retries using the current adapter target, resetting any pending backoff. */
     fun reconnectNow() {
-        val target = currentTarget ?: return
+        val oldJob: Job?
+        val oldClient: Elm327Client?
+        val job: Job
         synchronized(lock) {
+            val target = currentTarget ?: return
+            oldJob = connectionJob
+            oldClient = activeClient
             desiredConnected = true
             generation++
             val gen = generation
-            connectionJob?.cancel()
-            activeClient?.close()
+            connectionJob = null
             activeClient = null
             _measurements.value = emptyMap()
+            _sensors.value = SensorInventory.initialNotTested()
             _adapterInfo.value = null
             _vehicleProtocol.value = null
             _adapterCapabilities.value = null
             _lastConnectedAtMs.value = null
             _connectionStage.value = ConnectionStage.ADAPTER_DISCOVERED
             _state.value = SessionState.Connecting(target.stableId, target.displayName, stage = ConnectionStage.ADAPTER_DISCOVERED)
-            connectionJob = scope.launch { connectionLoop(gen, target) }
+            job = scope.launch(start = CoroutineStart.LAZY) { connectionLoop(gen, target) }
+            connectionJob = job
         }
+        oldJob?.cancel()
+        oldClient?.close()
+        job.start()
     }
 
     /**
@@ -513,8 +534,8 @@ class ObdSessionManager(
      * between commands. Because the gate is a fair Mutex, polling resumes right after.
      */
     suspend fun <T> withDiagnostic(block: suspend (Elm327Client) -> T): T = diagnosticGate.withLock {
-        val client = activeClient
-        if (client == null || !client.isOpen || _state.value !is SessionState.Monitoring) {
+        val (client, monitoring) = synchronized(lock) { activeClient to (_state.value is SessionState.Monitoring) }
+        if (client == null || !client.isOpen || !monitoring) {
             throw ObdException(ObdError(ObdErrorType.DISCONNECTED, "Not connected to a vehicle ECU"))
         }
         block(client)

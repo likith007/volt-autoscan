@@ -1,6 +1,7 @@
 # Physical device validation checklist
 
-**Status: PARTIAL.**
+**Status: PARTIAL.** The only real-device UI validation was the 1.0.1 baseline; **2.0.0 (garage,
+per-vehicle settings, migration and backup schema v2) is not yet validated on a device**.
 
 - **K2501 UI:** validated on a real K2501 head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi) with the 1.0.1 debug APK — splash, dashboard/rail, full-screen edge-to-edge behaviour, QUICK drawer, About/vehicle-profile dialog, encrypted-backup dialog and inline validation error were exercised; no crash occurred.
 - **K2501 Bluetooth Classic + ELM327:** **BLOCKED by the head-unit ROM** (standard Android Bluetooth stack is stripped/stuck; see diagnosis below).
@@ -46,7 +47,7 @@ The user reported that a Bluetooth 2.1 ELM327 scanner does not appear in Android
 
 1. **Use another Android phone (e.g. Poco) with a working Bluetooth Classic stack** — pair the ELM327 there and run VOLT AutoScan; the app uses standard public Android Bluetooth APIs.
 2. **Update/replace the K2501 firmware/ROM** with one whose Android Bluetooth stack is intact, or ask the head-unit vendor for a fix; this is outside the app.
-3. A **Wi-Fi/TCP ELM327** or USB-serial adapter would require a separate app transport feature that is not part of 1.0.1 (the current app is Bluetooth Classic SPP only).
+3. A **Wi-Fi/TCP ELM327** or **USB-serial** adapter can use the transports added in Checkpoint A/2.0.0 (K2501 Wi-Fi/USB hardware support is unverified), or use another phone with a working Bluetooth stack.
 4. The vendor Bluetooth app (`com.bt.bc03`) may pair/manage its own BT devices, but its data path is proprietary and not usable from standard Android Bluetooth APIs without custom vendor integration (scope change; not implemented).
 
 ## Test targets

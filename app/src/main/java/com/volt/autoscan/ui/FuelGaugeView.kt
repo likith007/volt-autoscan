@@ -70,22 +70,17 @@ class FuelGaugeView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f) return
 
         val cx = w / 2f
-        val cy = h * 0.45f
-        val radius = min(w * 0.30f, h * 0.335f).coerceAtLeast(40f * density)
-        val stroke = 13f * density
-        arcPaint.strokeWidth = stroke
-        arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+        val padX = 16f * density
+        val padTop = 4f * density
+        val padBottom = 6f * density
+        val stroke = (13f * density).coerceAtMost(minOf(w, h) * 0.07f).coerceAtLeast(3f * density)
+        val tickMajor = 8f * density
+        val tickMinor = 5f * density
+        val tickStart = stroke * 0.62f
+        val tickPad = 2f * density
 
-        val startAngle = 135f
-        val sweepTotal = 270f
-
-        // Track arc.
-        arcPaint.color = palette.track
-        canvas.drawArc(arcRect, startAngle, sweepTotal, false, arcPaint)
-
-        // Progress arc.
-        val value = state.smoothedLph
-        val fraction = if (value != null && value.isFinite() && maxLph > 0) (value / maxLph).toFloat().coerceIn(0f, 1f) else 0f
+        val valueText = DisplayFormat.fuelValue(state.fuel, state.smoothedLph)
+        val provenance = DisplayFormat.provenanceLabel(state.fuel)
         val activeColor = when {
             state.fuel.fuelCut -> palette.ok
             state.fuel.provenance == FuelProvenance.ECU_MEASURED -> palette.accent
@@ -93,69 +88,151 @@ class FuelGaugeView @JvmOverloads constructor(
             state.fuel.provenance == FuelProvenance.ESTIMATED -> palette.warning
             else -> palette.track
         }
+
+        // Bottom text blocks size and measure first so gauge geometry can reserve exactly the space
+        // the current font scale and view height need instead of assuming fixed baselines.
+        smallPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        val statusSize = minOf(12f * scaledDensity, maxOf(10f * density, h * 0.075f))
+        smallPaint.textSize = statusSize
+        val statusFm = smallPaint.fontMetrics
+        val statusLineH = statusFm.descent - statusFm.ascent
+        val statusLineGap = maxOf(2f * density, statusSize * 0.15f)
+        val statusBlockH = statusLineH * 2f + statusLineGap
+
+        val pillTextSize = minOf(11f * scaledDensity, maxOf(9f * density, h * 0.07f))
+        pillTextPaint.textSize = pillTextSize
+        val pillFm = pillTextPaint.fontMetrics
+        val pillTextH = pillFm.descent - pillFm.ascent
+        val pillH = maxOf(24f * density, pillTextH + 8f * density)
+        val pillW = minOf(w - 2f * padX, pillTextPaint.measureText(provenance) + 26f * density)
+        val pillGap = 5f * density
+        val statusGap = 5f * density
+
+        val bottomReserved = pillGap + pillH + statusGap + statusBlockH + padBottom
+        val topInset = padTop + tickStart + tickMajor + tickPad
+        val maxRadiusByHeight = (h - topInset - stroke / 2f - bottomReserved) / 2f
+        val maxRadiusByWidth = w / 2f - padX - stroke / 2f - tickMajor
+        val radius = minOf(maxRadiusByWidth, maxRadiusByHeight)
+            .coerceAtLeast(minOf(12f * density, minOf(w, h) * 0.10f))
+        val cy = topInset + radius
+        arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+
+        val startAngle = 135f
+        val sweepTotal = 270f
+
+        // Track arc.
+        arcPaint.strokeWidth = stroke
+        arcPaint.color = palette.track
+        canvas.drawArc(arcRect, startAngle, sweepTotal, false, arcPaint)
+
+        // Progress arc.
+        val value = state.smoothedLph
+        val fraction = if (value != null && value.isFinite() && maxLph > 0) (value / maxLph).toFloat().coerceIn(0f, 1f) else 0f
         if (fraction > 0f) {
             arcPaint.color = activeColor
             canvas.drawArc(arcRect, startAngle, sweepTotal * fraction, false, arcPaint)
         }
 
         // Scale ticks (11 marks, 0..max).
-        tickPaint.strokeWidth = 2f * density
+        tickPaint.strokeWidth = maxOf(1.5f * density, stroke * 0.16f)
         tickPaint.color = palette.textSecondary
         for (i in 0..10) {
             val angle = Math.toRadians((startAngle + sweepTotal * i / 10f).toDouble())
             val cos = kotlin.math.cos(angle).toFloat()
             val sin = kotlin.math.sin(angle).toFloat()
-            val r1 = radius + stroke * 0.62f
-            val r2 = r1 + (if (i % 5 == 0) 8f else 5f) * density
+            val r1 = radius + tickStart
+            val r2 = r1 + (if (i % 5 == 0) tickMajor else tickMinor) * 0.75f
             canvas.drawLine(cx + cos * r1, cy + sin * r1, cx + cos * r2, cy + sin * r2, tickPaint)
         }
 
-        // Central value: 88sp, auto-fitted only if the widest possible text would clip on narrow phones.
-        val valueText = DisplayFormat.fuelValue(state.fuel, state.smoothedLph)
-        textPaint.color = if (state.fuel.available) palette.textPrimary else palette.textSecondary
-        textPaint.textSize = 88f * scaledDensity
-        val maxValueWidth = radius * 1.62f
-        val measured = textPaint.measureText(if (valueText == "--") "--" else "88.88")
-        if (textPaint.measureText("88.88") > maxValueWidth) {
-            textPaint.textSize = 88f * scaledDensity * (maxValueWidth / textPaint.measureText("88.88"))
+        // Central value and unit: shrink to fit both the inner arc width and the height band.
+        var valueSize = minOf(88f * scaledDensity, maxOf(14f * density, h * 0.24f))
+        var unitSize = minOf(22f * scaledDensity, maxOf(10f * density, h * 0.11f))
+        textPaint.textSize = valueSize
+        val referenceWidth = maxOf(textPaint.measureText("88.88"), textPaint.measureText(valueText))
+        val maxValueWidth = radius * 1.55f
+        if (referenceWidth > maxValueWidth && referenceWidth > 0f) {
+            valueSize = maxOf(10f * density, valueSize * (maxValueWidth / referenceWidth))
         }
-        val valueBaseline = cy + textPaint.textSize * 0.16f
+        smallPaint.textSize = unitSize
+        val unitWidth = smallPaint.measureText("L/h")
+        val maxUnitWidth = radius * 1.35f
+        if (unitWidth > maxUnitWidth && unitWidth > 0f) {
+            unitSize = maxOf(8f * density, unitSize * (maxUnitWidth / unitWidth))
+        }
+        textPaint.textSize = valueSize
+        val valueFm = textPaint.fontMetrics
+        val valueH = valueFm.descent - valueFm.ascent
+        smallPaint.textSize = unitSize
+        val unitFm = smallPaint.fontMetrics
+        val unitH = unitFm.descent - unitFm.ascent
+        val unitGap = maxOf(2f * density, unitSize * 0.30f)
+        val maxCentralH = radius * 1.45f
+        val naturalCentralH = valueH + unitGap + unitH
+        if (naturalCentralH > maxCentralH && naturalCentralH > 0f) {
+            val scale = (maxCentralH / naturalCentralH).coerceAtMost(1f)
+            valueSize = maxOf(10f * density, valueSize * scale)
+            unitSize = maxOf(8f * density, unitSize * scale)
+            textPaint.textSize = valueSize
+            smallPaint.textSize = unitSize
+        }
+        val finalValueFm = textPaint.fontMetrics
+        val finalUnitFm = smallPaint.fontMetrics
+        val finalValueH = finalValueFm.descent - finalValueFm.ascent
+        val finalUnitH = finalUnitFm.descent - finalUnitFm.ascent
+        val finalUnitGap = maxOf(2f * density, unitSize * 0.30f)
+        val totalH = finalValueH + finalUnitGap + finalUnitH
+        val contentCenterY = cy - radius * 0.02f
+        val minTop = cy - radius * 0.78f
+        val maxTop = cy + radius * 0.72f - totalH
+        val contentTop = (contentCenterY - totalH / 2f).coerceIn(minTop, maxOf(minTop, maxTop))
+        val valueBaseline = contentTop - finalValueFm.ascent
+        val unitTop = contentTop + finalValueH + finalUnitGap
+        val unitBaseline = unitTop - finalUnitFm.ascent
+
+        textPaint.color = if (state.fuel.available) palette.textPrimary else palette.textSecondary
+        textPaint.textSize = valueSize
         canvas.drawText(valueText, cx, valueBaseline, textPaint)
 
-        // Trend indicator to the right of the value.
+        // Trend indicator to the right of the value, clamped inside the gauge.
         if (state.trend != Trend.NONE && state.fuel.available) {
             val arrow = when (state.trend) {
                 Trend.RISING -> "▲"
                 Trend.FALLING -> "▼"
                 else -> "•"
             }
-            smallPaint.color = when (state.trend) {
-                Trend.RISING -> palette.warning
-                Trend.FALLING -> palette.ok
-                else -> palette.textSecondary
-            }
-            smallPaint.textSize = 18f * scaledDensity
+            val arrowSize = minOf(18f * scaledDensity, valueSize * 0.42f)
             smallPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            val halfValue = textPaint.measureText("88.88") / 2f
-            canvas.drawText(arrow, cx + min(halfValue, textPaint.measureText(valueText) / 2f) + 16f * density, valueBaseline - textPaint.textSize * 0.28f, smallPaint)
+            smallPaint.textSize = arrowSize
+            val arrowFm = smallPaint.fontMetrics
+            val arrowWidth = smallPaint.measureText(arrow)
+            val valueWidth = textPaint.measureText(valueText)
+            val desiredX = cx + valueWidth / 2f + 8f * density + arrowWidth / 2f
+            val maxX = cx + radius * 0.94f - arrowWidth / 2f
+            val arrowX = desiredX.coerceAtMost(maxX)
+            if (arrowX - arrowWidth / 2f >= cx + valueWidth / 2f + 2f * density) {
+                smallPaint.color = when (state.trend) {
+                    Trend.RISING -> palette.warning
+                    Trend.FALLING -> palette.ok
+                    else -> palette.textSecondary
+                }
+                val valueCenterY = valueBaseline + (finalValueFm.ascent + finalValueFm.descent) / 2f
+                val arrowBaseline = valueCenterY - (arrowFm.ascent + arrowFm.descent) / 2f
+                canvas.drawText(arrow, arrowX, arrowBaseline, smallPaint)
+            }
             smallPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
 
-        // Unit: 22sp.
+        // Unit: L/h.
         smallPaint.color = palette.textSecondary
-        smallPaint.textSize = 22f * scaledDensity
         smallPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        val unitBaseline = valueBaseline + 32f * density
+        smallPaint.textSize = unitSize
         canvas.drawText("L/h", cx, unitBaseline, smallPaint)
         smallPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
-        // Provenance pill inside the lower arc gap.
-        val provenance = DisplayFormat.provenanceLabel(state.fuel)
-        pillTextPaint.textSize = 11f * scaledDensity
-        val labelWidth = pillTextPaint.measureText(provenance)
-        val pillW = labelWidth + 26f * density
-        val pillH = 24f * density
-        val pillCy = cy + radius * 0.80f
+        // Provenance pill below the arc.
+        val arcBottom = cy + radius + stroke / 2f
+        val pillCy = arcBottom + pillGap + pillH / 2f
         val pillLeft = cx - pillW / 2f
         val pillTop = pillCy - pillH / 2f
         val pillColor = when (state.fuel.provenance) {
@@ -172,12 +249,11 @@ class FuelGaugeView @JvmOverloads constructor(
             FuelProvenance.ESTIMATED -> palette.warning
             FuelProvenance.UNAVAILABLE -> palette.textSecondary
         }
-        val pillFm = pillTextPaint.fontMetrics
-        val pillTextBaseline = pillCy - (pillFm.ascent + pillFm.descent) / 2f
-        canvas.drawText(provenance, cx, pillTextBaseline, pillTextPaint)
+        pillTextPaint.textSize = pillTextSize
+        val pillBaseline = pillCy - (pillFm.ascent + pillFm.descent) / 2f
+        canvas.drawText(provenance, cx, pillBaseline, pillTextPaint)
 
-        // Status lines below the arc.
-        smallPaint.textSize = 12f * scaledDensity
+        // Status lines below the pill, fitted horizontally to the view width.
         val line1: String
         val line2: String
         when {
@@ -198,16 +274,15 @@ class FuelGaugeView @JvmOverloads constructor(
                 line2 = "Status ${provenance.lowercase()} — no value is estimated without verified inputs"
             }
         }
+        smallPaint.textSize = statusSize
+        smallPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        val statusMaxWidth = w - 2f * padX
+        val statusTop = pillTop + pillH + statusGap
         smallPaint.color = palette.textSecondary
-        val statusMaxWidth = w - 32f * density
-        val fitted = fitText(line1, smallPaint, statusMaxWidth)
-        var line1Baseline = min(h - 26f * density, cy + radius + 34f * density)
-        val line2Baseline = min(h - 8f * density, line1Baseline + 18f * density)
-        // If the arc is near the bottom, overlay status inside available space carefully.
-        if (line1Baseline < cy + radius + 14f * density) line1Baseline = cy + radius + 14f * density
-        canvas.drawText(fitted, cx, line1Baseline, smallPaint)
+        canvas.drawText(fitText(line1, smallPaint, statusMaxWidth), cx, statusTop - statusFm.ascent, smallPaint)
         smallPaint.color = if (state.fuel.available) activeColor else palette.textSecondary
-        canvas.drawText(fitText(line2, smallPaint, statusMaxWidth), cx, line2Baseline, smallPaint)
+        val line2Top = statusTop + statusLineH + statusLineGap
+        canvas.drawText(fitText(line2, smallPaint, statusMaxWidth), cx, line2Top - statusFm.ascent, smallPaint)
     }
 
     private fun fitText(text: String, paint: Paint, maxWidth: Float): String {

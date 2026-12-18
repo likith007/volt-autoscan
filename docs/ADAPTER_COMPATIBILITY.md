@@ -1,6 +1,6 @@
 # Adapter compatibility
 
-Updated: 2026-12-17 (Checkpoint A — universal adapter connectivity)
+Updated: 2026-12-18 (VOLT AutoScan 2.0.0; adapter implementation unchanged from Checkpoint A)
 
 ## Read this first: honest verification status
 

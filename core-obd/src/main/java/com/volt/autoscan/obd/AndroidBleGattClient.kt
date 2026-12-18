@@ -42,6 +42,8 @@ class AndroidBleGattClient(
     private var pending: PendingOp? = null
     private var closingByUs = false
 
+    private fun isCurrent(g: BluetoothGatt): Boolean = synchronized(lock) { gatt === g && !closingByUs }
+
     private enum class OpType { CONNECT, DISCOVER, MTU, DESCRIPTOR_WRITE, CHARACTERISTIC_WRITE, CHARACTERISTIC_READ }
 
     private class PendingOp(
@@ -52,6 +54,8 @@ class AndroidBleGattClient(
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            // Ignore late callbacks from an old/closed GATT instance so they can never fail a new connect.
+            if (!isCurrent(g)) return
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 complete(OpType.CONNECT) { Result.success(Unit) }
                 return
@@ -69,8 +73,21 @@ class AndroidBleGattClient(
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (!isCurrent(g)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                val services = g.services.orEmpty().map { it.toModel() }
+                val services = try {
+                    g.services.orEmpty().map { it.toModel() }
+                } catch (e: SecurityException) {
+                    complete(OpType.DISCOVER) {
+                        Result.failure(BleGattException("Bluetooth permission denied while reading GATT services", ObdErrorType.PERMISSION_DENIED, cause = e))
+                    }
+                    return
+                } catch (e: Exception) {
+                    complete(OpType.DISCOVER) {
+                        Result.failure(BleGattException("Could not read GATT services: ${e.message ?: "unknown error"}", ObdErrorType.ADAPTER_INIT_FAILED, cause = e))
+                    }
+                    return
+                }
                 complete(OpType.DISCOVER) { Result.success(services) }
             } else {
                 complete(OpType.DISCOVER) {
@@ -86,6 +103,7 @@ class AndroidBleGattClient(
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            if (!isCurrent(g)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 complete(OpType.MTU) { Result.success(mtu) }
             } else {
@@ -102,6 +120,7 @@ class AndroidBleGattClient(
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (!isCurrent(g)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 complete(OpType.DESCRIPTOR_WRITE) { Result.success(Unit) }
             } else {
@@ -118,6 +137,7 @@ class AndroidBleGattClient(
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (!isCurrent(g)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 complete(OpType.CHARACTERISTIC_WRITE) { Result.success(Unit) }
             } else {
@@ -134,6 +154,7 @@ class AndroidBleGattClient(
         }
 
         override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (!isCurrent(g)) return
             handleCharacteristicRead(characteristic, status, characteristic.value ?: byteArrayOf())
         }
 
@@ -143,10 +164,12 @@ class AndroidBleGattClient(
             value: ByteArray,
             status: Int,
         ) {
+            if (!isCurrent(g)) return
             handleCharacteristicRead(characteristic, status, value)
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (!isCurrent(g)) return
             @Suppress("DEPRECATION")
             handleNotification(characteristic, characteristic.value ?: byteArrayOf())
         }
@@ -156,6 +179,7 @@ class AndroidBleGattClient(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
+            if (!isCurrent(g)) return
             handleNotification(characteristic, value)
         }
     }
@@ -226,6 +250,10 @@ class AndroidBleGattClient(
                 notifyListener = true
             }
         }
+        if (synchronized(lock) { gatt !== null } && !notifyListener) {
+            // A newer connection was established after this callback arrived; do not close it.
+            return
+        }
         runCatching { g.close() }
         if (notifyListener) listener?.onDisconnected(BleGattStatus.describe(status))
     }
@@ -264,7 +292,14 @@ class AndroidBleGattClient(
                 throw BleGattException("Android rejected the BLE ${type.name.lowercase()} request", ObdErrorType.CONNECTION_FAILED)
             }
             val result = withTimeoutOrNull(timeoutMs.coerceAtLeast(1).toLong()) { deferred.await() }
-                ?: throw BleGattException("BLE ${type.name.lowercase()} timed out after $timeoutMs ms", ObdErrorType.TIMEOUT)
+            if (result == null) {
+                // The timed-out operation may still be in flight in the Android BLE stack. Closing
+                // the GATT makes the client ignore any late callback instead of letting it complete
+                // a later operation of the same type.
+                synchronized(lock) { if (pending === op) pending = null }
+                disconnect()
+                throw BleGattException("BLE ${type.name.lowercase()} timed out after $timeoutMs ms", ObdErrorType.TIMEOUT)
+            }
             return result
         } finally {
             synchronized(lock) { if (pending === op) pending = null }
@@ -298,7 +333,19 @@ class AndroidBleGattClient(
                 clearPending(op)
                 throw BleGattException("Android returned no BluetoothGatt instance", ObdErrorType.CONNECTION_FAILED)
             }
-            synchronized(lock) { gatt = newGatt }
+            val stillWanted = synchronized(lock) {
+                if (pending === op && !closingByUs) {
+                    gatt = newGatt
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!stillWanted) {
+                runCatching { newGatt.disconnect() }
+                runCatching { newGatt.close() }
+                throw BleGattException("BLE connection was closed before it started", ObdErrorType.DISCONNECTED)
+            }
             try {
                 val completed = withTimeoutOrNull(timeoutMs.coerceAtLeast(1).toLong()) { deferred.await() }
                 if (completed == null) {

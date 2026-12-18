@@ -39,6 +39,7 @@ class ScanRadarView @JvmOverloads constructor(
     private var active = false
     private var angle = 0f
     private var animationsEnabled = Motion.animationsEnabled(context)
+    private var aggregatedVisible = true
 
     private val density = resources.displayMetrics.density
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -96,7 +97,10 @@ class ScanRadarView @JvmOverloads constructor(
 
     private val frame = object : Runnable {
         override fun run() {
-            if (!active || !isAttachedToWindow) return
+            if (!canAnimate()) {
+                removeCallbacks(this)
+                return
+            }
             if (!animationsEnabled) {
                 invalidate()
                 return
@@ -105,6 +109,15 @@ class ScanRadarView @JvmOverloads constructor(
             invalidate()
             postOnAnimation(this)
         }
+    }
+
+    private fun canAnimate(): Boolean =
+        active && animationsEnabled && isAttachedToWindow && isShown &&
+            windowVisibility == VISIBLE && visibility == VISIBLE && aggregatedVisible
+
+    private fun syncAnimation() {
+        removeCallbacks(frame)
+        if (canAnimate()) postOnAnimation(frame) else invalidate()
     }
 
     init {
@@ -122,7 +135,7 @@ class ScanRadarView @JvmOverloads constructor(
         if (active) {
             angle = 0f
             contentDescription = "VOLT AutoScan scanning vehicle ECU with OBD-II radar"
-            if (animationsEnabled && isAttachedToWindow) postOnAnimation(frame)
+            if (canAnimate()) postOnAnimation(frame)
         } else {
             contentDescription = "VOLT AutoScan OBD-II diagnostic radar mark"
         }
@@ -134,12 +147,8 @@ class ScanRadarView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         animationsEnabled = Motion.animationsEnabled(context)
-        if (active && animationsEnabled) {
-            removeCallbacks(frame)
-            postOnAnimation(frame)
-        } else {
-            invalidate()
-        }
+        aggregatedVisible = true
+        syncAnimation()
     }
 
     override fun onDetachedFromWindow() {
@@ -149,17 +158,19 @@ class ScanRadarView @JvmOverloads constructor(
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (visibility != VISIBLE) {
-            removeCallbacks(frame)
-        } else if (active && isAttachedToWindow) {
-            animationsEnabled = Motion.animationsEnabled(context)
-            if (animationsEnabled) {
-                removeCallbacks(frame)
-                postOnAnimation(frame)
-            } else {
-                invalidate()
-            }
-        }
+        if (visibility != VISIBLE) removeCallbacks(frame)
+        else syncAnimation()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncAnimation()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        aggregatedVisible = isVisible
+        if (!isVisible) removeCallbacks(frame) else syncAnimation()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

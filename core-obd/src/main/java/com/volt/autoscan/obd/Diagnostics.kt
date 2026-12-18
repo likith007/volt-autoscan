@@ -1,5 +1,7 @@
 package com.volt.autoscan.obd
 
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 
 object DiagnosticOperations {
@@ -10,11 +12,36 @@ object DiagnosticOperations {
     /**
      * Explicit user-triggered diagnostic scan: Mode 03 stored, Mode 07 pending, Mode 0A permanent.
      * Freeze frame (Mode 02) is read only when stored codes exist and the ECU offers frame data.
+     * The whole sequence is bounded by [budgetMs] so a slow/unresponsive adapter cannot hold the
+     * polling gate indefinitely.
      */
     suspend fun scan(
         client: Elm327Client,
         clock: () -> Long = { System.currentTimeMillis() },
         includeFreezeFrame: Boolean = true,
+        budgetMs: Long = 20_000L,
+    ): DtcScanResult {
+        return try {
+            withTimeout(budgetMs.coerceAtLeast(1L)) {
+                scanWithinBudget(client, clock, includeFreezeFrame)
+            }
+        } catch (e: TimeoutCancellationException) {
+            throw ObdException(
+                ObdError(
+                    ObdErrorType.TIMEOUT,
+                    "Diagnostic scan exceeded its ${budgetMs / 1000.0}s time budget; no partial scan was stored. Check adapter/ECU responsiveness and retry.",
+                    e,
+                    stage = ConnectionStage.ECU_RESPONDING,
+                    recovery = RecoveryHints.forError(ObdErrorType.TIMEOUT, ConnectionStage.ECU_RESPONDING),
+                )
+            )
+        }
+    }
+
+    private suspend fun scanWithinBudget(
+        client: Elm327Client,
+        clock: () -> Long,
+        includeFreezeFrame: Boolean,
     ): DtcScanResult {
         val warnings = mutableListOf<String>()
         val stored = queryMode(client, DtcMode.STORED, warnings)

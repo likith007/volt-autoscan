@@ -7,17 +7,19 @@ import com.volt.autoscan.data.HealthSnapshotEntity
 import com.volt.autoscan.data.MaintenanceItemEntity
 import com.volt.autoscan.data.RefuelEntity
 import com.volt.autoscan.data.TripEntity
+import com.volt.autoscan.data.VehicleEntity
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /**
  * Versioned, human-readable JSON backup codec. IDs are never trusted from a file; rows are re-keyed
- * on restore. Only schema version 1 exists today; newer versions are rejected with a clear message.
+ * on restore. Schema v1 backups remain readable (they merge into the active vehicle). Schema v2 adds
+ * vehicle profiles and vehicleId references so every vehicle's data round-trips in isolation.
  */
 object BackupCodec {
     const val FORMAT = "volt-autoscan-backup"
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
 
     fun encode(document: BackupDocument): String {
         val root = JSONObject()
@@ -27,6 +29,9 @@ object BackupCodec {
         root.put("appVersion", document.appVersion)
         root.put("vehicleLabel", document.vehicleLabel)
 
+        root.put("vehicles", JSONArray().apply {
+            document.vehicles.forEach { put(vehicleToJson(it)) }
+        })
         root.put("trips", JSONArray().apply {
             document.trips.forEach { put(tripToJson(it)) }
         })
@@ -75,16 +80,28 @@ object BackupCodec {
             val exportedAt = root.optLong("exportedAtMs", 0L)
             val appVersion = root.optString("appVersion", "")
             val vehicleLabel = root.optString("vehicleLabel", "")
-            val trips = root.optJSONArray("trips").objects().map { tripFromJson(it) }
-            val refuels = root.optJSONArray("refuels").objects().map { refuelFromJson(it) }
+            val vehicles = if (version >= 2) root.optJSONArray("vehicles").objects().map { vehicleFromJson(it) } else emptyList()
+            if (vehicles.isNotEmpty()) {
+                val ids = HashSet<Long>()
+                for (v in vehicles) {
+                    if (!ids.add(v.id)) throw BackupException("Backup contains duplicate vehicle id ${v.id}")
+                }
+            }
+            val defaultVehicleId = when {
+                version == 1 -> 1L
+                vehicles.isNotEmpty() -> vehicles.first().id
+                else -> 1L
+            }
+            val trips = root.optJSONArray("trips").objects().map { tripFromJson(it, version, defaultVehicleId) }
+            val refuels = root.optJSONArray("refuels").objects().map { refuelFromJson(it, version, defaultVehicleId) }
             val scans = root.optJSONArray("dtcScans").objects().map { wrapper ->
-                val scan = scanFromJson(wrapper.getJSONObject("scan"))
+                val scan = scanFromJson(wrapper.getJSONObject("scan"), version, defaultVehicleId)
                 val records = wrapper.optJSONArray("records").objects().map { recordFromJson(it) }
                 BackupScan(scan, records)
             }
-            val health = root.optJSONArray("healthSnapshots").objects().map { healthFromJson(it) }
-            val maintenance = root.optJSONArray("maintenance").objects().map { maintenanceFromJson(it) }
-            val alerts = root.optJSONArray("alertEvents").objects().map { alertFromJson(it) }
+            val health = root.optJSONArray("healthSnapshots").objects().map { healthFromJson(it, version, defaultVehicleId) }
+            val maintenance = root.optJSONArray("maintenance").objects().map { maintenanceFromJson(it, version, defaultVehicleId) }
+            val alerts = root.optJSONArray("alertEvents").objects().map { alertFromJson(it, version, defaultVehicleId) }
             val settings = LinkedHashMap<String, String>()
             root.optJSONObject("settings")?.let { obj ->
                 val keys = obj.keys()
@@ -93,11 +110,13 @@ object BackupCodec {
                     if (!obj.isNull(key)) settings[key] = obj.getString(key)
                 }
             }
-            return BackupDocument(
+            val document = BackupDocument(
                 schemaVersion = version, exportedAtMs = exportedAt, appVersion = appVersion, vehicleLabel = vehicleLabel,
                 trips = trips, refuels = refuels, scans = scans, healthSnapshots = health,
-                maintenance = maintenance, alertEvents = alerts, settings = settings,
+                maintenance = maintenance, alertEvents = alerts, settings = settings, vehicles = vehicles,
             )
+            validateVehicleReferences(document)
+            return document
         } catch (e: BackupException) {
             throw e
         } catch (e: JSONException) {
@@ -105,6 +124,29 @@ object BackupCodec {
         } catch (e: IllegalArgumentException) {
             throw BackupException("Backup contains an invalid value: ${e.message ?: "invalid field"}", e)
         }
+    }
+
+    private fun validateVehicleReferences(document: BackupDocument) {
+        if (document.vehicles.isEmpty()) {
+            // Legacy v1 files (or empty documents) use the implicit single-vehicle id 1.
+            val ids = document.scopedVehicleIds()
+            if (ids.any { it != 1L }) {
+                throw BackupException("Backup references an unknown vehicle id ${ids.first { it != 1L }}")
+            }
+            return
+        }
+        val valid = document.vehicles.mapTo(HashSet()) { it.id }
+        val bad = document.scopedVehicleIds().firstOrNull { it !in valid }
+        if (bad != null) throw BackupException("Backup row references vehicle id $bad that is not listed in the vehicles array")
+    }
+
+    private fun BackupDocument.scopedVehicleIds(): List<Long> = buildList {
+        addAll(trips.map { it.vehicleId })
+        addAll(refuels.map { it.vehicleId })
+        addAll(scans.map { it.scan.vehicleId })
+        addAll(healthSnapshots.map { it.vehicleId })
+        addAll(maintenance.map { it.vehicleId })
+        addAll(alertEvents.map { it.vehicleId })
     }
 
     // ---- Encoding -------------------------------------------------------------------------
@@ -116,8 +158,19 @@ object BackupCodec {
         put(key, value ?: JSONObject.NULL)
     }
 
+    private fun vehicleToJson(v: VehicleEntity): JSONObject = JSONObject().apply {
+        put("id", v.id); put("name", v.name); put("profileId", v.profileId)
+        put("displacementCc", v.displacementCc); put("cylinders", v.cylinders); put("fuelBlend", v.fuelBlend)
+        put("volumetricEfficiency", v.volumetricEfficiency); put("calibrationFactor", v.calibrationFactor)
+        put("fuelPricePerLitre", v.fuelPricePerLitre); put("currencySymbol", v.currencySymbol)
+        put("gaugeMaxLph", v.gaugeMaxLph); put("coolantWarnC", v.coolantWarnC)
+        put("coolantCriticalC", v.coolantCriticalC); put("voltageLowV", v.voltageLowV)
+        put("voltageHighV", v.voltageHighV); put("rpmHigh", v.rpmHigh)
+        put("createdAtMs", v.createdAtMs); put("updatedAtMs", v.updatedAtMs)
+    }
+
     private fun tripToJson(t: TripEntity): JSONObject = JSONObject().apply {
-        put("id", t.id)
+        put("id", t.id); put("vehicleId", t.vehicleId)
         put("startedAtMs", t.startedAtMs); put("endedAtMs", t.endedAtMs)
         put("durationSec", t.durationSec); put("drivingSec", t.drivingSec); put("idleSec", t.idleSec)
         put("unclassifiedSec", t.unclassifiedSec); put("distanceKm", t.distanceKm)
@@ -131,14 +184,14 @@ object BackupCodec {
     }
 
     private fun refuelToJson(r: RefuelEntity): JSONObject = JSONObject().apply {
-        put("id", r.id); put("timestampMs", r.timestampMs); put("litres", r.litres)
+        put("id", r.id); put("vehicleId", r.vehicleId); put("timestampMs", r.timestampMs); put("litres", r.litres)
         put("pricePerLitre", r.pricePerLitre); put("totalCost", r.totalCost)
         putNullable("odometerKm", r.odometerKm); putNullable("station", r.station); putNullable("notes", r.notes)
         put("fullTank", r.fullTank); put("createdAtMs", r.createdAtMs)
     }
 
     private fun scanToJson(s: DtcScanEntity): JSONObject = JSONObject().apply {
-        put("id", s.id); put("timestampMs", s.timestampMs)
+        put("id", s.id); put("vehicleId", s.vehicleId); put("timestampMs", s.timestampMs)
         put("storedCount", s.storedCount); put("pendingCount", s.pendingCount); put("permanentCount", s.permanentCount)
         put("freezeFrameAvailable", s.freezeFrameAvailable); put("warnings", s.warnings); put("clearEvent", s.clearEvent)
     }
@@ -151,20 +204,20 @@ object BackupCodec {
     }
 
     private fun healthToJson(h: HealthSnapshotEntity): JSONObject = JSONObject().apply {
-        put("id", h.id); put("timestampMs", h.timestampMs); put("overall", h.overall); put("confidence", h.confidence)
-        put("confidencePercent", h.confidencePercent); put("criticalCount", h.criticalCount)
+        put("id", h.id); put("vehicleId", h.vehicleId); put("timestampMs", h.timestampMs); put("overall", h.overall)
+        put("confidence", h.confidence); put("confidencePercent", h.confidencePercent); put("criticalCount", h.criticalCount)
         put("summary", h.summary); put("categoriesJson", h.categoriesJson); put("criticalJson", h.criticalJson)
     }
 
     private fun maintenanceToJson(m: MaintenanceItemEntity): JSONObject = JSONObject().apply {
-        put("id", m.id); put("title", m.title); put("detail", m.detail)
+        put("id", m.id); put("vehicleId", m.vehicleId); put("title", m.title); put("detail", m.detail)
         putNullable("dueAtMs", m.dueAtMs); putNullable("dueOdometerKm", m.dueOdometerKm)
         put("completed", m.completed); putNullable("completedAtMs", m.completedAtMs); put("createdAtMs", m.createdAtMs)
     }
 
     private fun alertToJson(a: AlertEventEntity): JSONObject = JSONObject().apply {
-        put("id", a.id); put("timestampMs", a.timestampMs); put("key", a.key); put("title", a.title)
-        put("message", a.message); put("severity", a.severity); put("acknowledged", a.acknowledged)
+        put("id", a.id); put("vehicleId", a.vehicleId); put("timestampMs", a.timestampMs); put("key", a.key)
+        put("title", a.title); put("message", a.message); put("severity", a.severity); put("acknowledged", a.acknowledged)
     }
 
     // ---- Decoding -------------------------------------------------------------------------
@@ -213,13 +266,63 @@ object BackupCodec {
     private fun JSONObject.optNullableLong(key: String): Long? =
         if (!has(key) || isNull(key)) null else getLong(key)
 
-    private fun JSONObject.optNullableInt(key: String): Int? =
-        if (!has(key) || isNull(key)) null else getInt(key)
-
     private fun JSONObject.optBool(key: String, default: Boolean): Boolean =
         if (!has(key) || isNull(key)) default else getBoolean(key)
 
-    private fun tripFromJson(o: JSONObject): TripEntity = TripEntity(
+    private fun JSONObject.reqVehicleId(version: Int, fallback: Long): Long {
+        if (has("vehicleId") && !isNull("vehicleId")) {
+            val id = getLong("vehicleId")
+            if (id <= 0L) throw BackupException("Backup contains an invalid vehicleId $id")
+            return id
+        }
+        if (version >= 2) return fallback
+        return 1L
+    }
+
+    private fun vehicleFromJson(o: JSONObject): VehicleEntity {
+        val id = o.reqLong("id")
+        if (id <= 0L) throw BackupException("Backup contains a vehicle with invalid id $id")
+        val name = o.reqString("name").trim()
+        if (name.isEmpty()) throw BackupException("Backup contains a vehicle with an empty name")
+        val blend = o.optString("fuelBlend", "E10")
+        if (blend !in setOf("E0", "E10", "E20")) throw BackupException("Backup contains an unsupported fuel blend '$blend'")
+        val v = VehicleEntity(
+            id = id,
+            name = name.take(80),
+            profileId = o.optString("profileId", "hyundai-i20-pb-2011-1.2-kappa-mpi").take(120),
+            displacementCc = o.reqDouble("displacementCc"),
+            cylinders = o.reqInt("cylinders"),
+            fuelBlend = blend,
+            volumetricEfficiency = o.reqDouble("volumetricEfficiency"),
+            calibrationFactor = o.reqDouble("calibrationFactor"),
+            fuelPricePerLitre = o.reqDouble("fuelPricePerLitre"),
+            currencySymbol = o.optString("currencySymbol", "₹").take(4).ifBlank { "₹" },
+            gaugeMaxLph = o.optFiniteDouble("gaugeMaxLph") ?: 30.0,
+            coolantWarnC = o.optFiniteDouble("coolantWarnC") ?: 100.0,
+            coolantCriticalC = o.optFiniteDouble("coolantCriticalC") ?: 115.0,
+            voltageLowV = o.optFiniteDouble("voltageLowV") ?: 12.2,
+            voltageHighV = o.optFiniteDouble("voltageHighV") ?: 15.2,
+            rpmHigh = o.optFiniteDouble("rpmHigh") ?: 5500.0,
+            createdAtMs = o.optLong("createdAtMs", 0L).coerceAtLeast(0L),
+            updatedAtMs = o.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+        )
+        if (v.displacementCc !in 50.0..10_000.0) throw BackupException("Backup contains a vehicle with invalid displacement")
+        if (v.cylinders !in 1..16) throw BackupException("Backup contains a vehicle with invalid cylinder count")
+        if (v.volumetricEfficiency !in 0.40..1.20) throw BackupException("Backup contains a vehicle with invalid volumetric efficiency")
+        if (v.calibrationFactor !in 0.50..1.50) throw BackupException("Backup contains a vehicle with invalid calibration factor")
+        if (v.fuelPricePerLitre !in 0.0..1000.0) throw BackupException("Backup contains a vehicle with invalid fuel price")
+        if (v.gaugeMaxLph !in 5.0..100.0) throw BackupException("Backup contains a vehicle with invalid gauge maximum")
+        if (v.coolantWarnC !in 60.0..130.0 || v.coolantCriticalC !in 70.0..150.0 || v.coolantCriticalC <= v.coolantWarnC) {
+            throw BackupException("Backup contains a vehicle with invalid coolant thresholds")
+        }
+        if (v.voltageLowV !in 5.0..20.0 || v.voltageHighV !in 5.0..20.0 || v.voltageHighV <= v.voltageLowV) {
+            throw BackupException("Backup contains a vehicle with invalid voltage thresholds")
+        }
+        if (v.rpmHigh !in 1000.0..12_000.0) throw BackupException("Backup contains a vehicle with invalid RPM threshold")
+        return v
+    }
+
+    private fun tripFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): TripEntity = TripEntity(
         id = 0,
         startedAtMs = o.reqLong("startedAtMs"), endedAtMs = o.reqLong("endedAtMs"),
         durationSec = o.reqDouble("durationSec"), drivingSec = o.reqDouble("drivingSec"), idleSec = o.reqDouble("idleSec"),
@@ -232,26 +335,30 @@ object BackupCodec {
         confidence = o.reqString("confidence"), fuelValidFraction = o.reqDouble("fuelValidFraction"),
         dataQualityNote = o.reqString("dataQualityNote"), createdAtMs = o.reqLong("createdAtMs"),
         includedInTotals = o.optBool("includedInTotals", true),
+        vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     ).also {
         if (it.startedAtMs < 0 || it.endedAtMs < it.startedAtMs) throw BackupException("Backup contains a trip with invalid timestamps")
         if (it.distanceKm < 0 || it.fuelUsedL < 0 || it.durationSec < 0) throw BackupException("Backup contains a trip with negative totals")
     }
 
-    private fun refuelFromJson(o: JSONObject): RefuelEntity = RefuelEntity(
+    private fun refuelFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): RefuelEntity = RefuelEntity(
         id = 0, timestampMs = o.reqLong("timestampMs"), litres = o.reqDouble("litres"),
         pricePerLitre = o.reqDouble("pricePerLitre"), totalCost = o.reqDouble("totalCost"),
         odometerKm = o.optFiniteDouble("odometerKm"), station = o.optNullableString("station"),
-        notes = o.optNullableString("notes"), fullTank = o.optBool("fullTank", true), createdAtMs = o.optNullableLong("createdAtMs") ?: o.reqLong("timestampMs"),
+        notes = o.optNullableString("notes"), fullTank = o.optBool("fullTank", true),
+        createdAtMs = o.optNullableLong("createdAtMs") ?: o.reqLong("timestampMs"),
+        vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     ).also {
         if (it.litres <= 0.0 || it.litres > 500.0) throw BackupException("Backup contains a refuel with invalid litres")
         if (it.pricePerLitre < 0.0 || it.totalCost < 0.0) throw BackupException("Backup contains a refuel with negative price")
     }
 
-    private fun scanFromJson(o: JSONObject): DtcScanEntity = DtcScanEntity(
+    private fun scanFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): DtcScanEntity = DtcScanEntity(
         id = 0, timestampMs = o.reqLong("timestampMs"), storedCount = o.reqInt("storedCount"),
         pendingCount = o.reqInt("pendingCount"), permanentCount = o.reqInt("permanentCount"),
         freezeFrameAvailable = o.optBool("freezeFrameAvailable", false), warnings = o.optString("warnings", ""),
         clearEvent = o.optBool("clearEvent", false),
+        vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     )
 
     private fun recordFromJson(o: JSONObject): DtcRecordEntity = DtcRecordEntity(
@@ -261,22 +368,25 @@ object BackupCodec {
         nextChecks = o.optString("nextChecks", ""), freezeFrame = o.optNullableString("freezeFrame"),
     )
 
-    private fun healthFromJson(o: JSONObject): HealthSnapshotEntity = HealthSnapshotEntity(
+    private fun healthFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): HealthSnapshotEntity = HealthSnapshotEntity(
         id = 0, timestampMs = o.reqLong("timestampMs"), overall = o.reqInt("overall"), confidence = o.reqString("confidence"),
         confidencePercent = o.reqInt("confidencePercent"), criticalCount = o.reqInt("criticalCount"),
         summary = o.optString("summary", ""), categoriesJson = o.optString("categoriesJson", "[]"),
         criticalJson = o.optString("criticalJson", "[]"),
+        vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     )
 
-    private fun maintenanceFromJson(o: JSONObject): MaintenanceItemEntity = MaintenanceItemEntity(
+    private fun maintenanceFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): MaintenanceItemEntity = MaintenanceItemEntity(
         id = 0, title = o.reqString("title"), detail = o.optString("detail", ""),
         dueAtMs = o.optNullableLong("dueAtMs"), dueOdometerKm = o.optFiniteDouble("dueOdometerKm"),
         completed = o.optBool("completed", false), completedAtMs = o.optNullableLong("completedAtMs"),
         createdAtMs = o.optNullableLong("createdAtMs") ?: 0L,
+        vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     )
 
-    private fun alertFromJson(o: JSONObject): AlertEventEntity = AlertEventEntity(
+    private fun alertFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): AlertEventEntity = AlertEventEntity(
         id = 0, timestampMs = o.reqLong("timestampMs"), key = o.reqString("key"), title = o.reqString("title"),
         message = o.reqString("message"), severity = o.reqString("severity"), acknowledged = o.optBool("acknowledged", false),
+        vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     )
 }

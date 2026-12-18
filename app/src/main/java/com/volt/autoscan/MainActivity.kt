@@ -19,7 +19,9 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -35,8 +37,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.volt.autoscan.data.backup.BackupCodec
 import com.volt.autoscan.data.backup.BackupDocument
 import com.volt.autoscan.data.backup.BackupException
-import com.volt.autoscan.data.backup.BackupScan
+import com.volt.autoscan.data.backup.BackupTextReader
 import com.volt.autoscan.data.backup.EncryptedBackup
+import com.volt.autoscan.applyToVehicle
 import com.volt.autoscan.data.report.CsvExporter
 import com.volt.autoscan.data.report.ReportBuilder
 import com.volt.autoscan.data.report.ReportFormat
@@ -55,6 +58,7 @@ import com.volt.autoscan.telemetry.ActiveAlert
 import com.volt.autoscan.telemetry.DisplayFormat
 import com.volt.autoscan.telemetry.FuelUiState
 import com.volt.autoscan.telemetry.ScanUiState
+import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
 import com.volt.autoscan.ui.DialogAction
 import com.volt.autoscan.ui.DialogHost
@@ -69,8 +73,10 @@ import com.volt.autoscan.ui.HistoryFragment
 import com.volt.autoscan.ui.dp
 import com.volt.autoscan.ui.dpInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -102,22 +108,44 @@ class MainActivity : AppCompatActivity() {
     private var scanState: ScanUiState = ScanUiState()
     private var alertCount: Int = 0
     private var quickOpen: Boolean = false
+    // The password itself is never persisted: a recreated Activity fails closed instead of
+    // downgrading an encrypted backup request to plaintext.
     private var pendingBackupPassword: String? = null
+    private var backupPickerPending: Boolean = false
+    private var encryptedBackupRequested: Boolean = false
 
     private val slots = LinkedHashMap<String, RailSlotView>()
     private var pendingPermissionAction: ((Boolean) -> Unit)? = null
+    private var pendingPermissionPurpose: String? = null
     private var connectionTab: TransportKind = TransportKind.BLUETOOTH_CLASSIC
     private var selectedBleProfileId: String = BleProfileRegistry.AUTO_PROFILE_ID
     private var bleScanList: LinearLayout? = null
 
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+    private val permissionLauncher = registerForActivityResult(RequestMultiplePermissions()) { result ->
+        // An empty map means the request was interrupted/cancelled, never "all granted".
+        val granted = result.isNotEmpty() && result.values.all { it }
         val action = pendingPermissionAction
+        val purpose = pendingPermissionPurpose
         pendingPermissionAction = null
-        action?.invoke(result.values.all { it })
+        pendingPermissionPurpose = null
+        if (action != null) action(granted)
+        else if (purpose != null) resumePermissionPurpose(purpose, granted)
     }
 
     private val createBackupLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) writeBackupToUri(uri) else pendingBackupPassword = null
+        val password = pendingBackupPassword
+        val encryptedRequested = encryptedBackupRequested
+        pendingBackupPassword = null
+        backupPickerPending = false
+        encryptedBackupRequested = false
+        when {
+            uri == null -> Unit
+            encryptedRequested && password == null -> showMessage(
+                "Backup not written",
+                "The app was recreated while the document picker was open, so the backup password is no longer in memory. To keep this backup encrypted, nothing was written. Start the encrypted backup again.",
+            )
+            else -> writeBackupToUri(uri, if (encryptedRequested) password else null)
+        }
     }
 
     private val openBackupLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -135,6 +163,23 @@ class MainActivity : AppCompatActivity() {
         selectedTab = savedInstanceState?.getString(KEY_TAB)?.let { name ->
             Tab.entries.firstOrNull { it.name == name }
         } ?: Tab.DRIVE
+        if (savedInstanceState != null) {
+            pendingPermissionPurpose = savedInstanceState.getString(KEY_PERMISSION_PURPOSE)
+            backupPickerPending = savedInstanceState.getBoolean(KEY_BACKUP_PENDING, false)
+            encryptedBackupRequested = savedInstanceState.getBoolean(KEY_BACKUP_ENCRYPTED, false)
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (binding.drawerLayout.isDrawerOpen(GravityCompat.END)) {
+                    closeQuickDrawer()
+                } else if (selectedTab != Tab.DRIVE) {
+                    selectTab(Tab.DRIVE)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         setupRails()
         binding.drawerLayout.setScrimColor(0x88000000.toInt())
@@ -212,7 +257,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        graph.ble.stopScan()
+        // Stop a scan only when this Activity owns the active BLE scan dialog; otherwise a
+        // background Activity recreation must not cancel a scan started elsewhere.
+        if (bleScanList != null) {
+            graph.ble.stopScan()
+            bleScanList = null
+        }
         super.onDestroy()
     }
 
@@ -253,6 +303,9 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_TAB, selectedTab.name)
+        outState.putString(KEY_PERMISSION_PURPOSE, pendingPermissionPurpose)
+        outState.putBoolean(KEY_BACKUP_PENDING, backupPickerPending)
+        outState.putBoolean(KEY_BACKUP_ENCRYPTED, encryptedBackupRequested)
     }
 
     private fun handleOpenIntent(intent: Intent?) {
@@ -324,7 +377,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun selectTab(tab: Tab) {
-        if (selectedTab == tab && supportFragmentManager.findFragmentById(R.id.fragment_container) != null) {
+        if (selectedTab == tab && supportFragmentManager.findFragmentByTag(tab.name) != null) {
             renderRail()
             return
         }
@@ -334,16 +387,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showFragment(tab: Tab) {
-        val fragment = when (tab) {
+        val fm = supportFragmentManager
+        val existing = fm.findFragmentByTag(tab.name)
+        val fragment = existing ?: when (tab) {
             Tab.DRIVE -> DashboardFragment()
             Tab.ENGINE -> EngineFragment()
             Tab.ADVANCED -> AdvancedFragment()
             Tab.HISTORY -> HistoryFragment()
         }
-        supportFragmentManager.beginTransaction()
-            .setReorderingAllowed(true)
-            .replace(R.id.fragment_container, fragment, tab.name)
-            .commit()
+        if (fm.isStateSaved) {
+            // A tab tap raced onSaveInstanceState; onResume/restore will reconcile the selection.
+            return
+        }
+        val tx = fm.beginTransaction().setReorderingAllowed(true)
+        for (other in Tab.entries) {
+            if (other == tab) continue
+            val f = fm.findFragmentByTag(other.name)
+            if (f != null && !f.isHidden) tx.hide(f)
+        }
+        if (fragment.isAdded) tx.show(fragment) else tx.add(R.id.fragment_container, fragment, tab.name)
+        tx.commit()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -366,6 +429,7 @@ class MainActivity : AppCompatActivity() {
         binding.quickActions.removeAllViews()
         val actions: List<Pair<String, () -> Unit>> = listOf(
             "Refuel" to { openRefuel() },
+            "Garage / vehicles" to { openGarage() },
             "Notifications" to { openNotifications() },
             "Vehicle Health" to { openVehicleHealth() },
             "Connection" to { showConnectionDialog() },
@@ -405,6 +469,11 @@ class MainActivity : AppCompatActivity() {
         Dialogs.showNotifications(this, graph, palette, host) { requestNotificationPermission() }
     }
 
+    fun openGarage() {
+        closeQuickDrawer()
+        Dialogs.showGarage(this, graph, palette, host)
+    }
+
     fun openVehicleHealth() {
         closeQuickDrawer()
         Dialogs.showVehicleHealth(this, graph, palette, host)
@@ -427,7 +496,7 @@ class MainActivity : AppCompatActivity() {
 
     fun openAbout() {
         closeQuickDrawer()
-        Dialogs.showAbout(this, palette, host)
+        Dialogs.showAbout(this, graph, palette, host)
     }
 
     fun showMessage(title: String, message: String, actions: List<DialogAction>? = null) {
@@ -449,60 +518,167 @@ class MainActivity : AppCompatActivity() {
 
     private fun showModeDialog() {
         val p = palette
-        var dialogRef: AlertDialog? = null
+        val modeButtons = LinkedHashMap<ThemeMode, Button>()
+        val railButtons = LinkedHashMap<RailSide, Button>()
+        fun refresh() {
+            val pNow = palette
+            for ((mode, button) in modeButtons) {
+                val current = graph.themeController.mode == mode
+                button.text = (if (current) "✓ " else "") + mode.label
+                button.background = Ui.buttonBackground(this, pNow, current)
+                button.setTextColor(if (current) pNow.onAccent else pNow.accent)
+                button.contentDescription = if (current) "${mode.label} display mode, selected" else "${mode.label} display mode"
+            }
+            val currentRail = graph.settingsStore.settings.value.railSide
+            for ((side, button) in railButtons) {
+                val current = currentRail == side
+                button.text = (if (current) "✓ " else "") + side.label
+                button.background = Ui.buttonBackground(this, pNow, current)
+                button.setTextColor(if (current) pNow.onAccent else pNow.accent)
+                button.contentDescription = if (current) "Navigation rail ${side.label}, selected" else "Navigation rail ${side.label}"
+            }
+        }
         val content: (LinearLayout) -> Unit = { c ->
             c.addView(Ui.body(this, p, "Display modes are always switchable, even while driving. STEALTH blends colours to about 35% emphasis against the night background and automatically wakes to the full NIGHT palette for about 15 seconds on Warning or Critical alerts (and stays awake while the alert persists).", 12f, p.textSecondary))
             for (mode in ThemeMode.entries) {
-                val current = graph.themeController.mode == mode
                 val desc = when (mode) {
                     ThemeMode.NIGHT -> "Deep night background #0A0D12, surface #131820, light text #DCE4EE."
                     ThemeMode.DAY -> "Light background #EEF2F6, white surfaces, dark text #0F172A."
                     ThemeMode.STEALTH -> "Low-emphasis night display with automatic alert wake."
                 }
-                c.addView(Ui.wideButton(this, p, (if (current) "✓ " else "") + mode.label, primary = current) {
+                val button = Ui.wideButton(this, p, mode.label, primary = graph.themeController.mode == mode) {
                     graph.themeController.setMode(mode)
-                    dialogRef?.dismiss()
+                    refresh()
                     Toast.makeText(applicationContext, "Display mode: ${mode.label}", Toast.LENGTH_SHORT).show()
-                })
+                }
+                modeButtons[mode] = button
+                c.addView(button)
                 c.addView(Ui.body(this, p, desc, 11f, p.textSecondary))
             }
             c.addView(Ui.sectionTitle(this, p, "Navigation rail"))
             c.addView(Ui.body(this, p, "Right rail is the default for right-hand-drive vehicles such as the K2501 head unit; switch to left if preferred.", 12f, p.textSecondary))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (side in RailSide.entries) {
-                val current = graph.settingsStore.settings.value.railSide == side
-                row.addView(Ui.button(this, p, (if (current) "✓ " else "") + side.label, primary = current) {
+                val button = Ui.button(this, p, side.label, primary = graph.settingsStore.settings.value.railSide == side) {
                     graph.settingsStore.setRailSide(side)
                     attachRailIfNeeded()
                     renderRail()
+                    refresh()
                     Toast.makeText(applicationContext, "Rail: ${side.label}", Toast.LENGTH_SHORT).show()
-                })
+                }
+                railButtons[side] = button
+                row.addView(button)
             }
             c.addView(row)
+            refresh()
         }
-        dialogRef = host.show(p, "Mode & rail", actions = listOf(DialogAction("Close")), build = content)
+        host.show(p, "Mode & rail", actions = listOf(DialogAction("Close")), build = content)
     }
 
     // ---------------------------------------------------------------------------------------
     // Permissions
     // ---------------------------------------------------------------------------------------
-    private fun requestPermissions(perms: Array<String>, onResult: (Boolean) -> Unit) {
+    private fun requestPermissions(perms: Array<String>, purpose: String? = null, onResult: (Boolean) -> Unit) {
         val missing = BluetoothPermissions.missing(this, perms)
         if (missing.isEmpty()) {
             onResult(true)
             return
         }
-        if (pendingPermissionAction != null) {
+        if (pendingPermissionAction != null || pendingPermissionPurpose != null) {
             onResult(false)
             return
         }
         pendingPermissionAction = onResult
-        permissionLauncher.launch(missing)
+        pendingPermissionPurpose = purpose
+        try {
+            permissionLauncher.launch(missing)
+        } catch (e: Exception) {
+            pendingPermissionAction = null
+            pendingPermissionPurpose = null
+            onResult(false)
+        }
     }
 
     private fun requestNotificationPermission() {
-        requestPermissions(BluetoothPermissions.notificationPermissions()) { granted ->
+        requestPermissions(BluetoothPermissions.notificationPermissions(), "notification") { granted ->
             Toast.makeText(applicationContext, if (granted) "Notifications allowed" else "Notifications remain off — alerts still appear inside the app", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun encodeTarget(target: AdapterTarget): String = JSONObject().apply {
+        when (target) {
+            is AdapterTarget.BluetoothClassic -> {
+                put("kind", "classic"); put("address", target.address); put("name", target.name)
+            }
+            is AdapterTarget.Ble -> {
+                put("kind", "ble"); put("address", target.address); put("name", target.name); put("profileId", target.profileId)
+            }
+            is AdapterTarget.WifiTcp -> {
+                put("kind", "wifi"); put("host", target.host); put("port", target.port); put("timeoutMs", target.connectTimeoutMs)
+            }
+            is AdapterTarget.UsbSerial -> {
+                put("kind", "usb"); put("deviceName", target.deviceName); put("vendorId", target.vendorId)
+                put("productId", target.productId); put("chipset", target.chipset.name); put("baudRate", target.baudRate)
+            }
+        }
+    }.toString()
+
+    private fun decodeTarget(raw: String): AdapterTarget? = try {
+        val o = JSONObject(raw)
+        when (o.getString("kind")) {
+            "classic" -> AdapterTarget.BluetoothClassic(o.getString("address"), o.getString("name"))
+            "ble" -> AdapterTarget.Ble(o.getString("address"), o.getString("name"), o.optString("profileId", BleProfileRegistry.AUTO_PROFILE_ID))
+            "wifi" -> AdapterTarget.WifiTcp(o.getString("host"), o.getInt("port"), o.getInt("timeoutMs"))
+            "usb" -> AdapterTarget.UsbSerial(
+                o.getString("deviceName"), o.getInt("vendorId"), o.getInt("productId"),
+                UsbSerialChipsetId.entries.firstOrNull { it.name == o.getString("chipset") }
+                    ?: throw IllegalArgumentException("unknown chipset"),
+                o.getInt("baudRate"),
+            )
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Rebuilds a permission continuation after Activity recreation instead of dropping it. */
+    private fun resumePermissionPurpose(purpose: String, granted: Boolean) {
+        when {
+            purpose.startsWith("connect:") -> {
+                val target = decodeTarget(purpose.removePrefix("connect:"))
+                if (target == null || !granted) showPermissionDenied("Connecting to the selected adapter")
+                else connectTargetWithPermissions(target)
+            }
+            purpose.startsWith("connect_notify:") -> {
+                val target = decodeTarget(purpose.removePrefix("connect_notify:"))
+                if (target != null) finalizeConnect(target)
+            }
+            purpose == "reopen_connection" -> showConnectionDialog()
+            purpose == "ble_scan" -> if (granted) showBleScanDialog() else showPermissionDenied("Scanning for BLE adapters")
+            purpose == "notification" -> Toast.makeText(
+                applicationContext,
+                if (granted) "Notifications allowed" else "Notifications remain off — alerts still appear inside the app",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    private fun finalizeConnect(target: AdapterTarget) {
+        val started = graph.connectAdapter(target)
+        if (!started) {
+            when (target) {
+                is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> showPermissionDenied("Connecting to the selected adapter")
+                is AdapterTarget.WifiTcp -> showMessage(
+                    "Wi-Fi adapter not ready",
+                    "Check that the local IP address/port are valid and this device is connected to the adapter's Wi-Fi network, then retry. Only TCP is supported; UDP is not implemented.",
+                )
+                is AdapterTarget.UsbSerial -> showMessage(
+                    "USB adapter not ready",
+                    "The USB adapter is detached, unsupported or USB permission was not granted. Reconnect the OTG adapter and allow the Android USB permission dialog, then retry.",
+                )
+            }
+        } else {
+            Toast.makeText(applicationContext, "Connecting to ${target.displayName}… monitoring runs in a foreground service while connected.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -538,29 +714,14 @@ class MainActivity : AppCompatActivity() {
             is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> BluetoothPermissions.connectPermissions()
             is AdapterTarget.WifiTcp, is AdapterTarget.UsbSerial -> emptyArray()
         }
-        requestPermissions(needed) { granted ->
+        requestPermissions(needed, "connect:" + encodeTarget(target)) { granted ->
             if (!granted) {
                 showPermissionDenied("Connecting to the selected adapter")
                 return@requestPermissions
             }
             // POST_NOTIFICATIONS is optional: requested so monitoring/alert notifications are visible, never blocking connection.
-            requestPermissions(BluetoothPermissions.notificationPermissions()) { _ ->
-                val started = graph.connectAdapter(target)
-                if (!started) {
-                    when (target) {
-                        is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> showPermissionDenied("Connecting to the selected adapter")
-                        is AdapterTarget.WifiTcp -> showMessage(
-                            "Wi-Fi adapter not ready",
-                            "Check that the local IP address/port are valid and this device is connected to the adapter's Wi-Fi network, then retry. Only TCP is supported; UDP is not implemented.",
-                        )
-                        is AdapterTarget.UsbSerial -> showMessage(
-                            "USB adapter not ready",
-                            "The USB adapter is detached, unsupported or USB permission was not granted. Reconnect the OTG adapter and allow the Android USB permission dialog, then retry.",
-                        )
-                    }
-                } else {
-                    Toast.makeText(applicationContext, "Connecting to ${target.displayName}… monitoring runs in a foreground service while connected.", Toast.LENGTH_LONG).show()
-                }
+            requestPermissions(BluetoothPermissions.notificationPermissions(), "connect_notify:" + encodeTarget(target)) { _ ->
+                finalizeConnect(target)
             }
         }
     }
@@ -609,7 +770,7 @@ class MainActivity : AppCompatActivity() {
                 if (state.target is AdapterTarget.WifiTcp) "\nNo vehicle/ECU data was read." else "\nNo vehicle data is read from a failed session."
     }
 
-    private fun addTransportTabRow(parent: LinearLayout, p: com.volt.autoscan.theme.VoltPalette, dialogRef: AlertDialog?) {
+    private fun addTransportTabRow(parent: LinearLayout, p: com.volt.autoscan.theme.VoltPalette, onSelect: () -> Unit) {
         val rows = listOf(
             listOf(TransportKind.BLUETOOTH_CLASSIC to "BT Classic", TransportKind.BLUETOOTH_LE to "BLE"),
             listOf(TransportKind.WIFI_TCP to "Wi-Fi TCP", TransportKind.USB_SERIAL to "USB / OTG"),
@@ -620,8 +781,7 @@ class MainActivity : AppCompatActivity() {
                 val selected = connectionTab == kind
                 val button = Ui.button(this, p, (if (selected) "✓ " else "") + label, primary = selected) {
                     connectionTab = kind
-                    dialogRef?.dismiss()
-                    showConnectionDialog()
+                    onSelect()
                 }
                 button.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     topMargin = dpInt(6)
@@ -643,6 +803,8 @@ class MainActivity : AppCompatActivity() {
         val manager = graph.sessionManager
         val state = manager.state.value
         var dialogRef: AlertDialog? = null
+        var statusJob: Job? = null
+        val statusView = Ui.body(this, p, describeConnectionState(state), 13f, if (state is SessionState.Monitoring) p.ok else p.textPrimary)
         val connectTarget: (AdapterTarget) -> Unit = { target ->
             dialogRef?.dismiss()
             connectTargetWithPermissions(target)
@@ -650,8 +812,7 @@ class MainActivity : AppCompatActivity() {
 
         val content: (LinearLayout) -> Unit = { c ->
             c.addView(Ui.sectionTitle(this, p, "Connection status"))
-            val statusText = describeConnectionState(state)
-            c.addView(Ui.body(this, p, statusText, 13f, if (state is SessionState.Monitoring) p.ok else p.textPrimary))
+            c.addView(statusView)
             val desired = manager.isDesiredConnected
             if (desired) {
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -668,7 +829,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             c.addView(Ui.sectionTitle(this, p, "Transport"))
-            addTransportTabRow(c, p, dialogRef)
+            addTransportTabRow(c, p) {
+                dialogRef?.dismiss()
+                showConnectionDialog()
+            }
             c.addView(Ui.body(this, p, "All transports feed the same ELM327-compatible adapter protocol driver and diagnostic engine. Compatibility labels are interface-level only: no transport or adapter is labelled TESTED without physical hardware validation, which has not been performed.", 11f, p.textSecondary))
 
             when (connectionTab) {
@@ -679,7 +843,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (!BluetoothPermissions.hasConnect(this)) {
                         c.addView(Ui.body(this, p, "Android 12+ requires the Nearby devices / Bluetooth Connect permission to list paired adapters and connect. The permission is used only for the selected adapter.", 12f, p.warning))
                         c.addView(Ui.wideButton(this, p, "Grant Bluetooth permission", primary = true) {
-                            requestPermissions(BluetoothPermissions.connectPermissions()) { granted ->
+                            requestPermissions(BluetoothPermissions.connectPermissions(), "reopen_connection") { granted ->
                                 if (granted) {
                                     dialogRef?.dismiss()
                                     showConnectionDialog()
@@ -750,7 +914,7 @@ class MainActivity : AppCompatActivity() {
                         if (!BluetoothPermissions.hasConnect(this) || !BluetoothPermissions.hasScan(this)) {
                             c.addView(Ui.body(this, p, "BLE scanning needs the Nearby devices / Bluetooth Scan and Connect permission (or location on Android 10–11). Without it the app cannot discover or connect a BLE adapter.", 12f, p.warning))
                             c.addView(Ui.wideButton(this, p, "Grant BLE scan permission", primary = true) {
-                                requestPermissions(BluetoothPermissions.scanPermissions()) { granted ->
+                                requestPermissions(BluetoothPermissions.scanPermissions(), "reopen_connection") { granted ->
                                     if (granted) {
                                         dialogRef?.dismiss()
                                         showConnectionDialog()
@@ -875,8 +1039,16 @@ class MainActivity : AppCompatActivity() {
         dialogRef = host.show(
             p, "Adapter connection", wide = true,
             actions = listOf(DialogAction("Close", primary = true)),
+            onDismiss = { statusJob?.cancel() },
             build = content,
         )
+        statusJob = lifecycleScope.launch {
+            manager.state.collect { st ->
+                if (isDestroyed || isFinishing) return@collect
+                statusView.text = describeConnectionState(st)
+                statusView.setTextColor(if (st is SessionState.Monitoring) p.ok else p.textPrimary)
+            }
+        }
     }
 
     private fun showBleScanDialog() {
@@ -892,6 +1064,7 @@ class MainActivity : AppCompatActivity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bleScanList = list
         val seen = LinkedHashMap<String, BleScanDevice>()
+        val deviceButtons = LinkedHashMap<String, Button>()
         var statusView: TextView? = null
         var dialogRef: AlertDialog? = null
         dialogRef = host.show(
@@ -912,14 +1085,21 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (bleScanList !== list) return@runOnUiThread
                     val isNew = seen.put(device.address, device) == null
+                    val label = "${device.name} · ${device.address} · RSSI ${device.rssi}"
                     if (isNew) {
                         statusView?.text = "Found ${seen.size} device(s). Tap your adapter to connect. Scan stops after ${com.volt.autoscan.obdlink.BleFacade.SCAN_DURATION_MS / 1000}s."
-                        val button = Ui.wideButton(this, p, "${device.name} · ${device.address} · RSSI ${device.rssi}", primary = false) {
+                        val address = device.address
+                        val button = Ui.wideButton(this, p, label, primary = false) {
+                            val latest = seen[address] ?: device
                             dialogRef?.dismiss()
                             graph.ble.stopScan()
-                            connectTargetWithPermissions(AdapterTarget.Ble(device.address, device.name, selectedBleProfileId))
+                            if (bleScanList === list) bleScanList = null
+                            connectTargetWithPermissions(AdapterTarget.Ble(latest.address, latest.name, selectedBleProfileId))
                         }
+                        deviceButtons[address] = button
                         list.addView(button)
+                    } else {
+                        deviceButtons[device.address]?.text = label
                     }
                 }
             },
@@ -959,6 +1139,7 @@ class MainActivity : AppCompatActivity() {
                         maintenance = graph.repository.getMaintenanceItems(),
                     )
                     val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    pruneExportCache(dir, now)
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
                     val file = File(dir, "volt-autoscan-report-$stamp.${kind.extension}")
                     if (kind == ReportKind.CSV) {
@@ -966,6 +1147,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         file.writeBytes(ReportPdf.export(data))
                     }
+                    pruneExportCache(dir, now)
                     file to data
                 }
             }
@@ -987,6 +1169,15 @@ class MainActivity : AppCompatActivity() {
             }.onFailure { e ->
                 showMessage("Export failed", "Could not generate the ${kind.name} report: ${e.message ?: "unknown error"}")
             }
+        }
+    }
+
+    /** Bounds the private report cache; only files created by this app's exporter are touched. */
+    private fun pruneExportCache(dir: File, nowMs: Long, keep: Int = 8, maxAgeMs: Long = 7L * 24 * 3600 * 1000) {
+        val files = dir.listFiles { f -> f.isFile && f.name.startsWith("volt-autoscan-report-") } ?: return
+        val sorted = files.sortedByDescending { it.lastModified() }
+        for ((index, f) in sorted.withIndex()) {
+            if (index >= keep || nowMs - f.lastModified() > maxAgeMs) runCatching { f.delete() }
         }
     }
 
@@ -1012,18 +1203,22 @@ class MainActivity : AppCompatActivity() {
                 },
             ),
         ) { c ->
-            c.addView(Ui.body(this, p, "Backups contain your trips, refuels, diagnostic scans, health snapshots, maintenance items, alert events and settings. The file is saved wherever you choose in the system document picker.", 12f, p.textSecondary))
+            c.addView(Ui.body(this, p, "Backups contain every vehicle in your garage plus all trips, refuels, diagnostic scans, health snapshots, maintenance items, alert events and app settings. The file is saved wherever you choose in the system document picker.", 12f, p.textSecondary))
             c.addView(Ui.body(this, p, "Encrypted backup wraps the same versioned document in AES-256-GCM with a fresh random salt and IV, using a key derived from your password (PBKDF2-HMAC-SHA256). The password is not stored: if you forget it the backup cannot be recovered. Plain JSON backups remain supported for backward compatibility but are not confidential.", 12f, p.textSecondary))
         }
     }
 
     private fun launchBackupPicker(stamp: String, password: String?) {
         pendingBackupPassword = password
+        encryptedBackupRequested = password != null
+        backupPickerPending = true
         val suffix = if (password != null) "-encrypted" else ""
         try {
             createBackupLauncher.launch("volt-autoscan-backup-$stamp$suffix.json")
         } catch (e: Exception) {
             pendingBackupPassword = null
+            encryptedBackupRequested = false
+            backupPickerPending = false
             showMessage("Backup unavailable", "No document picker is available on this device to choose a save location: ${e.message ?: "unknown error"}")
         }
     }
@@ -1080,25 +1275,20 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun buildBackupDocument(): BackupDocument {
         val s = graph.settingsStore.settings.value
-        val scans = graph.repository.getDtcScansWithRecords().map { BackupScan(it.scan, it.records) }
-        return BackupDocument(
-            exportedAtMs = System.currentTimeMillis(),
+        return graph.repository.exportBackup(
             appVersion = BuildConfig.VERSION_NAME,
             vehicleLabel = s.vehicleName,
-            trips = graph.repository.getTrips(),
-            refuels = graph.repository.getRefuels(),
-            scans = scans,
-            healthSnapshots = graph.repository.getHealthSnapshots(),
-            maintenance = graph.repository.getMaintenanceItems(),
-            alertEvents = graph.repository.getAlertEvents(),
             settings = graph.settingsStore.backupMap(),
         )
     }
 
-    private fun writeBackupToUri(uri: Uri) {
-        val password = pendingBackupPassword
-        pendingBackupPassword = null
-        lifecycleScope.launch {
+    private fun writeBackupToUri(uri: Uri, password: String?) {
+        // Run on the application scope so the write still completes if the Activity rotates while
+        // the document picker result is being saved; report via Toast when the UI is gone.
+        graph.scope.launch {
+            withContext(Dispatchers.Main) {
+                Toast.makeText(applicationContext, "Saving backup…", Toast.LENGTH_SHORT).show()
+            }
             val outcome = withContext(Dispatchers.IO) {
                 try {
                     val doc = buildBackupDocument()
@@ -1112,18 +1302,21 @@ class MainActivity : AppCompatActivity() {
                     Result.failure(e)
                 }
             }
-            outcome.onSuccess { (doc, encrypted) ->
-                val security = if (encrypted) {
-                    "The file is password-encrypted (AES-256-GCM). The password is not stored — keep both the backup and password safe."
-                } else {
-                    "Keep the .json file safe; it is plain JSON and is not encrypted."
+            withContext(Dispatchers.Main) {
+                outcome.onSuccess { (doc, encrypted) ->
+                    val security = if (encrypted) {
+                        "The file is password-encrypted (AES-256-GCM). The password is not stored — keep both the backup and password safe."
+                    } else {
+                        "Keep the .json file safe; it is plain JSON and is not encrypted."
+                    }
+                    val message = "Backup written with ${doc.vehicles.size} vehicle(s), ${doc.trips.size} trip(s), ${doc.refuels.size} refuel(s), ${doc.scans.size} DTC scan(s), ${doc.healthSnapshots.size} health snapshot(s), ${doc.maintenance.size} maintenance item(s), ${doc.alertEvents.size} alert event(s) and settings. $security"
+                    if (isDestroyed || isFinishing) Toast.makeText(applicationContext, "Backup saved", Toast.LENGTH_LONG).show()
+                    else showMessage("Backup saved", message)
+                }.onFailure { e ->
+                    val message = "Could not write the backup: ${e.message ?: "unknown error"}"
+                    if (isDestroyed || isFinishing) Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+                    else showMessage("Backup failed", message)
                 }
-                showMessage(
-                    "Backup saved",
-                    "Backup written with ${doc.trips.size} trip(s), ${doc.refuels.size} refuel(s), ${doc.scans.size} DTC scan(s), ${doc.healthSnapshots.size} health snapshot(s), ${doc.maintenance.size} maintenance item(s), ${doc.alertEvents.size} alert event(s) and settings. $security",
-                )
-            }.onFailure { e ->
-                showMessage("Backup failed", "Could not write the backup: ${e.message ?: "unknown error"}")
             }
         }
     }
@@ -1137,19 +1330,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun readLimitedText(uri: Uri, maxChars: Int = 20_000_000): String {
+    private fun readLimitedText(uri: Uri, maxChars: Int = BackupTextReader.MAX_BACKUP_CHARS): String {
         val stream = contentResolver.openInputStream(uri) ?: throw IOException("Could not open the selected file")
         stream.use { input ->
-            val reader = input.bufferedReader(Charsets.UTF_8)
-            val sb = StringBuilder()
-            val buf = CharArray(8192)
-            while (true) {
-                val n = reader.read(buf)
-                if (n < 0) break
-                if (sb.length + n > maxChars) throw IOException("File is too large to be a VOLT AutoScan backup (limit ${maxChars / 1_000_000} MB)")
-                sb.append(buf, 0, n)
+            return input.bufferedReader(Charsets.UTF_8).use { reader ->
+                BackupTextReader.readLimited(reader, maxChars)
             }
-            return sb.toString()
         }
     }
 
@@ -1234,7 +1420,13 @@ class MainActivity : AppCompatActivity() {
         }
         val text = buildString {
             append("Backup exported ${Ui.formatTime(pv.sourceExportedAtMs)} · app ${pv.sourceAppVersion.ifBlank { "unknown" }} · vehicle “${pv.sourceVehicleLabel.ifBlank { "unknown" }}”.\n\n")
+            append(if (plan.legacyBackup) {
+                "Legacy schema v1 single-vehicle backup: its rows and vehicle/fuel settings merge into the currently active vehicle.\n\n"
+            } else {
+                "Schema v2 multi-vehicle backup: rows merge per vehicle; existing vehicle profiles are preserved and only new vehicles are added.\n\n"
+            })
             append("Merge preview (additive, nothing is deleted or overwritten):\n")
+            append("  • New vehicles: +${pv.newVehicles}\n")
             append("  • Trips: +${pv.newTrips}\n")
             append("  • Refuels: +${pv.newRefuels}\n")
             append("  • DTC scans: +${pv.newScans} (${pv.newDtcRecords} code records)\n")
@@ -1243,25 +1435,62 @@ class MainActivity : AppCompatActivity() {
             append("  • Alert events: +${pv.newAlertEvents}\n")
             append("  • Settings keys to update: ${pv.settingsChanges}\n")
             append("  • Duplicates skipped: ${pv.duplicatesSkipped}\n\n")
-            append("Existing local rows are preserved. Only listed settings keys from the backup are applied. Rows are re-keyed with new local IDs inside a single database transaction.")
+            append("Existing local rows and vehicle profiles are preserved. ")
+            append(if (plan.legacyBackup) "Listed settings keys (including active-vehicle assumptions) are applied. "
+            else "Only global display settings (theme, rail side) are applied; vehicle profiles from the backup are added as new vehicles, never overwriting existing ones. ")
+            append("The merge and settings update commit or roll back together as one database transaction.")
         }
         host.show(p, "Restore backup", wide = true, actions = listOf(
             DialogAction("Cancel"),
             DialogAction("Merge into this device", primary = true) {
-                lifecycleScope.launch {
+                val lock = TelemetryMapper.driveLock(graph.sessionManager.measurements.value, System.currentTimeMillis())
+                if (lock.locked) {
+                    showMessage("Restore locked", "Restoring a backup can change fuel assumptions and vehicle profiles, so it is only available while safely parked with a fresh 0–5 km/h speed reading.\n\nNo data was changed.\n${lock.reason}")
+                    return@DialogAction
+                }
+                graph.scope.launch {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            graph.repository.restore(plan) { updates -> graph.settingsStore.applyBackupMap(updates) }
+                            // Re-check immediately before the transaction: the dialog may have been open a while.
+                            val current = TelemetryMapper.driveLock(graph.sessionManager.measurements.value, System.currentTimeMillis())
+                            if (current.locked) throw IllegalStateException("Locked for safety (${current.reason}). No data was changed.")
+                            // Room rolls back the merged rows when the transaction fails; roll back the
+                            // SharedPreferences settings applied inside the same transaction too.
+                            val settingsBefore = graph.settingsStore.settings.value
+                            try {
+                                graph.repository.restore(
+                                    plan = plan,
+                                    applySettings = { updates ->
+                                        graph.settingsStore.applyBackupMap(updates, applyVehicleFields = plan.legacyBackup)
+                                    },
+                                    updateActiveVehicle = if (plan.legacyBackup) {
+                                        { vehicle ->
+                                            graph.settingsStore.settings.value
+                                                .applyToVehicle(vehicle)
+                                                .copy(updatedAtMs = System.currentTimeMillis())
+                                        }
+                                    } else null,
+                                )
+                            } catch (e: Throwable) {
+                                graph.settingsStore.restoreSnapshot(settingsBefore)
+                                throw e
+                            }
                         }
                     }
-                    graph.coordinator.reloadScanState()
-                    result.onSuccess { r ->
-                        showMessage(
-                            "Restore complete",
-                            "Merged: ${r.tripsInserted} trip(s), ${r.refuelsInserted} refuel(s), ${r.scansInserted} DTC scan(s) (${r.dtcRecordsInserted} records), ${r.healthInserted} health snapshot(s), ${r.maintenanceInserted} maintenance item(s), ${r.alertsInserted} alert event(s), ${r.settingsApplied} setting(s). Existing data was not deleted.",
-                        )
-                    }.onFailure { e ->
-                        showMessage("Restore failed", "The merge could not be completed and was rolled back: ${e.message ?: "storage error"}")
+                    if (result.isSuccess) {
+                        runCatching { graph.coordinator.reloadActiveVehicle() }
+                    }
+                    withContext(Dispatchers.Main) {
+                        result.onSuccess { r ->
+                            val vehiclePart = if (r.vehiclesInserted > 0) "${r.vehiclesInserted} new vehicle(s), " else ""
+                            val message = "Merged: $vehiclePart${r.tripsInserted} trip(s), ${r.refuelsInserted} refuel(s), ${r.scansInserted} DTC scan(s) (${r.dtcRecordsInserted} records), ${r.healthInserted} health snapshot(s), ${r.maintenanceInserted} maintenance item(s), ${r.alertsInserted} alert event(s), ${r.settingsApplied} setting(s). Existing data was not deleted."
+                            if (isDestroyed || isFinishing) Toast.makeText(applicationContext, "Restore complete", Toast.LENGTH_LONG).show()
+                            else showMessage("Restore complete", message)
+                        }.onFailure { e ->
+                            val message = "The merge could not be completed and was rolled back: ${e.message ?: "storage error"}"
+                            if (isDestroyed || isFinishing) Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+                            else showMessage("Restore failed", message)
+                        }
                     }
                 }
             },
@@ -1368,6 +1597,9 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OPEN = "open"
         const val EXTRA_OPEN_NOTIFICATIONS = "notifications"
         private const val KEY_TAB = "selected_tab"
+        private const val KEY_PERMISSION_PURPOSE = "pending_permission_purpose"
+        private const val KEY_BACKUP_PENDING = "backup_picker_pending"
+        private const val KEY_BACKUP_ENCRYPTED = "backup_encrypted_requested"
         private const val UPDATE_API_URL = "https://api.github.com/repos/likith007/volt-autoscan/releases/latest"
         private const val RELEASES_PAGE = "https://github.com/likith007/volt-autoscan/releases"
     }

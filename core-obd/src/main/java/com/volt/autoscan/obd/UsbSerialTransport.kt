@@ -3,8 +3,10 @@ package com.volt.autoscan.obd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.coroutines.coroutineContext
 
 /**
  * ELM327 byte transport over a USB/OTG serial adapter using a chipset [UsbSerialPort] and a
@@ -100,6 +102,7 @@ class UsbSerialTransport(
         try {
             var offset = 0
             while (offset < data.size) {
+                coroutineContext.ensureActive()
                 val n = port.write(io, data, offset, data.size - offset, writeTimeoutMs)
                 if (n <= 0) throw IOException("USB serial write made no progress (result=$n)")
                 offset += n
@@ -151,6 +154,7 @@ class UsbSerialTransport(
         val buffer = ByteArray(512)
         try {
             while (true) {
+                coroutineContext.ensureActive()
                 if (detached) {
                     throw ObdException(
                         ObdError(

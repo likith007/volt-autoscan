@@ -2,21 +2,26 @@
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
     <com.volt.autoscan.ui.NavIconView
         android:id="@+id/slot_icon"
-        android:layout_width="28dp"
-        android:layout_height="28dp" />
+        android:layout_width="26dp"
+        android:layout_height="26dp" />
     <TextView
         android:id="@+id/slot_label"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:letterSpacing="0.06"
+        android:layout_marginTop="3dp"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:letterSpacing="0.04"
+        android:maxLines="2"
         android:textSize="11sp"
         android:textStyle="bold" />
     <TextView
         android:id="@+id/slot_badge"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="1dp"
+        android:ellipsize="end"
+        android:gravity="center"
         android:maxLines="1"
         android:textSize="11sp"
         android:visibility="gone" />

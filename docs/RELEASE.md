@@ -1,4 +1,95 @@
-# Release 1.0.1 — VOLT AutoScan
+# Release 2.0.0 — VOLT AutoScan (local verification; not published)
+
+Prepared: 2026-12-18
+`versionCode`: **3** · `versionName`: **2.0.0** · `minSdk`: 29 (Android 10) · `compileSdk`/`targetSdk`: 35 · JVM target: 17
+
+**Status:** built and tested locally in this environment. **No production-signed APK exists and no
+2.0.0 GitHub release has been published.** The published v1.0.1 pre-release assets remain
+unchanged. All hardware paths remain NOT VERIFIED.
+
+## What is in this release
+
+- Multi-vehicle garage: persistent vehicles/active vehicle, add/edit/delete/select, per-vehicle
+  profile/fuel assumptions/gauge/alert thresholds, isolated trips/refuels/DTC/health/maintenance/
+  alerts/active sessions, drive-lock safeguards, last-vehicle protection and safe deletion.
+- Room schema v2 with in-place v1→v2 migration preserving all existing data (existing rows map to
+  the seeded default i20 vehicle) and committed `2.json` schema.
+- Backup/restore schema v2 (all vehicles + `vehicleId`); v1 backups remain readable and merge into
+  the active vehicle; v2 restores apply only global settings and preserve vehicle profiles.
+- Settings split into global (theme, rail side, adapter target) and per-vehicle values with legacy
+  preference import and restore rollback.
+- Checkpoint A universal adapter connectivity (BT Classic, BLE GATT, Wi-Fi TCP, USB/OTG serial).
+- App/UI/core-obd audit fixes (retained fragments, in-place mode dialog refresh, BLE scan row
+  updates, guarded notification writes, fail-closed locked dialogs, contrast/layout fixes, report
+  cache pruning).
+
+Full itemised list: [../CHANGELOG.md](../CHANGELOG.md).
+
+## Build verification (this environment)
+
+Command:
+
+```bash
+./gradlew clean assembleDebug testDebugUnitTest lintDebug assembleRelease --console=plain --rerun-tasks
+```
+
+Result: **BUILD SUCCESSFUL in 2m 12s** (286 tasks executed, `--offline`).
+
+- Unit tests: **261 tests, 0 failures, 0 errors, 0 skipped**
+  - `:core-obd` 109, `:core-fuel` 71, `:core-data` 36, `:app` 45 (per-class breakdown in [TESTING.md](TESTING.md))
+- Lint: `lintDebug` — **0 errors**. `:app` reports “No issues found.”; `:core-obd` 3 `GradleDependency` warnings; `:core-data` 3 warnings (2 `GradleDependency` + 1 `KaptUsageInsteadOfKsp`). No dependency/AGP/Kotlin upgrades were applied.
+- APK metadata (`aapt2 dump badging` via the local AAPT2 override):
+  - Debug: `com.volt.autoscan.debug`, `versionCode=3`, `versionName=2.0.0-debug`, label `VOLT AutoScan`, launcher `com.volt.autoscan.SplashActivity`.
+  - Release: `com.volt.autoscan`, `versionCode=3`, `versionName=2.0.0`, label `VOLT AutoScan`.
+- No native `.so` libraries in either APK; pure Kotlin/Java (ABI-independent).
+
+| Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
+| --- | --- | ---: | --- | --- |
+| `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `2.0.0-debug` | 15,966,302 | `edcd2f2bb9ed257fdddd3fb7af2cd34fdf322e28d9ccdb7059780592605b8ad3` | Android debug key, APK Signature Scheme v2 verified (`CN=Android Debug`) |
+| `app/build/outputs/apk/release/app-release-unsigned.apk` | `com.volt.autoscan` / `2.0.0` | 13,158,334 | `7bdf27137b1bb8bddf5dcab2acc6b8180b7e2808d5f5c71d79aaec93e61f0280` | Unsigned (`DOES NOT VERIFY: Missing META-INF/MANIFEST.MF`) |
+
+## Signing status
+
+- **Debug APK:** signed with the standard Android debug key (`CN=Android Debug`) — sideload/testing
+  only.
+- **Release APK (Gradle output):** **unsigned** — no production keystore/secrets exist in this
+  environment and none were fabricated. Do not publish it as an installable release.
+- To produce a production-signed 2.0.0 release, follow [SIGNING.md](SIGNING.md) with real secrets.
+- A sibling project on this machine contains a keystore file; it was **not** used or copied
+  because its relevance/ownership/credentials are unconfirmed.
+
+## GitHub remote, CI and release status
+
+- Repository: `https://github.com/likith007/volt-autoscan` (remote `origin`), branch `main`.
+- The 2.0.0 source/tests/docs are committed and pushed if the current token permits normal
+  (non-workflow) pushes.
+- CI workflow file `.github/workflows/android-ci.yml` remains local-only because the authenticated
+  `gh` token lacks `workflow` scope; no GitHub Actions runs exist.
+- GitHub Release **v1.0.1 pre-release** remains as published; 2.0.0 does not overwrite it.
+- **Physical device/vehicle caveat:** UI was validated on a real K2501 for the 1.0.1 baseline only;
+  2.0.0 garage/migration/backup flows are not device-validated. No physical adapter/ECU/vehicle
+  communication has been validated.
+
+## Known limitations / blocked items
+
+| Item | Status |
+| --- | --- |
+| Debug APK build, packaging and debug signature | PASS (local) |
+| 261 JVM unit tests | PASS |
+| Lint (0 errors) | PASS |
+| Room v1→v2 migration SQL against real SQLite | PASS (JVM) |
+| 2.0.0 garage/scoping/backup flows on device | NOT TESTED |
+| Physical adapter/ECU/vehicle validation | NOT VERIFIED |
+| Release signing | BLOCKED / NOT CONFIGURED (no production keystore/secrets; release APK unsigned) |
+| 2.0.0 GitHub release publication | NOT DONE (no signed APK) |
+| Push CI workflow to GitHub / verify Actions run | BLOCKED by missing `workflow` token scope |
+
+---
+
+# Release 1.0.1 — VOLT AutoScan (published pre-release; unchanged)
+
+This section documents the previously published 1.0.1 pre-release and remains historical; 2.0.0
+does not modify those assets.
 
 Release date: 2026-12-17
 `versionCode`: **2** · `versionName`: **1.0.1** · `minSdk`: 29 (Android 10) · `compileSdk`/`targetSdk`: 35 · JVM target: 17

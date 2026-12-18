@@ -79,6 +79,7 @@ class EngineFragment : Fragment() {
 
     private fun buildIfNeeded() {
         if (built && builtPalette == palette) return
+        val restoreScrollY = if (built) binding.engineScroll.scrollY else 0
         if (built && builtPalette != palette) {
             rows.clear()
             binding.engineContent.removeAllViews()
@@ -87,7 +88,7 @@ class EngineFragment : Fragment() {
         builtPalette = palette
         val ctx = requireContext()
         val p = palette
-        binding.engineContent.removeAllViews()
+        if (!built || binding.engineContent.childCount > 0) binding.engineContent.removeAllViews()
 
         fuelCard = Ui.card(ctx, p)
         fuelHeader = Ui.text(ctx, p, "FUEL CALCULATION", 11f, p.accent, bold = true).apply { letterSpacing = 0.1f }
@@ -154,6 +155,9 @@ class EngineFragment : Fragment() {
             row.addView(right)
             binding.engineContent.addView(row)
             rows[def.pid] = SensorRow(row, name, status, value, unit)
+        }
+        if (restoreScrollY > 0) {
+            binding.engineScroll.post { binding.engineScroll.scrollTo(0, restoreScrollY) }
         }
     }
 

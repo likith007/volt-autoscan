@@ -72,10 +72,10 @@ class BackupCodecTest {
     @Test fun roundTripPreservesEverythingAndRekeysIds() {
         val doc = document()
         val json = BackupCodec.encode(doc)
-        assertTrue(json.contains("\"schemaVersion\": 1"))
+        assertTrue(json.contains("\"schemaVersion\": 2"))
         assertTrue(json.contains("\"format\": \"volt-autoscan-backup\""))
         val decoded = BackupCodec.decode(json)
-        assertEquals(1, decoded.schemaVersion)
+        assertEquals(2, decoded.schemaVersion)
         assertEquals(20_000L, decoded.exportedAtMs)
         assertEquals("1.0.0", decoded.appVersion)
         assertEquals(doc.vehicleLabel, decoded.vehicleLabel)
@@ -127,7 +127,7 @@ class BackupCodecTest {
         expectError("""{"format":"something-else","schemaVersion":1}""", "not a VOLT AutoScan backup")
         expectError("""{"format":"volt-autoscan-backup"}""", "missing a valid schemaVersion")
         expectError("""{"format":"volt-autoscan-backup","schemaVersion":0}""", "missing a valid schemaVersion")
-        expectError("""{"format":"volt-autoscan-backup","schemaVersion":2,"trips":[]}""", "newer than this app supports")
+        expectError("""{"format":"volt-autoscan-backup","schemaVersion":3,"trips":[]}""", "newer than this app supports")
         expectError("""{"format":"volt-autoscan-backup","schemaVersion":1,"trips":[{"startedAtMs":5}]}""", "missing")
     }
 
@@ -140,6 +140,58 @@ class BackupCodecTest {
 
         val nonFinite = """{"format":"volt-autoscan-backup","schemaVersion":1,"trips":[{"startedAtMs":1,"endedAtMs":2,"durationSec":1,"drivingSec":0,"idleSec":0,"unclassifiedSec":0,"distanceKm":"NaN","avgSpeedKph":null,"maxSpeedKph":10,"fuelUsedL":0,"idleFuelL":0,"avgKmPerL":null,"estimatedCost":0,"connectionInterruptions":0,"fuelProvenance":"X","fuelMethod":"X","confidence":"X","fuelValidFraction":1,"dataQualityNote":"","createdAtMs":1}]}"""
         try { BackupCodec.decode(nonFinite); fail() } catch (e: BackupException) { assertTrue(e.message!!.contains("invalid value") || e.message!!.contains("finite")) }
+    }
+
+    @Test fun legacyV1BackupDecodesIntoImplicitVehicleAndMergesIntoActive() {
+        val legacy = """{"format":"volt-autoscan-backup","schemaVersion":1,"exportedAtMs":5,"vehicleLabel":"old","trips":[${"{}"}]}"""
+        // Replace malformed trip with a real serialized v1 trip (no vehicleId field, schema 1).
+        val tripJson = org.json.JSONObject().put("startedAtMs", 1000).put("endedAtMs", 2000)
+            .put("durationSec", 1.0).put("drivingSec", 1.0).put("idleSec", 0.0).put("unclassifiedSec", 0.0)
+            .put("distanceKm", 0.1).put("avgSpeedKph", 10.0).put("maxSpeedKph", 20.0)
+            .put("fuelUsedL", 0.01).put("idleFuelL", 0.0).put("avgKmPerL", 10.0).put("estimatedCost", 1.0)
+            .put("connectionInterruptions", 0).put("fuelProvenance", "CALCULATED").put("fuelMethod", "MAF")
+            .put("confidence", "LOW").put("fuelValidFraction", 1.0).put("dataQualityNote", "").put("createdAtMs", 2000)
+        val v1 = """{"format":"volt-autoscan-backup","schemaVersion":1,"exportedAtMs":5,"vehicleLabel":"old","trips":[$tripJson]}"""
+        val decoded = BackupCodec.decode(v1)
+        assertEquals(1, decoded.schemaVersion)
+        assertEquals(listOf(1L), decoded.trips.map { it.vehicleId })
+        assertTrue(decoded.vehicles.isEmpty())
+        val plan = BackupPlanner.plan(decoded, ExistingSnapshot(activeVehicleId = 9L))
+        assertEquals(1, plan.preview.newTrips)
+        assertEquals(9L, plan.trips.single().vehicleId)
+        assertEquals(0, plan.preview.newVehicles)
+    }
+
+    @Test fun v2VehiclesRoundTripIsolatedAndPlannerPreservesIdentity() {
+        val carA = VehicleEntity(id = 1, name = "Car A")
+        val carB = VehicleEntity(id = 2, name = "Car B", fuelBlend = "E20", cylinders = 3, displacementCc = 998.0)
+        val doc = BackupDocument(
+            exportedAtMs = 30_000, appVersion = "2.0.0", vehicleLabel = "garage",
+            vehicles = listOf(carA, carB),
+            trips = listOf(trip(id = 1).copy(vehicleId = 1), trip(id = 2, start = 10_000, end = 20_000).copy(vehicleId = 2)),
+            refuels = listOf(refuel(id = 1).copy(vehicleId = 2)),
+            settings = mapOf("theme" to "NIGHT"),
+        )
+        val encoded = BackupCodec.encode(doc)
+        val decoded = BackupCodec.decode(encoded)
+        assertEquals(2, decoded.vehicles.size)
+        assertEquals(listOf(1L, 2L), decoded.trips.map { it.vehicleId })
+        assertEquals(2L, decoded.refuels.single().vehicleId)
+        assertEquals("Car B", decoded.vehicles[1].name)
+        // A mismatched row vehicle reference is rejected.
+        val bad = org.json.JSONObject(encoded).put("refuels", org.json.JSONArray().put(org.json.JSONObject(encoded).getJSONArray("refuels").getJSONObject(0).put("vehicleId", 99)))
+        try { BackupCodec.decode(bad.toString()); fail() } catch (e: BackupException) { assertTrue(e.message!!.contains("unknown vehicle") || e.message!!.contains("vehicle id 99")) }
+
+        val carAExisting = carA.copy(id = 10)
+        val otherExisting = VehicleEntity(id = 11, name = "Existing other")
+        val existing = ExistingSnapshot(vehicles = listOf(carAExisting, otherExisting), activeVehicleId = 11)
+        val plan = BackupPlanner.plan(decoded, existing)
+        // Car A matches by identity -> data merges into vehicle 10; Car B is new -> negative placeholder.
+        assertEquals(1, plan.preview.newVehicles)
+        assertEquals(10L, plan.trips.first { it.startedAtMs == 1_000L }.vehicleId)
+        assertEquals(-2L, plan.trips.first { it.startedAtMs == 10_000L }.vehicleId)
+        assertEquals(listOf(-2L), plan.refuels.map { it.vehicleId })
+        assertTrue(plan.newVehicles.single().vehicle.id == 0L)
     }
 
     @Test fun emptyDocumentIsValid() {
@@ -212,6 +264,93 @@ class BackupCodecTest {
         val plan = BackupPlanner.plan(document(), existing)
         assertEquals(1, plan.preview.newScans)
         assertEquals(0, plan.preview.duplicatesSkipped)
+    }
+
+    @Test fun v2BackupRestoreOnlyUpdatesGlobalSettingsAndNeverRewritesExistingProfiles() {
+        val existingVehicle = VehicleEntity(
+            id = 5, name = "My i20", profileId = "hyundai-i20-pb-2011-1.2-kappa-mpi",
+            displacementCc = 1197.0, cylinders = 4, fuelBlend = "E10",
+            volumetricEfficiency = 0.82, calibrationFactor = 1.0, fuelPricePerLitre = 50.0,
+            currencySymbol = "₹", createdAtMs = 10, updatedAtMs = 20,
+        )
+        val backupVehicle = existingVehicle.copy(
+            id = 1, volumetricEfficiency = 0.99, calibrationFactor = 1.30,
+            fuelPricePerLitre = 99.0, currencySymbol = "$", gaugeMaxLph = 50.0,
+            coolantWarnC = 110.0, coolantCriticalC = 130.0, voltageLowV = 11.0, voltageHighV = 16.0,
+            rpmHigh = 7000.0,
+        )
+        val doc = BackupDocument(
+            exportedAtMs = 30, appVersion = "2.0.0", vehicleLabel = "My i20",
+            vehicles = listOf(backupVehicle),
+            settings = mapOf(
+                "theme" to "DAY",
+                "rail_side" to "LEFT",
+                "fuel_blend" to "E20",
+                "vehicle_name" to "Renamed by restore",
+                "gauge_max_lph" to "80.0",
+                "alert_rpm_high" to "12000.0",
+            ),
+        )
+        val existing = ExistingSnapshot(
+            vehicles = listOf(existingVehicle),
+            activeVehicleId = existingVehicle.id,
+            settings = mapOf("theme" to "DAY", "rail_side" to "RIGHT"),
+        )
+        val plan = BackupPlanner.plan(doc, existing)
+        assertFalse(plan.legacyBackup)
+        assertEquals(0, plan.preview.newVehicles)
+        assertEquals(0, plan.preview.newTrips)
+        assertEquals(1, plan.preview.settingsChanges)
+        assertTrue(plan.preview.hasChanges)
+        assertEquals(mapOf("rail_side" to "LEFT"), plan.settingsUpdates)
+        assertTrue(plan.newVehicles.isEmpty())
+    }
+
+    @Test fun v2BackupWithSameVehiclesRowsAndGlobalSettingsReportsNoChanges() {
+        val vehicle = VehicleEntity(id = 1, name = "My car", createdAtMs = 1, updatedAtMs = 2)
+        val doc = BackupDocument(
+            exportedAtMs = 5, vehicles = listOf(vehicle),
+            settings = mapOf("theme" to "NIGHT", "rail_side" to "RIGHT"),
+        )
+        val existing = ExistingSnapshot(
+            vehicles = listOf(vehicle.copy(id = 9)),
+            activeVehicleId = 9,
+            settings = doc.settings,
+        )
+        val plan = BackupPlanner.plan(doc, existing)
+        assertFalse(plan.legacyBackup)
+        assertEquals(0, plan.preview.newVehicles)
+        assertEquals(0, plan.preview.settingsChanges)
+        assertTrue(plan.settingsUpdates.isEmpty())
+        assertFalse(plan.preview.hasChanges)
+    }
+
+    @Test fun v1BackupIsLegacyAndAppliesFullVehicleSettingsToActiveVehicle() {
+        val doc = BackupDocument(
+            schemaVersion = 1, exportedAtMs = 7,
+            trips = listOf(trip(id = 1).copy(vehicleId = 1)),
+            settings = mapOf(
+                "theme" to "DAY",
+                "fuel_blend" to "E10", // already matches, must not be counted
+                "vehicle_name" to "Legacy i20",
+                "gauge_max_lph" to "45.0",
+            ),
+        )
+        val existing = ExistingSnapshot(
+            vehicles = listOf(VehicleEntity(id = 12, name = "Current car")),
+            activeVehicleId = 12,
+            settings = mapOf("theme" to "NIGHT", "fuel_blend" to "E10"),
+        )
+        val plan = BackupPlanner.plan(doc, existing)
+        assertTrue(plan.legacyBackup)
+        assertEquals(12L, plan.trips.single().vehicleId)
+        assertEquals(1, plan.preview.newTrips)
+        assertEquals(
+            mapOf("theme" to "DAY", "vehicle_name" to "Legacy i20", "gauge_max_lph" to "45.0"),
+            plan.settingsUpdates,
+        )
+        assertEquals(3, plan.preview.settingsChanges)
+        assertTrue(plan.preview.hasChanges)
     }
 }
 

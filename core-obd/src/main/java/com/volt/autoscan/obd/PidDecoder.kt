@@ -38,15 +38,17 @@ object PidDecoder {
             if (!hexSpaceLine.matches(line)) continue
             val tokens = line.split(Regex("\\s+")).filter { it.isNotEmpty() }
             if (tokens.isEmpty()) continue
-            // ELM327 with ATH1 on CAN prints an 11-bit header (3 hex digits) followed by bytes incl. PCI.
-            if (tokens.size >= 2 && tokens[0].length == 3 && isHex(tokens[0]) &&
+            // ELM327 with ATH1 on CAN prints an 11-bit (3 hex digits) or 29-bit (8 hex digits)
+            // header followed by data bytes including the ISO-TP PCI byte.
+            val headerDigits = tokens[0].length
+            if ((headerDigits == 3 || headerDigits == 8) && tokens.size >= 2 && isHex(tokens[0]) &&
                 tokens.drop(1).all { it.length == 2 && isHex(it) }
             ) {
                 parsed.add(
                     ParsedLine(
                         bytes = emptyList(),
                         lineNo = lineNo,
-                        canHeader = tokens[0].toInt(16),
+                        canHeader = tokens[0].toLong(16).toInt(),
                         canData = tokens.drop(1).map { it.toInt(16) },
                     )
                 )
@@ -173,26 +175,28 @@ object PidDecoder {
      */
     fun hexTokens(response: String): List<Int> {
         val out = ArrayList<Int>()
-        for (line in parseLines(response)) {
+        val parsed = parseLines(response)
+        val canGroups = LinkedHashMap<Int, MutableList<List<Int>>>()
+        for (line in parsed) {
             val frame = line.canData
             if (frame != null) {
-                if (frame.isEmpty()) continue
-                val b0 = frame[0]
-                when ((b0 shr 4) and 0x0F) {
-                    0 -> {
-                        val len = (b0 and 0x0F).coerceAtMost((frame.size - 1).coerceAtLeast(0))
-                        out.addAll(frame.drop(1).take(len))
-                    }
-                    1 -> out.addAll(frame.drop(2))
-                    2 -> out.addAll(frame.drop(1))
-                    else -> {
-                        // Not a valid ISO-TP PCI (some adapters omit PCI even with headers on):
-                        // keep a positive service response starting at byte 0 as data.
-                        if (b0 in 0x40..0x7F) out.addAll(frame)
-                    }
-                }
+                if (frame.isNotEmpty()) canGroups.getOrPut(line.canHeader!!) { mutableListOf() }.add(frame)
             } else {
                 out.addAll(line.bytes)
+            }
+        }
+        for ((_, frames) in canGroups) {
+            val looksIsoTp = frames.any { f ->
+                val t = (f[0] shr 4) and 0x0F
+                // Types 0/1/2 are ISO-TP; 0x40..0x7F is a PCI-less positive OBD response.
+                t <= 2 && f.size >= 2
+            }
+            if (looksIsoTp) {
+                // Reassemble per ISO-TP length so trailing CAN padding bytes are never treated as data.
+                out.addAll(reassembleIsoTp(frames).flatten())
+            } else {
+                // Some adapters omit PCI bytes even with headers on; keep the raw frame bytes.
+                for (f in frames) out.addAll(f)
             }
         }
         return out

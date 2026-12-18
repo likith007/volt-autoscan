@@ -7,6 +7,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.widget.LinearLayout
+import androidx.core.widget.TextViewCompat
 import com.volt.autoscan.databinding.ViewMetricCardBinding
 import com.volt.autoscan.theme.VoltPalette
 
@@ -25,8 +26,12 @@ class MetricCardView @JvmOverloads constructor(
         orientation = VERTICAL
         gravity = Gravity.CENTER
         setPadding(context.dpInt(8), context.dpInt(6), context.dpInt(8), context.dpInt(6))
+        minimumHeight = context.dpInt(88)
         binding.metricTitle.typeface = Typeface.create("sans-serif", Typeface.BOLD)
         binding.metricValue.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            binding.metricValue, 12, 26, 1, TypedValue.COMPLEX_UNIT_SP,
+        )
         applyPalette(palette)
     }
 
@@ -48,7 +53,7 @@ class MetricCardView @JvmOverloads constructor(
         binding.metricUnit.visibility = if (unit.isBlank()) GONE else VISIBLE
         binding.metricSub.text = subtitle
         binding.metricValue.setTextColor(valueColor ?: if (accent) palette.accent else palette.textPrimary)
-        binding.metricValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (value.length > 4) 21f else 26f)
+        // Auto-size keeps long values legible inside the card at every font scale.
         // Never clear a listener installed by the host: telemetry re-renders call setData() every tick.
         if (onClick != null) {
             isClickable = true

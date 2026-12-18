@@ -144,8 +144,10 @@ class UsbSerialFacade(context: Context) {
                 device.productId == target.productId &&
                 UsbSerialDriverRegistry.chipsetFor(toDescriptor(device)) == target.chipset
         // A reused device path must not be mistaken for the previously authorised hardware.
+        // If the exact path is gone, allow a reconnect only when exactly one attached device
+        // matches the remembered VID/PID/chipset; multiple identical matches are ambiguous.
         return devices.firstOrNull { it.deviceName == target.deviceName && matches(it) }
-            ?: devices.firstOrNull { matches(it) }
+            ?: devices.filter { matches(it) }.singleOrNull()
     }
 
     fun hasPermission(target: AdapterTarget.UsbSerial): Boolean {
@@ -196,11 +198,13 @@ class UsbSerialFacade(context: Context) {
         }
         permissionReceiver = receiver
         try {
+            // Explicit package-scoped custom action: never receive permission results from
+            // other apps, only from the system USB service via our immutable-package PendingIntent.
             ContextCompat.registerReceiver(
                 appContext,
                 receiver,
                 IntentFilter(ACTION_USB_PERMISSION),
-                ContextCompat.RECEIVER_EXPORTED,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         } catch (e: Exception) {
             permissionReceiver = null
@@ -403,12 +407,12 @@ class UsbSerialFacade(context: Context) {
             }
         }
         try {
-            // USB attach/detach are protected system broadcasts; export flag ensures delivery.
+            // USB detach is a protected system broadcast; NOT_EXPORTED still receives system broadcasts.
             ContextCompat.registerReceiver(
                 appContext,
                 detachReceiver,
                 IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED),
-                ContextCompat.RECEIVER_EXPORTED,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         } catch (e: Exception) {
             runCatching { port.close(io) }

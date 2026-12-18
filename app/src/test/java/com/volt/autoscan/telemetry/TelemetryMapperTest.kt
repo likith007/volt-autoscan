@@ -343,20 +343,31 @@ class AlertsAndSettingsTest {
         assertEquals(13.0, bad.voltageHighV, 0.0)
     }
 
-    @Test fun stealthPaletteUsesThirtyFivePercentEmphasisAndWakesToFullNight() {
+    @Test fun stealthPaletteUsesThirtyFivePercentEmphasisAndMeetsContrast() {
         val nightText = VoltPalette.Night.textPrimary
         val dim = VoltPalette.StealthDimmed
         assertTrue(dim.stealthDimmed)
         assertFalse(VoltPalette.Night.stealthDimmed)
         assertFalse(VoltPalette.Day.stealthDimmed)
         assertTrue(VoltPalette.Day.isLight)
-        // Dimmed text is closer to the background than full night text.
+        // Dimmed text is closer to the background than full night text, but raised as far as
+        // needed to keep AA contrast on every dimmed surface.
         val bg = VoltPalette.Night.background
         fun channel(c: Int, shift: Int) = (c ushr shift) and 0xFF
         val fullDelta = kotlin.math.abs(channel(nightText, 16) - channel(bg, 16))
         val dimDelta = kotlin.math.abs(channel(dim.textPrimary, 16) - channel(bg, 16))
         assertTrue(dimDelta < fullDelta)
-        assertTrue(dimDelta.toDouble() / fullDelta.toDouble() in 0.30..0.40)
+        val surfaces = intArrayOf(dim.background, dim.surface, dim.surfaceAlt, dim.accentSoft)
+        for (fg in intArrayOf(dim.textPrimary, dim.textSecondary, dim.accent, dim.ok, dim.warning, dim.critical)) {
+            for (surface in surfaces) {
+                assertTrue("contrast ${VoltPalette.contrastRatio(fg, surface)}", VoltPalette.contrastRatio(fg, surface) >= 4.5)
+            }
+        }
+        // Surfaces themselves stay at the 35% stealth emphasis (surface fades toward background).
+        val nightSurface = VoltPalette.Night.surface
+        val surfaceDelta = kotlin.math.abs(channel(dim.surface, 16) - channel(bg, 16))
+        val fullSurfaceDelta = kotlin.math.abs(channel(nightSurface, 16) - channel(bg, 16))
+        assertTrue(surfaceDelta.toDouble() / fullSurfaceDelta.toDouble() in 0.30..0.40)
         assertEquals(VoltPalette.StealthDimmed, VoltPalette.dim(VoltPalette.Night, VoltPalette.STEALTH_EMPHASIS))
     }
 }

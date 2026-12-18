@@ -30,18 +30,20 @@ class ThemeController(
 
     private var wakeJob: Job? = null
     private var lastWakeAtMs: Long = 0L
+    private var generation: Long = 0L
+    private var lastMode: ThemeMode? = null
 
     init {
         scope.launch {
             store.settings.collect { s ->
                 synchronized(lock) {
-                    if (s.themeMode != ThemeMode.STEALTH) {
-                        wakeJob?.cancel(); wakeJob = null
-                        _stealthAwake.value = false
-                        _palette.value = VoltPalette.baseFor(s.themeMode)
-                    } else {
-                        _palette.value = if (_stealthAwake.value) VoltPalette.Night else VoltPalette.StealthDimmed
-                    }
+                    if (s.themeMode == lastMode) return@synchronized
+                    lastMode = s.themeMode
+                    generation++
+                    wakeJob?.cancel()
+                    wakeJob = null
+                    _stealthAwake.value = false
+                    _palette.value = paletteFor(s.themeMode, awake = false)
                 }
             }
         }
@@ -65,18 +67,19 @@ class ThemeController(
 
     /** Called for WARNING/CRITICAL alerts. No-op outside STEALTH. Throttled so it does not spam. */
     fun wake(reason: String = "") {
-        if (store.settings.value.themeMode != ThemeMode.STEALTH) return
-        val now = clock()
         synchronized(lock) {
+            if (store.settings.value.themeMode != ThemeMode.STEALTH) return
+            val now = clock()
             if (_stealthAwake.value && now - lastWakeAtMs < 5_000L) return
             lastWakeAtMs = now
             _stealthAwake.value = true
             _palette.value = VoltPalette.Night
             wakeJob?.cancel()
+            val token = ++generation
             wakeJob = scope.launch {
                 delay(wakeDurationMs)
                 synchronized(lock) {
-                    if (store.settings.value.themeMode == ThemeMode.STEALTH) {
+                    if (token == generation && store.settings.value.themeMode == ThemeMode.STEALTH) {
                         _stealthAwake.value = false
                         _palette.value = VoltPalette.StealthDimmed
                     }

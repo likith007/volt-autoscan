@@ -28,16 +28,18 @@ class BleGattTransport(
         const val DEFAULT_MTU = 247
         const val MIN_MTU = 23
         const val MAX_MTU = 517
+        const val BUFFERED_CHUNKS = 64
     }
 
     private val writeMutex = Mutex()
     private val accumulator = PromptAccumulator()
     @Volatile
-    private var channel: Channel<ByteArray> = Channel(Channel.UNLIMITED)
+    private var channel: Channel<ByteArray> = Channel(BUFFERED_CHUNKS)
 
     @Volatile private var opened: Boolean = false
     @Volatile private var disconnected: Boolean = false
     @Volatile private var closedByUser: Boolean = false
+    @Volatile private var listenerRef: BleGattListener? = null
 
     private val _resolvedProfile = MutableStateFlow<ResolvedBleProfile?>(null)
     val resolvedProfile: StateFlow<ResolvedBleProfile?> = _resolvedProfile.asStateFlow()
@@ -55,24 +57,34 @@ class BleGattTransport(
         closedByUser = false
         disconnected = false
         accumulator.clear()
-        channel = Channel(Channel.UNLIMITED)
+        val myChannel = Channel<ByteArray>(BUFFERED_CHUNKS)
+        channel = myChannel
         _resolvedProfile.value = null
         _negotiatedMtu.value = MIN_MTU
         mtuNegotiationError = null
-        client.listener = object : BleGattListener {
+        val myListener = object : BleGattListener {
             override fun onNotification(characteristicUuid: String, data: ByteArray) {
                 val profile = _resolvedProfile.value ?: return
                 if (BleUuids.normalize(characteristicUuid) != profile.notifyUuid) return
-                if (closedByUser) return
-                channel.trySend(data.copyOf())
+                if (closedByUser || channel !== myChannel) return
+                // Bounded queue: an overflowing/misbehaving notification stream fails the link
+                // instead of growing memory without limit.
+                if (myChannel.trySend(data.copyOf()).isFailure) {
+                    disconnected = true
+                    opened = false
+                    myChannel.close()
+                }
             }
 
             override fun onDisconnected(reason: String?) {
+                if (channel !== myChannel) return
                 disconnected = true
                 opened = false
-                channel.close()
+                myChannel.close()
             }
         }
+        listenerRef = myListener
+        client.listener = myListener
         try {
             client.connect(operationTimeoutMs)
             val services = client.discoverServices(operationTimeoutMs)
@@ -110,6 +122,18 @@ class BleGattTransport(
                 useIndication = resolved.useIndication,
                 timeoutMs = operationTimeoutMs,
             )
+            // A concurrent close()/disconnect can complete while the last GATT operation awaits;
+            // never report success after the session was already closed.
+            if (closedByUser || disconnected || channel !== myChannel) {
+                throw ObdException(
+                    ObdError(
+                        ObdErrorType.DISCONNECTED,
+                        "BLE connection was closed while opening the adapter",
+                        stage = ConnectionStage.TRANSPORT_CONNECTING,
+                        recovery = RecoveryHints.forError(ObdErrorType.DISCONNECTED, ConnectionStage.TRANSPORT_CONNECTING),
+                    )
+                )
+            }
             opened = true
         } catch (e: CancellationException) {
             cleanupAfterOpenFailure()
@@ -162,7 +186,9 @@ class BleGattTransport(
     private fun cleanupAfterOpenFailure() {
         opened = false
         closedByUser = true
-        client.listener = null
+        val ref = listenerRef
+        if (ref != null && client.listener === ref) client.listener = null
+        listenerRef = null
         channel.close()
         accumulator.clear()
         runCatching { client.disconnect() }
@@ -181,13 +207,17 @@ class BleGattTransport(
         )
         is BleGattException -> ObdException(
             ObdError(
-                if (e.errorType == ObdErrorType.PERMISSION_DENIED) ObdErrorType.PERMISSION_DENIED else ObdErrorType.DISCONNECTED,
+                if (e.errorType == ObdErrorType.PERMISSION_DENIED) ObdErrorType.PERMISSION_DENIED
+                else if (e.errorType == ObdErrorType.TIMEOUT) ObdErrorType.TIMEOUT
+                else ObdErrorType.DISCONNECTED,
                 "$prefix failed: ${e.message ?: "GATT error"}",
                 e,
                 stage = ConnectionStage.TRANSPORT_CONNECTED,
-                recovery = if (e.errorType == ObdErrorType.PERMISSION_DENIED) {
-                    RecoveryHints.forError(ObdErrorType.PERMISSION_DENIED, ConnectionStage.TRANSPORT_CONNECTED)
-                } else "The BLE link dropped or rejected the operation. Reconnect to re-establish GATT notifications; check adapter power and distance.",
+                recovery = when (e.errorType) {
+                    ObdErrorType.PERMISSION_DENIED -> RecoveryHints.forError(ObdErrorType.PERMISSION_DENIED, ConnectionStage.TRANSPORT_CONNECTED)
+                    ObdErrorType.TIMEOUT -> RecoveryHints.forError(ObdErrorType.TIMEOUT, ConnectionStage.TRANSPORT_CONNECTED)
+                    else -> "The BLE link dropped or rejected the operation. Reconnect to re-establish GATT notifications; check adapter power and distance."
+                }
             )
         )
         else -> ObdException(
@@ -300,7 +330,9 @@ class BleGattTransport(
     override fun close() {
         closedByUser = true
         opened = false
-        client.listener = null
+        val ref = listenerRef
+        if (ref != null && client.listener === ref) client.listener = null
+        listenerRef = null
         channel.close()
         accumulator.clear()
         runCatching { client.disconnect() }

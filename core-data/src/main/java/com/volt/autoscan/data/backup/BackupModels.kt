@@ -7,6 +7,7 @@ import com.volt.autoscan.data.HealthSnapshotEntity
 import com.volt.autoscan.data.MaintenanceItemEntity
 import com.volt.autoscan.data.RefuelEntity
 import com.volt.autoscan.data.TripEntity
+import com.volt.autoscan.data.VehicleEntity
 
 class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -14,6 +15,12 @@ class BackupException(message: String, cause: Throwable? = null) : Exception(mes
 data class BackupScan(
     val scan: DtcScanEntity,
     val records: List<DtcRecordEntity> = emptyList(),
+)
+
+/** A vehicle from a backup. [sourceId] is the file-local ID referenced by rows in the same backup. */
+data class PlannedVehicle(
+    val sourceId: Long,
+    val vehicle: VehicleEntity,
 )
 
 data class BackupDocument(
@@ -28,6 +35,8 @@ data class BackupDocument(
     val maintenance: List<MaintenanceItemEntity> = emptyList(),
     val alertEvents: List<AlertEventEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
+    /** Schema v2+ vehicle profiles. Schema v1 backups have no vehicle list and merge into the active vehicle. */
+    val vehicles: List<VehicleEntity> = emptyList(),
 ) {
     val totalRows: Int get() = trips.size + refuels.size + scans.size + healthSnapshots.size + maintenance.size + alertEvents.size
 }
@@ -40,6 +49,9 @@ data class ExistingSnapshot(
     val maintenance: List<MaintenanceItemEntity> = emptyList(),
     val alertEvents: List<AlertEventEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap(),
+    /** Target device vehicles (schema v2). Empty means a single implicit vehicle for legacy unit tests. */
+    val vehicles: List<VehicleEntity> = emptyList(),
+    val activeVehicleId: Long = 1L,
 )
 
 data class BackupPreview(
@@ -55,14 +67,17 @@ data class BackupPreview(
     val newAlertEvents: Int,
     val settingsChanges: Int,
     val duplicatesSkipped: Int,
+    val newVehicles: Int = 0,
 ) {
-    val newTotalRows: Int get() = newTrips + newRefuels + newScans + newDtcRecords + newHealthSnapshots + newMaintenance + newAlertEvents
+    val newTotalRows: Int get() = newTrips + newRefuels + newScans + newDtcRecords + newHealthSnapshots + newMaintenance + newAlertEvents + newVehicles
     val hasChanges: Boolean get() = newTotalRows > 0 || settingsChanges > 0
 }
 
 /**
- * Non-destructive merge plan: only rows that do not already exist are inserted, existing rows are
- * never deleted or updated (except settings keys explicitly listed in settingsUpdates).
+ * Non-destructive merge plan: only rows/vehicles that do not already exist are inserted, existing
+ * rows are never deleted or updated (except settings keys explicitly listed in settingsUpdates).
+ * Rows for newly planned vehicles use a negative vehicleId placeholder mapped to the new Room ID
+ * when [VoltRepository.restore] applies the plan.
  */
 data class BackupMergePlan(
     val preview: BackupPreview,
@@ -73,6 +88,9 @@ data class BackupMergePlan(
     val maintenance: List<MaintenanceItemEntity>,
     val alertEvents: List<AlertEventEntity>,
     val settingsUpdates: Map<String, String>,
+    val newVehicles: List<PlannedVehicle> = emptyList(),
+    /** True for schema v1 backups whose implicit single-vehicle settings map the active vehicle. */
+    val legacyBackup: Boolean = false,
 )
 
 data class RestoreResult(
@@ -84,4 +102,5 @@ data class RestoreResult(
     val maintenanceInserted: Int,
     val alertsInserted: Int,
     val settingsApplied: Int,
+    val vehiclesInserted: Int = 0,
 )

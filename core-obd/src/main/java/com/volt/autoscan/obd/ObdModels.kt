@@ -46,8 +46,8 @@ object RecoveryHints {
         ObdErrorType.PERMISSION_DENIED -> "Grant the requested Nearby devices / Bluetooth or USB permission in Android settings, then retry Reconnect."
         ObdErrorType.BLUETOOTH_UNAVAILABLE -> "Turn Bluetooth on, confirm the device has a working Bluetooth adapter, then retry."
         ObdErrorType.TIMEOUT -> when (stage) {
-            ConnectionStage.TRANSPORT_CONNECTING -> "Check the adapter is powered and reachable on the configured local IP/port, then retry."
-            ConnectionStage.TRANSPORT_CONNECTED, ConnectionStage.ADAPTER_INITIALIZING -> "The adapter did not answer. Check adapter power/seating and that the selected profile matches it, then retry."
+            ConnectionStage.TRANSPORT_CONNECTING -> "Check the adapter is powered and reachable on the selected connection (Bluetooth/Wi-Fi/USB) or target address/port, then retry."
+            ConnectionStage.TRANSPORT_CONNECTED, ConnectionStage.ADAPTER_INITIALIZING -> "The adapter did not answer. Check adapter power/seating and that the selected transport/profile matches it, then retry."
             else -> "The ECU/adapter did not answer in time. Check ignition and connection, then retry."
         }
         ObdErrorType.UNSUPPORTED_ADAPTER -> "This adapter/transport profile is not supported. Use a standard ELM327-compatible adapter or select the correct BLE profile / USB device."

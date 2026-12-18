@@ -142,9 +142,23 @@ object BackupSettings {
         map[KEY_VOLTAGE_LOW]?.toDoubleOrNull()?.let { if (SettingsValidator.validVoltage(it)) s = s.copy(voltageLowV = it) }
         map[KEY_VOLTAGE_HIGH]?.toDoubleOrNull()?.let { if (SettingsValidator.validVoltage(it)) s = s.copy(voltageHighV = it) }
         map[KEY_RPM_HIGH]?.toDoubleOrNull()?.let { if (SettingsValidator.validRpmHigh(it)) s = s.copy(rpmHigh = it) }
-        // Keep alert thresholds logically ordered.
-        if (s.coolantCriticalC <= s.coolantWarnC) s = s.copy(coolantCriticalC = s.coolantWarnC + 5.0)
-        if (s.voltageHighV <= s.voltageLowV) s = s.copy(voltageHighV = s.voltageLowV + 1.0)
+        // Keep alert thresholds logically ordered without pushing repaired values out of range.
+        if (s.coolantCriticalC <= s.coolantWarnC) {
+            val repairedCritical = (s.coolantWarnC + 5.0).coerceAtMost(150.0)
+            s = if (repairedCritical > s.coolantWarnC) {
+                s.copy(coolantCriticalC = repairedCritical)
+            } else {
+                s.copy(coolantWarnC = (s.coolantCriticalC - 5.0).coerceAtLeast(60.0))
+            }
+        }
+        if (s.voltageHighV <= s.voltageLowV) {
+            s = if (s.voltageLowV < 20.0) {
+                s.copy(voltageHighV = (s.voltageLowV + 1.0).coerceAtMost(20.0))
+            } else {
+                // Both values are already at the upper bound; repair to a valid ordered pair.
+                s.copy(voltageLowV = 19.0, voltageHighV = 20.0)
+            }
+        }
         return s
     }
 }

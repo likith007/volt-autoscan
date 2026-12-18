@@ -31,7 +31,9 @@ class PersistenceAndThemeTest {
             ecuMethodSec = 300.0, mafMethodSec = 210.0, sdMethodSec = 0.0,
         )
         val entity = with(TripPersistence) { state.toEntity() }
-        assertEquals(1, entity.id)
+        assertEquals(1L, entity.vehicleId)
+        val defaultVehicle = with(TripPersistence) { state.toEntity(7L) }
+        assertEquals(7L, defaultVehicle.vehicleId)
         val back = with(TripPersistence) { entity.toTripState() }
         assertEquals(state, back)
     }
@@ -118,10 +120,19 @@ class PersistenceAndThemeTest {
         assertTrue(stealth.stealthDimmed)
         assertFalse(stealth.isLight)
         assertEquals("STEALTH", stealth.name)
-        // Text starts as DCE4EE on 0A0D12; at 35% emphasis the channels land near the background.
+        // Surfaces fade 35% toward the night background; text is raised to keep AA contrast.
+        val nightSurfaceDelta = ((night.surface ushr 16) and 0xFF) - ((night.background ushr 16) and 0xFF)
+        val stealthSurfaceDelta = ((stealth.surface ushr 16) and 0xFF) - ((stealth.background ushr 16) and 0xFF)
+        assertTrue(stealthSurfaceDelta < nightSurfaceDelta)
         val dimText = stealth.textPrimary
-        val r = (dimText ushr 16) and 0xFF
-        assertTrue("Dimmed red channel should be much lower than original", r in 0x40..0x70)
+        for (surface in intArrayOf(stealth.background, stealth.surface, stealth.surfaceAlt, stealth.accentSoft)) {
+            assertTrue(VoltPalette.contrastRatio(dimText, surface) >= 4.5)
+            assertTrue(VoltPalette.contrastRatio(stealth.textSecondary, surface) >= 4.5)
+            assertTrue(VoltPalette.contrastRatio(stealth.accent, surface) >= 4.5)
+            assertTrue(VoltPalette.contrastRatio(stealth.ok, surface) >= 4.5)
+            assertTrue(VoltPalette.contrastRatio(stealth.warning, surface) >= 4.5)
+            assertTrue(VoltPalette.contrastRatio(stealth.critical, surface) >= 4.5)
+        }
         assertEquals(VoltPalette.Night, VoltPalette.baseFor(ThemeMode.NIGHT))
         assertEquals(VoltPalette.Day, VoltPalette.baseFor(ThemeMode.DAY))
         assertEquals(VoltPalette.StealthDimmed, VoltPalette.baseFor(ThemeMode.STEALTH))

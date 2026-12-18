@@ -1,5 +1,6 @@
 package com.volt.autoscan.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -8,10 +9,47 @@ import androidx.room.PrimaryKey
 import androidx.room.Relation
 
 /**
- * Room schema v1 for VOLT AutoScan. All rows are local to the device.
+ * Room schema v2 for VOLT AutoScan. Every vehicle-scoped row references the vehicle it belongs to;
+ * all flows and restore operations are isolated by [vehicleId]. All rows are local to the device.
  * Fuel/trip values are stored exactly as accumulated by the engines, with provenance labels.
  */
-@Entity(tableName = "trips", indices = [Index("startedAtMs"), Index("endedAtMs")])
+@Entity(tableName = "vehicles", indices = [Index("createdAtMs")])
+data class VehicleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val profileId: String = "hyundai-i20-pb-2011-1.2-kappa-mpi",
+    val displacementCc: Double = 1197.0,
+    val cylinders: Int = 4,
+    /** Enum name from the app's FuelBlend (E0, E10, E20). */
+    val fuelBlend: String = "E10",
+    val volumetricEfficiency: Double = 0.82,
+    val calibrationFactor: Double = 1.0,
+    val fuelPricePerLitre: Double = 0.0,
+    val currencySymbol: String = "₹",
+    val gaugeMaxLph: Double = 30.0,
+    val coolantWarnC: Double = 100.0,
+    val coolantCriticalC: Double = 115.0,
+    val voltageLowV: Double = 12.2,
+    val voltageHighV: Double = 15.2,
+    val rpmHigh: Double = 5500.0,
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+)
+
+/** Single-row table storing the selected vehicle so selection survives process death. */
+@Entity(tableName = "app_state")
+data class AppStateEntity(
+    @PrimaryKey val id: Int = 1,
+    val activeVehicleId: Long = 1L,
+)
+
+@Entity(
+    tableName = "trips",
+    indices = [
+        Index("startedAtMs"), Index("endedAtMs"), Index("vehicleId"),
+        Index(value = ["vehicleId", "startedAtMs"]), Index(value = ["vehicleId", "endedAtMs"]),
+    ],
+)
 data class TripEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val startedAtMs: Long,
@@ -36,12 +74,13 @@ data class TripEntity(
     val createdAtMs: Long = System.currentTimeMillis(),
     /** False means this trip stays in History but is excluded from Totals after a deliberate reset. */
     val includedInTotals: Boolean = true,
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
 )
 
-/** Durable state of the unfinished Current Session so process death does not discard or split it. */
+/** Durable state of the unfinished Current Session, one row per vehicle. */
 @Entity(tableName = "active_trip")
 data class ActiveTripEntity(
-    @PrimaryKey val id: Int = 1,
+    @PrimaryKey val vehicleId: Long = 1L,
     val startedAtMs: Long,
     val updatedAtMs: Long,
     val drivingSec: Double,
@@ -63,7 +102,7 @@ data class ActiveTripEntity(
     val sdMethodSec: Double,
 )
 
-@Entity(tableName = "refuels", indices = [Index("timestampMs")])
+@Entity(tableName = "refuels", indices = [Index("timestampMs"), Index("vehicleId"), Index(value = ["vehicleId", "timestampMs"])])
 data class RefuelEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val timestampMs: Long,
@@ -75,9 +114,10 @@ data class RefuelEntity(
     val notes: String? = null,
     val fullTank: Boolean = true,
     val createdAtMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
 )
 
-@Entity(tableName = "dtc_scans", indices = [Index("timestampMs")])
+@Entity(tableName = "dtc_scans", indices = [Index("timestampMs"), Index("vehicleId"), Index(value = ["vehicleId", "timestampMs"])])
 data class DtcScanEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val timestampMs: Long,
@@ -88,6 +128,7 @@ data class DtcScanEntity(
     val warnings: String = "",
     /** True for a user-confirmed manual Mode 04 event, never created automatically. */
     val clearEvent: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
 )
 
 @Entity(
@@ -121,7 +162,7 @@ data class DtcScanWithRecords(
     val records: List<DtcRecordEntity>,
 )
 
-@Entity(tableName = "health_snapshots", indices = [Index("timestampMs")])
+@Entity(tableName = "health_snapshots", indices = [Index("timestampMs"), Index("vehicleId"), Index(value = ["vehicleId", "timestampMs"])])
 data class HealthSnapshotEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val timestampMs: Long,
@@ -132,9 +173,10 @@ data class HealthSnapshotEntity(
     val summary: String,
     val categoriesJson: String,
     val criticalJson: String = "[]",
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
 )
 
-@Entity(tableName = "maintenance_items", indices = [Index("completed")])
+@Entity(tableName = "maintenance_items", indices = [Index("completed"), Index("vehicleId")])
 data class MaintenanceItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -144,9 +186,10 @@ data class MaintenanceItemEntity(
     val completed: Boolean = false,
     val completedAtMs: Long? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
 )
 
-@Entity(tableName = "alert_events", indices = [Index("timestampMs"), Index("key")])
+@Entity(tableName = "alert_events", indices = [Index("timestampMs"), Index("key"), Index("vehicleId")])
 data class AlertEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val timestampMs: Long,
@@ -155,4 +198,5 @@ data class AlertEventEntity(
     val message: String,
     val severity: String,
     val acknowledged: Boolean = false,
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
 )

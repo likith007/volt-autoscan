@@ -82,8 +82,11 @@ class EncryptedBackupTest {
         assertEquals(BackupCodec.encode(doc), BackupCodec.encode(EncryptedBackup.decode(plain)))
         // A password supplied for a plaintext file does not break backwards compatibility.
         assertEquals(BackupCodec.encode(doc), BackupCodec.encode(EncryptedBackup.decode(plain, "ignored")))
-        val legacy = plain.replace("\"schemaVersion\": 1", "\"schemaVersion\": 1")
-        assertEquals(1, EncryptedBackup.decode(legacy).schemaVersion)
+        // A legacy schema-v1 file without a vehicles array still decodes and maps rows to vehicle 1.
+        val legacy = """{"format":"volt-autoscan-backup","schemaVersion":1,"exportedAtMs":1,"trips":[]}"""
+        val legacyDoc = EncryptedBackup.decode(legacy)
+        assertEquals(1, legacyDoc.schemaVersion)
+        assertTrue(legacyDoc.vehicles.isEmpty())
     }
 
     @Test fun wrongPasswordIsRejectedWithoutData() {

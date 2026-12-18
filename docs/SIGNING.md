@@ -1,6 +1,6 @@
 # Signing the release APK
 
-For 1.0.1, `~/keystores/volt-autoscan.jks` **does not exist** in the build environment, and no production key was generated or guessed. The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is signed with the standard Android debug key; the release APK produced here is **unsigned** (`app/build/outputs/apk/release/app-release-unsigned.apk`).
+For 2.0.0, `~/keystores/volt-autoscan.jks` **does not exist** in the build environment, and no production key was generated or guessed. The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is signed with the standard Android debug key; the release APK produced here is **unsigned** (`app/build/outputs/apk/release/app-release-unsigned.apk`).
 
 ## 1. Create the keystore (once, keep it safe)
 
@@ -72,7 +72,7 @@ ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"   # adjust to installed b
   app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The 1.0.1 debug APK verifies with APK Signature Scheme v2 using the standard Android debug certificate (`CN=Android Debug`); it is intended for sideloading/testing only, not store distribution.
+The 2.0.0 debug APK verifies with the standard Android debug certificate (`CN=Android Debug`); it is intended for sideloading/testing only, not store distribution.
 
 ## 4. CI / GitHub Actions
 
@@ -93,6 +93,6 @@ When all required secrets are configured, CI signs the release APK and uploads i
 
 Bump `versionCode` and `versionName` in `app/build.gradle.kts` (`defaultConfig`) before each release and update `CHANGELOG.md`.
 
-The in-app update checker compares the GitHub latest release `tag_name` (e.g. `v1.0.1`) against `BuildConfig.VERSION_NAME` using semantic-version comparison. Publish GitHub Releases with production-signed APK assets attached when distributing publicly. For 1.0.1, the GitHub `v1.0.1` release is a **pre-release** containing debug-key-signed testing APKs only: `VOLT-AutoScan-1.0.1-debug.apk` and `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (release build signed locally with the Android debug key; not production signed). Because the latter uses app ID `com.volt.autoscan`, a future production-signed release will require uninstalling it first. The unsigned Gradle release APK is not uploaded as an installable asset; sign it with a real release keystore per the steps above before publishing a production release.
+The in-app update checker compares the GitHub latest release `tag_name` (e.g. `v1.0.1`) against `BuildConfig.VERSION_NAME` using semantic-version comparison. Publish GitHub Releases with production-signed APK assets attached when distributing publicly. The existing GitHub `v1.0.1` release is a **pre-release** containing debug-key-signed testing APKs only: `VOLT-AutoScan-1.0.1-debug.apk` and `VOLT-AutoScan-1.0.1-release-debug-signed.apk` (release build signed locally with the Android debug key; not production signed). Because the latter uses app ID `com.volt.autoscan`, a future production-signed release will require uninstalling it first. The unsigned Gradle release APK is not uploaded as an installable asset; sign it with a real release keystore per the steps above before publishing a production release. **2.0.0 is not published**; no production-signed 2.0.0 APK exists.
 
-For final 1.0.1 APK sizes and SHA-256 values, see [RELEASE.md](RELEASE.md).
+For final APK sizes and SHA-256 values, see [RELEASE.md](RELEASE.md).

@@ -1,8 +1,8 @@
-# Branding — VOLT AutoScan 1.0.1
+# Branding — VOLT AutoScan 2.0.0
 
 ## Concept
 
-The 1.0.1 identity is **original vector artwork**, not a recolor or reuse of the old `ic_launcher_volt.xml` asset (which was deleted). It is built around:
+The identity (introduced in 1.0.1 and unchanged in 2.0.0) is **original vector artwork**, not a recolor or reuse of the old `ic_launcher_volt.xml` asset (which was deleted). It is built around:
 
 - **Palette:** deep black/graphite surfaces, electric blue → cyan gradients, restrained glow/reflections and crisp edges.
 - **Mark:** an OBD-II connector/port silhouette framed by a radar ring/sweep with a subtle vehicle/engine diagnostic pulse cue.
@@ -41,7 +41,7 @@ Committed under `docs/branding/`:
 - `splash_landscape_1024x600_preview.png` — K2501 1024×600 landscape splash preview.
 - `splash_portrait_phone_preview.png` — portrait phone splash preview.
 
-Real-device 1.0.1 splash/dashboard/About dialog validation on the K2501 1024×600 head unit is recorded in [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+Real-device 1.0.1 splash/dashboard/About dialog validation on the K2501 1024×600 head unit is recorded in [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md). Branding is unchanged in 2.0.0; the 2.0.0 UI has not yet been visually validated on device.
 
 ## Splash and motion behaviour
 
@@ -51,7 +51,7 @@ Real-device 1.0.1 splash/dashboard/About dialog validation on the K2501 1024×60
 - Navigation is single-shot and the Handler/OnPreDraw callback is cleaned up in `onDestroy`.
 - `ScanRadarView` caches shaders only on `onSizeChanged`, caches the system-animation motion setting on attach/visibility/active changes (no per-frame Settings binder call), preallocates paths/paints/rects, and draws a static frame when inactive or when reduced motion is enabled.
 
-## APK packaging verification (1.0.1)
+## APK packaging verification (1.0.1; branding unchanged in 2.0.0)
 
 After a forced clean build (`--rerun-tasks`), `app-debug.apk` was checked with `unzip -l` and `aapt2 dump badging`:
 

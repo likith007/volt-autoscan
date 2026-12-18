@@ -14,9 +14,12 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.volt.autoscan.theme.VoltPalette
 import com.volt.autoscan.ui.Motion
 import com.volt.autoscan.ui.ScanRadarView
@@ -42,19 +45,36 @@ class SplashActivity : AppCompatActivity() {
         setupWindow()
         val p = VoltPalette.Night
         val animate = Motion.animationsEnabled(this)
+        val dm = resources.displayMetrics
+        val radarSize = minOf(dp(148f), dm.widthPixels * 0.36f, dm.heightPixels * 0.34f)
+            .coerceAtLeast(minOf(dp(96f), dm.widthPixels * 0.24f))
+        val wordmarkWidth = minOf(dp(196f), dm.widthPixels * 0.68f)
+            .coerceAtLeast(minOf(dp(128f), dm.widthPixels * 0.42f))
+        val wordmarkHeight = wordmarkWidth * (84f / 196f)
 
-        val root = FrameLayout(this).apply {
+        val scroll = ScrollView(this).apply {
             setBackgroundResource(R.drawable.bg_splash)
+            isFillViewport = true
+            clipToPadding = false
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setPadding(dpInt(24), dpInt(24), dpInt(24), dpInt(24))
         }
+        val basePadding = intArrayOf(column.paddingLeft, column.paddingTop, column.paddingRight, column.paddingBottom)
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            column.setPadding(
+                basePadding[0] + bars.left, basePadding[1] + bars.top,
+                basePadding[2] + bars.right, basePadding[3] + bars.bottom,
+            )
+            insets
+        }
         radar = ScanRadarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dpInt(148), dpInt(148))
+            layoutParams = LinearLayout.LayoutParams(radarSize.toInt(), radarSize.toInt())
             setActive(animate)
         }
         column.addView(radar)
@@ -66,7 +86,7 @@ class SplashActivity : AppCompatActivity() {
             adjustViewBounds = true
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "VOLT AutoScan"
-            layoutParams = LinearLayout.LayoutParams(dpInt(196), dpInt(84))
+            layoutParams = LinearLayout.LayoutParams(wordmarkWidth.toInt(), wordmarkHeight.toInt())
         })
         column.addView(android.view.View(this).apply {
             layoutParams = LinearLayout.LayoutParams(1, dpInt(10))
@@ -77,22 +97,20 @@ class SplashActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             letterSpacing = 0.14f
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         })
         column.addView(TextView(this).apply {
             text = "OBD-II Diagnostics & Vehicle Health"
             setTextColor(p.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dpInt(6)
-                gravity = Gravity.CENTER_HORIZONTAL
             }
         })
-        root.addView(column)
-        setContentView(root)
+        scroll.addView(column)
+        setContentView(scroll)
+        ViewCompat.requestApplyInsets(scroll)
         Ui.applyWindow(window, p)
 
         // Recreations (rotation / theme change) should not replay the splash pause. Otherwise start
@@ -108,14 +126,14 @@ class SplashActivity : AppCompatActivity() {
         } else {
             val listener = object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
-                    root.viewTreeObserver.removeOnPreDrawListener(this)
+                    scroll.viewTreeObserver.removeOnPreDrawListener(this)
                     preDrawListener = null
                     handler.postDelayed(navigateRunnable, delay)
                     return true
                 }
             }
             preDrawListener = listener
-            root.viewTreeObserver.addOnPreDrawListener(listener)
+            scroll.viewTreeObserver.addOnPreDrawListener(listener)
         }
     }
 

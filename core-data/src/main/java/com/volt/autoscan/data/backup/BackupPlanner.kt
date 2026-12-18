@@ -7,13 +7,22 @@ import com.volt.autoscan.data.HealthSnapshotEntity
 import com.volt.autoscan.data.MaintenanceItemEntity
 import com.volt.autoscan.data.RefuelEntity
 import com.volt.autoscan.data.TripEntity
+import com.volt.autoscan.data.VehicleEntity
 
 /**
  * Pure merge planner used by the restore preview and by tests. Import is additive: duplicates already
  * present on the device are skipped and nothing existing is deleted or overwritten except matching
  * settings keys, which are listed explicitly as settingsUpdates.
+ *
+ * Schema v1 backups (no vehicles list) merge into the currently active vehicle, preserving legacy
+ * single-vehicle restore semantics. Schema v2 backups map every incoming vehicle to an existing
+ * vehicle with the same identity or schedule a new vehicle; rows are duplicate-checked per target
+ * vehicle so data from different vehicles is never mixed or wrongly skipped.
  */
 object BackupPlanner {
+    private data class VehicleKey(
+        val name: String, val profileId: String, val displacementCc: Double, val cylinders: Int, val fuelBlend: String,
+    )
     private data class TripKey(val startedAtMs: Long, val endedAtMs: Long, val distanceKm: Double, val fuelUsedL: Double)
     private data class RefuelKey(val timestampMs: Long, val litres: Double, val totalCost: Double, val odometerKm: Double?, val station: String?)
     private data class ScanKey(val timestampMs: Long, val stored: Int, val pending: Int, val permanent: Int, val clear: Boolean)
@@ -21,6 +30,7 @@ object BackupPlanner {
     private data class MaintenanceKey(val title: String, val createdAtMs: Long)
     private data class AlertKey(val timestampMs: Long, val key: String, val title: String, val message: String)
 
+    private fun vehicleKey(v: VehicleEntity) = VehicleKey(v.name.trim(), v.profileId, v.displacementCc, v.cylinders, v.fuelBlend)
     private fun tripKey(t: TripEntity) = TripKey(t.startedAtMs, t.endedAtMs, t.distanceKm, t.fuelUsedL)
     private fun refuelKey(r: RefuelEntity) = RefuelKey(r.timestampMs, r.litres, r.totalCost, r.odometerKm, r.station)
     private fun scanKey(s: DtcScanEntity) = ScanKey(s.timestampMs, s.storedCount, s.pendingCount, s.permanentCount, s.clearEvent)
@@ -30,50 +40,115 @@ object BackupPlanner {
 
     fun plan(document: BackupDocument, existing: ExistingSnapshot): BackupMergePlan {
         var duplicates = 0
+        val legacyBackup = document.vehicles.isEmpty()
+        val sourceToTarget = HashMap<Long, Long>()
+        val newVehicles = ArrayList<PlannedVehicle>()
 
-        val existingTrips = existing.trips.mapTo(HashSet()) { tripKey(it) }
+        if (legacyBackup) {
+            // Legacy backups have implicit vehicleId=1 and merge into the active vehicle.
+            sourceToTarget[1L] = existing.activeVehicleId
+        } else {
+            val existingByKey = HashMap<VehicleKey, Long>()
+            for (v in existing.vehicles.sortedBy { it.id }) existingByKey.putIfAbsent(vehicleKey(v), v.id)
+            val plannedByKey = HashMap<VehicleKey, Long>()
+            for (v in document.vehicles) {
+                val key = vehicleKey(v)
+                val existingId = existingByKey[key]
+                if (existingId != null) {
+                    sourceToTarget[v.id] = existingId
+                } else {
+                    val alreadyPlanned = plannedByKey[key]
+                    if (alreadyPlanned != null) {
+                        sourceToTarget[v.id] = alreadyPlanned
+                    } else {
+                        // Negative vehicleId marks a newly planned vehicle; restore maps it to the real Room id.
+                        val placeholder = -v.id
+                        plannedByKey[key] = placeholder
+                        sourceToTarget[v.id] = placeholder
+                        newVehicles.add(PlannedVehicle(sourceId = v.id, vehicle = v.copy(id = 0)))
+                    }
+                }
+            }
+        }
+
+        fun targetFor(sourceVehicleId: Long): Long =
+            sourceToTarget[sourceVehicleId]
+                ?: if (legacyBackup) existing.activeVehicleId
+                else throw BackupException("Backup row references unlisted vehicle id $sourceVehicleId")
+
+        val existingTripsByVehicle = HashMap<Long, MutableSet<TripKey>>()
         val newTrips = ArrayList<TripEntity>()
         for (t in document.trips) {
-            if (existingTrips.add(tripKey(t))) newTrips.add(t.copy(id = 0)) else duplicates++
+            val target = targetFor(t.vehicleId)
+            val set = existingTripsByVehicle.getOrPut(target) {
+                existing.trips.filter { it.vehicleId == target }.mapTo(HashSet()) { tripKey(it) }
+            }
+            if (set.add(tripKey(t))) newTrips.add(t.copy(id = 0, vehicleId = target)) else duplicates++
         }
 
-        val existingRefuels = existing.refuels.mapTo(HashSet()) { refuelKey(it) }
+        val existingRefuelsByVehicle = HashMap<Long, MutableSet<RefuelKey>>()
         val newRefuels = ArrayList<RefuelEntity>()
         for (r in document.refuels) {
-            if (existingRefuels.add(refuelKey(r))) newRefuels.add(r.copy(id = 0)) else duplicates++
+            val target = targetFor(r.vehicleId)
+            val set = existingRefuelsByVehicle.getOrPut(target) {
+                existing.refuels.filter { it.vehicleId == target }.mapTo(HashSet()) { refuelKey(it) }
+            }
+            if (set.add(refuelKey(r))) newRefuels.add(r.copy(id = 0, vehicleId = target)) else duplicates++
         }
 
-        val existingScans = existing.scans.mapTo(HashSet()) { scanKey(it) }
+        val existingScansByVehicle = HashMap<Long, MutableSet<ScanKey>>()
         val newScans = ArrayList<BackupScan>()
         for (s in document.scans) {
-            if (existingScans.add(scanKey(s.scan))) {
+            val target = targetFor(s.scan.vehicleId)
+            val set = existingScansByVehicle.getOrPut(target) {
+                existing.scans.filter { it.vehicleId == target }.mapTo(HashSet()) { scanKey(it) }
+            }
+            if (set.add(scanKey(s.scan))) {
                 // Strip all local IDs; the repository assigns a new scanId when inserting children.
-                val cleanScan = s.scan.copy(id = 0)
+                val cleanScan = s.scan.copy(id = 0, vehicleId = target)
                 val cleanRecords = s.records.map { it.copy(id = 0, scanId = 0) }
                 newScans.add(BackupScan(cleanScan, cleanRecords))
             } else duplicates++
         }
 
-        val existingHealth = existing.healthSnapshots.mapTo(HashSet()) { healthKey(it) }
+        val existingHealthByVehicle = HashMap<Long, MutableSet<HealthKey>>()
         val newHealth = ArrayList<HealthSnapshotEntity>()
         for (h in document.healthSnapshots) {
-            if (existingHealth.add(healthKey(h))) newHealth.add(h.copy(id = 0)) else duplicates++
+            val target = targetFor(h.vehicleId)
+            val set = existingHealthByVehicle.getOrPut(target) {
+                existing.healthSnapshots.filter { it.vehicleId == target }.mapTo(HashSet()) { healthKey(it) }
+            }
+            if (set.add(healthKey(h))) newHealth.add(h.copy(id = 0, vehicleId = target)) else duplicates++
         }
 
-        val existingMaintenance = existing.maintenance.mapTo(HashSet()) { maintenanceKey(it) }
+        val existingMaintenanceByVehicle = HashMap<Long, MutableSet<MaintenanceKey>>()
         val newMaintenance = ArrayList<MaintenanceItemEntity>()
         for (m in document.maintenance) {
-            if (existingMaintenance.add(maintenanceKey(m))) newMaintenance.add(m.copy(id = 0)) else duplicates++
+            val target = targetFor(m.vehicleId)
+            val set = existingMaintenanceByVehicle.getOrPut(target) {
+                existing.maintenance.filter { it.vehicleId == target }.mapTo(HashSet()) { maintenanceKey(it) }
+            }
+            if (set.add(maintenanceKey(m))) newMaintenance.add(m.copy(id = 0, vehicleId = target)) else duplicates++
         }
 
-        val existingAlerts = existing.alertEvents.mapTo(HashSet()) { alertKey(it) }
+        val existingAlertsByVehicle = HashMap<Long, MutableSet<AlertKey>>()
         val newAlerts = ArrayList<AlertEventEntity>()
         for (a in document.alertEvents) {
-            if (existingAlerts.add(alertKey(a))) newAlerts.add(a.copy(id = 0)) else duplicates++
+            val target = targetFor(a.vehicleId)
+            val set = existingAlertsByVehicle.getOrPut(target) {
+                existing.alertEvents.filter { it.vehicleId == target }.mapTo(HashSet()) { alertKey(it) }
+            }
+            if (set.add(alertKey(a))) newAlerts.add(a.copy(id = 0, vehicleId = target)) else duplicates++
         }
 
+        // Schema v2 backups carry each vehicle profile in `vehicles`; existing vehicle profiles
+        // are never overwritten by restore, so only global display settings are applied from the
+        // top-level settings map. Schema v1 backups have no vehicle list, so their settings map
+        // (including single-vehicle fields) keeps legacy restore semantics for the active vehicle.
+        val globalOnly = setOf("theme", "rail_side")
         val settingsUpdates = LinkedHashMap<String, String>()
         for ((k, v) in document.settings.toSortedMap()) {
+            if (!legacyBackup && k !in globalOnly) continue
             if (existing.settings[k] != v) settingsUpdates[k] = v
         }
 
@@ -91,11 +166,13 @@ object BackupPlanner {
             newAlertEvents = newAlerts.size,
             settingsChanges = settingsUpdates.size,
             duplicatesSkipped = duplicates,
+            newVehicles = newVehicles.size,
         )
         return BackupMergePlan(
             preview = preview,
             trips = newTrips, refuels = newRefuels, scans = newScans, healthSnapshots = newHealth,
             maintenance = newMaintenance, alertEvents = newAlerts, settingsUpdates = settingsUpdates,
+            newVehicles = newVehicles, legacyBackup = legacyBackup,
         )
     }
 }

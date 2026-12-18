@@ -1,7 +1,7 @@
 package com.volt.autoscan.obd
 
 /** Reusable incremental byte framer for ELM327 replies terminated by a '>' prompt. */
-class PromptAccumulator {
+class PromptAccumulator(private val maxBytes: Int = MAX_BYTES) {
     private val pending = ArrayDeque<Byte>()
 
     val size: Int @Synchronized get() = pending.size
@@ -10,7 +10,11 @@ class PromptAccumulator {
     fun append(data: ByteArray, offset: Int = 0, length: Int = data.size - offset) {
         if (length <= 0 || offset < 0 || offset >= data.size) return
         val end = minOf(data.size, offset + length)
-        for (i in offset until end) pending.addLast(data[i])
+        for (i in offset until end) {
+            // Keep the buffer bounded: a misbehaving/noisy adapter must never grow memory without limit.
+            while (pending.size >= maxBytes.coerceAtLeast(1)) pending.removeFirst()
+            pending.addLast(data[i])
+        }
     }
 
     fun appendAscii(text: String) = append(text.toByteArray(Charsets.US_ASCII))
@@ -55,5 +59,6 @@ class PromptAccumulator {
 
     private companion object {
         const val PROMPT: Byte = 0x3E // '>'
+        const val MAX_BYTES = 65_536
     }
 }

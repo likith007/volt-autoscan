@@ -51,12 +51,12 @@ data class VoltPalette(
             surface = 0xFF131820.toInt(),
             surfaceAlt = 0xFF1B2330.toInt(),
             textPrimary = 0xFFDCE4EE.toInt(),
-            textSecondary = 0xFF93A1B5.toInt(),
-            accent = 0xFF4DA3FF.toInt(),
-            accentSoft = 0xFF1E3A5C.toInt(),
+            textSecondary = 0xFF9AA9BD.toInt(),
+            accent = 0xFF58ABFF.toInt(),
+            accentSoft = 0xFF17304D.toInt(),
             ok = 0xFF39D98A.toInt(),
             warning = 0xFFFFB020.toInt(),
-            critical = 0xFFFF5C5C.toInt(),
+            critical = 0xFFFF6B6B.toInt(),
             track = 0xFF202A38.toInt(),
             outline = 0xFF2A3546.toInt(),
             isLight = false,
@@ -68,12 +68,12 @@ data class VoltPalette(
             surface = 0xFFFFFFFF.toInt(),
             surfaceAlt = 0xFFE3E9F1.toInt(),
             textPrimary = 0xFF0F172A.toInt(),
-            textSecondary = 0xFF556377.toInt(),
-            accent = 0xFF0B6FD6.toInt(),
+            textSecondary = 0xFF4F5D70.toInt(),
+            accent = 0xFF075CA8.toInt(),
             accentSoft = 0xFFD7E8FB.toInt(),
-            ok = 0xFF0E8A55.toInt(),
-            warning = 0xFFB36A00.toInt(),
-            critical = 0xFFC62828.toInt(),
+            ok = 0xFF0A6B42.toInt(),
+            warning = 0xFF8A4F00.toInt(),
+            critical = 0xFFB71C1C.toInt(),
             track = 0xFFD8E0EA.toInt(),
             outline = 0xFFC9D4E1.toInt(),
             isLight = true,
@@ -82,23 +82,54 @@ data class VoltPalette(
 
         const val STEALTH_EMPHASIS = 0.35f
 
-        /** Blends every colour toward the night background, leaving ~35% emphasis. */
+        /** Blends surfaces toward the night background while keeping text/status colours >= 4.5:1. */
         val StealthDimmed: VoltPalette = dim(Night, STEALTH_EMPHASIS)
 
+        fun contrastRatio(a: Int, b: Int): Double {
+            val la = relativeLuminance(a)
+            val lb = relativeLuminance(b)
+            val hi = maxOf(la, lb)
+            val lo = minOf(la, lb)
+            return (hi + 0.05) / (lo + 0.05)
+        }
+
+        /**
+         * Surfaces fade toward the night background by [emphasis]; foreground text, status and
+         * accent colours start at that blend and are raised only as far as needed to keep at least
+         * WCAG AA 4.5:1 contrast on every stealth surface (including accentSoft controls).
+         */
         fun dim(base: VoltPalette, emphasis: Float): VoltPalette {
-            fun mix(color: Int): Int = blend(base.background, color, emphasis)
+            val f = emphasis.coerceIn(0f, 1f)
+            val bg = base.background
+            val surface = blend(bg, base.surface, f)
+            val surfaceAlt = blend(bg, base.surfaceAlt, f)
+            val accentSoft = blend(bg, base.accentSoft, f)
+            val track = blend(bg, base.track, f)
+            val outline = blend(bg, base.outline, f)
+            val surfaces = intArrayOf(bg, surface, surfaceAlt, accentSoft)
+            fun ensureText(color: Int): Int {
+                var frac = f
+                var candidate = blend(bg, color, frac)
+                var steps = 0
+                while (steps < 60 && surfaces.minOf { contrastRatio(candidate, it) } < 4.5) {
+                    frac = (frac + 0.01f).coerceAtMost(1f)
+                    candidate = blend(bg, color, frac)
+                    steps++
+                }
+                return candidate
+            }
             return base.copy(
-                surface = mix(base.surface),
-                surfaceAlt = mix(base.surfaceAlt),
-                textPrimary = mix(base.textPrimary),
-                textSecondary = mix(base.textSecondary),
-                accent = mix(base.accent),
-                accentSoft = mix(base.accentSoft),
-                ok = mix(base.ok),
-                warning = mix(base.warning),
-                critical = mix(base.critical),
-                track = mix(base.track),
-                outline = mix(base.outline),
+                surface = surface,
+                surfaceAlt = surfaceAlt,
+                accentSoft = accentSoft,
+                textPrimary = ensureText(base.textPrimary),
+                textSecondary = ensureText(base.textSecondary),
+                accent = ensureText(base.accent),
+                ok = ensureText(base.ok),
+                warning = ensureText(base.warning),
+                critical = ensureText(base.critical),
+                track = track,
+                outline = outline,
                 stealthDimmed = true,
             )
         }

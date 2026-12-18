@@ -1,6 +1,7 @@
 package com.volt.autoscan.ui
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.Gravity
@@ -25,25 +26,41 @@ class RailSlotView @JvmOverloads constructor(
         gravity = Gravity.CENTER
         isClickable = true
         isFocusable = true
-        setPadding(context.dpInt(4), context.dpInt(6), context.dpInt(4), context.dpInt(6))
+        minimumHeight = context.dpInt(56)
+        setPadding(context.dpInt(3), context.dpInt(5), context.dpInt(3), context.dpInt(5))
         binding.slotLabel.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        binding.slotBadge.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
     fun bind(label: String, icon: NavIcon, selected: Boolean, palette: VoltPalette, badge: String? = null) {
         this.selected = selected
         this.palette = palette
+        isSelected = selected
+        binding.slotLabel.isSelected = selected
+        binding.slotIcon.isSelected = selected
         binding.slotLabel.text = label
         binding.slotLabel.setTextColor(if (selected) palette.accent else palette.textSecondary)
-        binding.slotLabel.contentDescription = label
+        binding.slotLabel.contentDescription = null
         binding.slotIcon.setIcon(icon, if (selected) palette.accent else palette.textSecondary)
-        background = if (selected) Ui.rounded(palette.accentSoft, context.dp(14f), palette.accent, context.dpInt(1)) else null
+        val fill = if (selected) palette.accentSoft else Color.TRANSPARENT
+        val stroke = if (selected) palette.accent else null
+        background = Ui.ripple(
+            Ui.rounded(fill, context.dp(14f), stroke, if (selected) context.dpInt(1) else 0),
+            palette.accent,
+            0.18f,
+        )
         if (badge.isNullOrBlank()) {
             binding.slotBadge.visibility = GONE
         } else {
             binding.slotBadge.visibility = VISIBLE
             binding.slotBadge.text = badge
-            binding.slotBadge.setTextColor(palette.textSecondary)
+            binding.slotBadge.setTextColor(if (selected) palette.accent else palette.textSecondary)
         }
-        contentDescription = if (badge.isNullOrBlank()) label else "$label, $badge"
+        contentDescription = buildString {
+            append(label)
+            if (!badge.isNullOrBlank()) append(", ").append(badge)
+            if (selected) append(", selected")
+        }
     }
 }

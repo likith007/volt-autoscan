@@ -119,12 +119,13 @@ class Elm327AdapterDriver : AdapterDriver {
                 val type = if (atz.status == ElmStatus.TIMEOUT && supported.isEmpty() && identity == "ELM327-compatible adapter") {
                     ObdErrorType.ADAPTER_INIT_FAILED
                 } else ObdErrorType.ECU_COMMUNICATION_FAILED
+                val failingStage = if (type == ObdErrorType.ADAPTER_INIT_FAILED) ConnectionStage.ADAPTER_INITIALIZING else ConnectionStage.ECU_RESPONDING
                 throw ObdException(
                     ObdError(
                         type,
                         "No response to 0100: check ignition, adapter seating and vehicle OBD-II support",
-                        stage = if (type == ObdErrorType.ADAPTER_INIT_FAILED) ConnectionStage.ADAPTER_INITIALIZING else ConnectionStage.ECU_RESPONDING,
-                        recovery = RecoveryHints.forError(type, ConnectionStage.ECU_RESPONDING),
+                        stage = failingStage,
+                        recovery = RecoveryHints.forError(type, failingStage),
                     )
                 )
             }

@@ -73,9 +73,13 @@ class WifiFacade(context: Context) {
         val cm = connectivityManager ?: return
         val active: Network? = runCatching { cm.activeNetwork }.getOrNull()
         if (active != null && hasWifiTransport(cm, active)) return
-        val wifiNetwork = runCatching {
-            cm.allNetworks.firstOrNull { it != active && hasWifiTransport(cm, it) }
-        }.getOrNull() ?: return
+        // Only bind when exactly one Wi-Fi transport network is present. If several candidate
+        // networks exist, guessing could send adapter traffic to the wrong network; fall back to
+        // the default route instead of picking arbitrarily.
+        val matches = runCatching {
+            cm.allNetworks.filter { it != null && it != active && hasWifiTransport(cm, it) }
+        }.getOrNull().orEmpty()
+        val wifiNetwork = matches.singleOrNull() ?: return
         try {
             wifiNetwork.bindSocket(socket)
         } catch (e: IOException) {
@@ -90,6 +94,8 @@ class WifiFacade(context: Context) {
     }
 
     private fun hasWifiTransport(cm: ConnectivityManager, network: Network): Boolean = runCatching {
-        cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }.getOrDefault(false)
 }

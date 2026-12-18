@@ -12,19 +12,18 @@
 
 JVM unit tests run on the host JDK (target bytecode 17). JUnit 4 XML reports are written to `<module>/build/test-results/testDebugUnitTest/TEST-*.xml` for Android modules (`:app`, `:core-obd`, `:core-data`) and `core-fuel/build/test-results/test/TEST-*.xml` for the pure-Kotlin `:core-fuel` module. The root `testDebugUnitTest` alias in `build.gradle.kts` depends on `:core-fuel:test`, so `./gradlew testDebugUnitTest` runs every module's unit tests.
 
-**Latest verified result (Checkpoint A clean forced build, 2026-12-17): 238 tests, 0 failures, 0 errors, 0 skipped.**
+**Latest verified result (2.0.0 Checkpoint B clean forced build, 2026-12-18): 261 tests, 0 failures, 0 errors, 0 skipped.**
 
-Lint result for the same run: **0 errors**. `:app:lintDebug` reports “No issues found.”; `:core-obd`
-reports 3 `GradleDependency` warnings and `:core-data` reports 6 warnings (`GradleDependency` +
-`KaptUsageInsteadOfKsp`) — dependency/tooling updates were intentionally not applied in
-Checkpoint A.
+Lint result for the same run: **0 errors**. `:app:lintDebug` reports “No issues found.”; the
+core modules report only `GradleDependency` (and `:core-data` `KaptUsageInsteadOfKsp`) warnings —
+dependency/tooling updates were intentionally not applied.
 
 Counts per module (from the final XML reports):
 
 - `:core-obd` — **109**
 - `:core-fuel` — **71**
-- `:core-data` — **25**
-- `:app` — **33**
+- `:core-data` — **36**
+- `:app` — **45**
 
 Use `--rerun-tasks` (or delete build directories) when verifying launcher resources; incremental resource merging may miss changes in this Termux environment.
 
@@ -58,16 +57,18 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 
 `DriveLock` and `DisplaySmoother` behaviour is exercised inside `FuelCalculatorTest`/`TripTrackerTest` and through app-level tests (`AlertsAndSettingsTest`).
 
-### `:core-data` — 25 tests
+### `:core-data` — 36 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
-| `BackupCodecTest` | 9 | Encode/decode round trip for trips, refuels, scans + records, health, maintenance, alerts and settings; schema-version/reject malformed/truncated JSON; unknown-field tolerance; planner duplicate handling and non-destructive merge preview. |
+| `BackupCodecTest` | 14 | Encode/decode round trip for trips, refuels, scans + records, health, maintenance, alerts and settings; schema-v2 vehicles/`vehicleId` round trip; schema-version/reject malformed/truncated JSON; unknown-field tolerance; planner duplicate handling and non-destructive merge preview; v2 restores apply only global settings and never rewrite existing vehicle profiles; v1 backups are marked legacy and keep full active-vehicle settings semantics. |
 | `ReportExporterTest` | 6 | CSV headers/escaping/rows for all sections, PDF signature/xref/EOF/structure sanity, report summary statistics separate from consumed fuel, deterministic UTC ordering, pagination, empty reports. |
 | `UpdateCheckerTest` | 2 | GitHub release JSON parsing (valid, drafts/prereleases, missing tag/assets) and semantic version comparison. |
 | `EncryptedBackupTest` | 8 | Encrypted round-trip and decryption back to plaintext backup; random salt/IV per encryption; wrong password rejection; tampered header/ciphertext detection; malformed/unsupported/out-of-range envelope rejection; password length/iteration validation; plaintext backup compatibility. |
+| `RoomMigrationTest` | 1 | Executes the exact production `V1_TO_V2` statements against the committed v1 schema fixture with a real SQLite engine; verifies vehicle/app-state seeding, row preservation and `vehicleId` scoping, active-trip re-keying, indexes and the committed v2 schema tables. |
+| `BackupTextReaderTest` | 5 | 20,000,000-char import accepted, 20,000,001 rejected with the “limit 20 MB” message, smaller limits enforced and clean reads. |
 
-### `:app` — 33 tests
+### `:app` — 45 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
@@ -77,6 +78,9 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `VehicleProfileTest` | 3 | i20 profile facts vs assumptions separation, default values (1197 cc, 4 cylinders, E10, VE 82%, calibration 1.0), assumption caveats/range notes and non-fabricated provenance. |
 | `BluetoothFacadeStateTest` | 2 | Transitional Bluetooth state detection (turning on/off and BLE turning on/off numeric states) without relying on API-31-only constants; normal on/off states are not flagged as transitioning. |
 | `AdapterTargetSettingsTest` | 8 | Default settings have no launch target; round-trips/validation for Bluetooth Classic, BLE (profile fallback to auto), Wi-Fi (rejects invalid persisted endpoints/hosts/ports/timeouts) and USB (invalid descriptors/baud); preserving unrelated fields across targets; target and pairing data excluded from backup maps. |
+| `SettingsStoreTest` | 5 | Defaults and one-time legacy migration flag; active-vehicle sync preserving globals/adapter target; v2 global-only backup map; v1 full backup map; invalid map entries; snapshot rollback. |
+| `BackupSettingsTest` | 4 | Backup map whitelisting/round trip and vehicle-field scoping semantics. |
+| `VehicleSettingsTest` | 3 | `VehicleEntity` ↔ `AppSettings` conversion, per-vehicle fuel assumptions and sanitised values. |
 
 ## Real-device validation performed
 
@@ -87,6 +91,10 @@ On a real **K2501** head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi, roo
 - QUICK drawer, About dialog (new logo/branding + vehicle profile facts/assumptions) and encrypted-backup dialog including validation error were exercised; no crash/FATAL EXCEPTION in logcat.
 - K2501 standard Bluetooth stack was confirmed broken at the ROM level (details/evidence in `DEVICE_VALIDATION.md`) — not an app test failure.
 
+**2.0.0 UI and multi-vehicle flows have not been visually validated on a device.** The garage,
+per-vehicle settings, Room v1→v2 migration on a real install with data, and v1/v2 backup restore
+require on-device validation.
+
 ## What is not covered by automated tests or this validation
 
 - **All physical hardware validation for Checkpoint A: NOT VERIFIED.** No physical Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG adapter has been exercised against an ECU/vehicle. Fake transports/fixtures cannot prove real adapter timing, firmware quirks or ECU compatibility; see [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md).
@@ -94,7 +102,8 @@ On a real **K2501** head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi, roo
 - BLE hardware/GATT framework behaviour (`BluetoothGatt`, `BluetoothLeScanner`, permissions, MTU/notification quirks across Android vendors), Wi-Fi no-internet network binding on real OEMs, and Android USB host/OTG permission/claim/detach flows are **not covered by JVM tests** (the app module has no Robolectric/instrumented tests for these facades) and are **not hardware-verified**.
 - Real Wi-Fi adapter firmware behaviour, real USB serial clone revisions, OTG hubs/power, and Android 10 head-unit compatibility for BLE/Wi-Fi/USB remain untested.
 - Actual fuel accuracy against real refuels; estimated `5E`/MAF/MAP values on a running i20 — **not tested**.
-- Instrumented Android UI tests (fragments interaction on rotation, process death/instrumentation), Room DAO SQL execution on device beyond compile/KSP validation, real SAF document picker writes/reads, FileProvider share sheet, Bluetooth/BLE/USB permissions flows on API 29–35, FGS lifecycle across OEM battery managers, and notification delivery — require instrumentation/physical testing on a working device.
-- Backup encryption/decryption UI end-to-end write/restore on a working device: JVM codec tests pass and the K2501 dialog/validation path was observed, but a full encrypted save + restore cycle on device remains to be tested.
+- Instrumented Android UI tests (fragments interaction on rotation, process death/instrumentation), Room DAO SQL execution on device beyond compile/KSP validation and the JVM migration-SQL check, real SAF document picker writes/reads, FileProvider share sheet, Bluetooth/BLE/USB permissions flows on API 29–35, FGS lifecycle across OEM battery managers, and notification delivery — require instrumentation/physical testing on a working device.
+- **Multi-vehicle garage/scoping/delete/restore on device**: JVM tests cover migration SQL, settings sync/rollback, backup planner/codec and vehicle settings; Room DAO/vehicle-scoped flow/delete/restore integration and the garage UI require instrumentation/Robolectric or a real device.
+- Backup encryption/decryption UI end-to-end write/restore on a working device: JVM codec tests pass and the K2501 dialog/validation path was observed, but a full encrypted save + restore cycle on device remains to be tested (including schema-v2 multi-vehicle and legacy schema-v1 files).
 
 See [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) for the manual test matrix and current check-off status, and [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md) for the adapter/transport verification matrix.

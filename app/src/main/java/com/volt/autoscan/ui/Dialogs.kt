@@ -20,10 +20,13 @@ import com.volt.autoscan.lastAdapterTarget
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.RailSide
 import com.volt.autoscan.ThemeMode
+import com.volt.autoscan.applyToVehicle
 import com.volt.autoscan.data.AlertEventEntity
 import com.volt.autoscan.data.MaintenanceItemEntity
 import com.volt.autoscan.data.RefuelEntity
+import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.fuel.Confidence
+import com.volt.autoscan.fuel.DriveLockState
 import com.volt.autoscan.fuel.FuelBlend
 import com.volt.autoscan.fuel.HealthAssessment
 import com.volt.autoscan.obdlink.BluetoothPermissions
@@ -34,6 +37,10 @@ import com.volt.autoscan.telemetry.SettingsValidator
 import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -45,6 +52,14 @@ import java.util.Locale
 object Dialogs {
     private fun nowLock(graph: AppGraph) =
         TelemetryMapper.driveLock(graph.sessionManager.measurements.value, System.currentTimeMillis())
+
+    /** Fresh drive-lock check executed immediately before a mutating database write. */
+    private suspend fun lockBeforeWrite(activity: Activity, graph: AppGraph, palette: VoltPalette, action: String): Boolean {
+        val lock = nowLock(graph)
+        if (!lock.locked) return true
+        toast(activity, "$action locked: ${lock.reason}")
+        return false
+    }
 
     private fun fieldLabel(activity: Activity, p: VoltPalette, text: String): TextView =
         Ui.text(activity, p, text, 12f, p.textSecondary).apply {
@@ -153,7 +168,7 @@ object Dialogs {
                             revealError(activity, error, "Locked: ${current.reason}", palette.warning)
                         }
                         litres == null || !litres.isFinite() || litres <= 0.0 || litres > 500.0 -> {
-                            revealError(activity, error, "Enter a valid amount between 0 and 500 litres.", palette.critical)
+                            revealError(activity, error, "Enter a valid amount greater than 0 and at most 500 litres.", palette.critical)
                         }
                         price == null || !price.isFinite() || price < 0.0 || price > 1000.0 -> {
                             revealError(activity, error, "Price per litre must be a number between 0 and 1000 (or blank if unknown).", palette.critical)
@@ -179,13 +194,18 @@ object Dialogs {
                                 notes = notesField.text.toString().trim().take(500).ifBlank { null },
                                 fullTank = fullTank.isChecked,
                             )
-                            dialogRef?.dismiss()
                             activity.lifecycleScope.launch {
+                                val fresh = nowLock(graph)
+                                if (fresh.locked) {
+                                    revealError(activity, error, "Locked: ${fresh.reason}", palette.warning)
+                                    return@launch
+                                }
                                 try {
                                     graph.repository.addRefuel(entity)
+                                    dialogRef?.dismiss()
                                     toast(activity, "Refuel logged: ${fmt(litres, 2)} L (separate from trip fuel consumption)")
                                 } catch (e: Exception) {
-                                    toast(activity, "Could not save refuel: ${e.message ?: "storage error"}")
+                                    revealError(activity, error, "Could not save refuel: ${e.message ?: "storage error"}", palette.critical)
                                 }
                             }
                         }
@@ -206,80 +226,102 @@ object Dialogs {
     // Notifications / alert centre
     // ---------------------------------------------------------------------------------------
     fun showNotifications(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost, onRequestNotificationPermission: () -> Unit) {
+        val p = palette
         val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         var job: Job? = null
-        var latestActive: List<ActiveAlert> = emptyList()
-        var latestEvents: List<AlertEventEntity> = emptyList()
 
-        fun rebuild() {
-            container.removeAllViews()
-            val p = palette
-            if (!BluetoothPermissions.hasNotifications(activity)) {
-                container.addView(Ui.body(activity, p, "Notification permission is not granted, so alerts only appear inside the app. You can allow notifications in Android settings or with the button below.", 12f, p.warning))
-                container.addView(Ui.wideButton(activity, p, "Allow notifications", primary = false) { onRequestNotificationPermission() })
-            }
-            container.addView(Ui.sectionTitle(activity, p, "Active now"))
-            if (latestActive.isEmpty()) {
-                container.addView(Ui.body(activity, p, "No active live alerts. Passive checks cover coolant temperature, charging voltage while the engine runs, engine speed and critical stored trouble codes.", 12f, p.textSecondary))
-            } else {
-                for (a in latestActive) {
-                    val color = if (a.level == AlertLevel.CRITICAL) p.critical else p.warning
-                    val card = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(activity.dpInt(10), activity.dpInt(8), activity.dpInt(10), activity.dpInt(8))
-                        background = Ui.rounded(p.surfaceAlt, activity.dp(12f), color, activity.dpInt(1))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = activity.dpInt(6)
-                        }
-                    }
-                    card.addView(Ui.text(activity, p, "${a.level.label.uppercase(Locale.US)} · ${a.title}", 13f, color, bold = true))
-                    card.addView(Ui.body(activity, p, a.message, 12f, p.textPrimary))
-                    container.addView(card)
-                }
-            }
-            container.addView(Ui.sectionTitle(activity, p, "Recorded alert events (${latestEvents.size})"))
-            if (latestEvents.isEmpty()) {
-                container.addView(Ui.body(activity, p, "No alert events recorded yet. Alerts are recorded once per episode (edge-triggered with a short hold window) while connected.", 12f, p.textSecondary))
-            } else {
-                for (e in latestEvents.take(60)) {
-                    val color = if (e.severity == "CRITICAL") p.critical else p.warning
-                    val row = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                    row.addView(Ui.text(activity, p, "${e.title} · ${Ui.formatTime(e.timestampMs)}" + if (e.acknowledged) " · acknowledged" else "", 12f, if (e.acknowledged) p.textSecondary else color, bold = true))
-                    row.addView(Ui.body(activity, p, e.message, 11f, p.textSecondary))
-                    container.addView(row)
-                }
-                if (latestEvents.size > 60) container.addView(Ui.body(activity, p, "Showing the 60 most recent of ${latestEvents.size} events.", 11f, p.textSecondary))
+        val permissionNote = Ui.body(activity, p, "", 12f, p.warning)
+        val allowButton = Ui.wideButton(activity, p, "Allow notifications", primary = false) { onRequestNotificationPermission() }
+        val activeTitle = Ui.sectionTitle(activity, p, "ACTIVE NOW (0)")
+        val activeContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val eventsTitle = Ui.sectionTitle(activity, p, "Recorded alert events")
+        val eventsContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+
+        fun updatePermission() {
+            val allowed = BluetoothPermissions.hasNotifications(activity)
+            permissionNote.visibility = if (allowed) View.GONE else View.VISIBLE
+            allowButton.visibility = if (allowed) View.GONE else View.VISIBLE
+            if (!allowed) {
+                permissionNote.text = "Notification permission is not granted, so alerts only appear inside the app. You can allow notifications in Android settings or with the button below."
             }
         }
 
-        rebuild()
+        fun renderActive(alerts: List<ActiveAlert>) {
+            activeTitle.text = "ACTIVE NOW (${alerts.size})"
+            activeContainer.removeAllViews()
+            if (alerts.isEmpty()) {
+                activeContainer.addView(Ui.body(activity, p, "No active live alerts. Passive checks cover coolant temperature, charging voltage while the engine runs, engine speed and critical stored trouble codes.", 12f, p.textSecondary))
+                return
+            }
+            for (a in alerts) {
+                val color = if (a.level == AlertLevel.CRITICAL) p.critical else p.warning
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(activity.dpInt(10), activity.dpInt(8), activity.dpInt(10), activity.dpInt(8))
+                    background = Ui.rounded(p.surfaceAlt, activity.dp(12f), color, activity.dpInt(1))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = activity.dpInt(6)
+                    }
+                }
+                card.addView(Ui.text(activity, p, "${a.level.label.uppercase(Locale.US)} · ${a.title}", 13f, color, bold = true))
+                card.addView(Ui.body(activity, p, a.message, 12f, p.textPrimary))
+                activeContainer.addView(card)
+            }
+        }
+
+        fun renderEvents(events: List<AlertEventEntity>) {
+            eventsTitle.text = "RECORDED ALERT EVENTS (${events.size})"
+            eventsContainer.removeAllViews()
+            if (events.isEmpty()) {
+                eventsContainer.addView(Ui.body(activity, p, "No alert events recorded yet. Alerts are recorded once per episode (edge-triggered with a short hold window) while connected.", 12f, p.textSecondary))
+                return
+            }
+            for (e in events.take(60)) {
+                val color = if (e.severity == "CRITICAL") p.critical else p.warning
+                val row = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                row.addView(Ui.text(activity, p, "${e.title} · ${Ui.formatTime(e.timestampMs)}" + if (e.acknowledged) " · acknowledged" else "", 12f, if (e.acknowledged) p.textSecondary else color, bold = true))
+                row.addView(Ui.body(activity, p, e.message, 11f, p.textSecondary))
+                eventsContainer.addView(row)
+            }
+            if (events.size > 60) eventsContainer.addView(Ui.body(activity, p, "Showing the 60 most recent of ${events.size} events.", 11f, p.textSecondary))
+        }
+
+        updatePermission()
+        renderActive(emptyList())
+        renderEvents(emptyList())
         val dialog = host.show(
             palette, "Alert centre", wide = true,
             actions = listOf(
                 DialogAction("Acknowledge all", primary = false, dismissFirst = false) {
-                    activity.lifecycleScope.launch { runCatching { graph.repository.acknowledgeAllAlerts() } }
+                    activity.lifecycleScope.launch {
+                        if (!lockBeforeWrite(activity, graph, p, "Acknowledging alerts")) return@launch
+                        runCatching { graph.repository.acknowledgeAllAlerts() }
+                    }
                 },
                 DialogAction("Clear acknowledged", primary = false, dismissFirst = false) {
-                    activity.lifecycleScope.launch { runCatching { graph.repository.clearAcknowledgedAlerts() } }
+                    activity.lifecycleScope.launch {
+                        if (!lockBeforeWrite(activity, graph, p, "Clearing acknowledged alerts")) return@launch
+                        runCatching { graph.repository.clearAcknowledgedAlerts() }
+                    }
                 },
                 DialogAction("Close", primary = true),
             ),
             onDismiss = { job?.cancel() },
-        ) { c -> c.addView(container) }
+        ) { c ->
+            c.addView(container)
+            container.addView(permissionNote)
+            container.addView(allowButton)
+            container.addView(activeTitle)
+            container.addView(activeContainer)
+            container.addView(eventsTitle)
+            container.addView(eventsContainer)
+        }
 
         job = activity.lifecycleScope.launch {
-            launch {
-                graph.coordinator.alerts.collect { list ->
-                    latestActive = list
-                    rebuild()
-                }
-            }
-            launch {
-                graph.repository.alertEvents.collect { list ->
-                    latestEvents = list
-                    rebuild()
-                }
-            }
+            launch { graph.coordinator.alerts.collect { list -> renderActive(list) } }
+            launch { graph.repository.alertEvents.collect { list -> renderEvents(list) } }
+            // Permission can change in system settings while the centre is open; keep the banner honest.
+            launch { while (true) { updatePermission(); delay(500L) } }
         }
     }
 
@@ -358,11 +400,266 @@ object Dialogs {
     }
 
     // ---------------------------------------------------------------------------------------
+    // Garage / vehicles
+    // ---------------------------------------------------------------------------------------
+    private data class GarageState(val vehicles: List<VehicleEntity>, val activeId: Long, val lock: DriveLockState)
+
+    private fun vehicleSummary(v: VehicleEntity): String = buildString {
+        append("${trimNum(v.displacementCc)} cc · ${v.cylinders} cyl · ${v.fuelBlend} · VE ${fmt(v.volumetricEfficiency * 100.0, 0)}% · cal ${fmt(v.calibrationFactor, 2)}\n")
+        append("Fuel price ${v.currencySymbol}${if (v.fuelPricePerLitre > 0.0) fmt(v.fuelPricePerLitre, 2) else "not set"} · Gauge max ${fmt(v.gaugeMaxLph, 0)} L/h\n")
+        append("Coolant ${fmt(v.coolantWarnC, 0)}/${fmt(v.coolantCriticalC, 0)} °C · Voltage ${fmt(v.voltageLowV, 1)}/${fmt(v.voltageHighV, 1)} V · RPM ${fmt(v.rpmHigh, 0)}")
+    }
+
+    fun showGarage(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
+        val p = palette
+        val info = Ui.body(activity, p, "Loading garage…", 12f, p.textSecondary)
+        val listContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val addButton = Ui.wideButton(activity, p, "Add vehicle", primary = true) {
+            showVehicleEditor(activity, graph, palette, host, null)
+        }
+        var job: Job? = null
+
+        fun useVehicle(v: VehicleEntity) {
+            activity.lifecycleScope.launch {
+                if (!lockBeforeWrite(activity, graph, p, "Switching active vehicle")) return@launch
+                val ok = runCatching { graph.coordinator.setActiveVehicle(v.id) }.getOrDefault(false)
+                if (ok) {
+                    toast(activity, "Active vehicle: ${v.name}")
+                } else {
+                    toast(activity, "Could not switch to ${v.name}; the vehicle no longer exists.")
+                }
+            }
+        }
+
+        fun confirmDelete(v: VehicleEntity, count: Int) {
+            if (count <= 1) {
+                toast(activity, "At least one vehicle must remain in the garage.")
+                return
+            }
+            val deleteLock = nowLock(graph)
+            if (deleteLock.locked) {
+                toast(activity, "Deleting a vehicle is locked: ${deleteLock.reason}")
+                return
+            }
+            host.show(
+                p, "Delete vehicle?",
+                actions = listOf(
+                    DialogAction("Cancel"),
+                    DialogAction("Delete vehicle", primary = true) {
+                        activity.lifecycleScope.launch {
+                            if (!lockBeforeWrite(activity, graph, p, "Deleting a vehicle")) return@launch
+                            try {
+                                val deleted = graph.coordinator.deleteVehicle(v.id)
+                                if (deleted) {
+                                    toast(activity, "Deleted ${v.name} and its vehicle-specific history.")
+                                } else {
+                                    toast(activity, "This vehicle could not be deleted. At least one vehicle must remain.")
+                                }
+                            } catch (e: Exception) {
+                                toast(activity, "Could not delete ${v.name}: ${e.message ?: "storage error"}")
+                            }
+                        }
+                    },
+                ),
+            ) { c ->
+                c.addView(Ui.body(activity, p, "Delete “${v.name}”?\n\n• Every trip, refuel, DTC scan, health snapshot, maintenance item, alert event and the current session belonging to this vehicle will be permanently removed.\n• Other vehicles and their history are not touched.\n• If this is the active vehicle, the earliest remaining vehicle becomes active.\n• The last remaining vehicle cannot be deleted.\n\nThis cannot be undone.", 13f, p.textSecondary))
+            }
+        }
+
+        fun render(state: GarageState) {
+            val lock = state.lock
+            info.text = if (lock.locked) {
+                "Vehicle changes are LOCKED: ${lock.reason}\nYou can inspect the garage, but switching, adding, editing or deleting requires the vehicle safely parked with a fresh 0–5 km/h speed reading."
+            } else {
+                "Vehicle edits are unlocked (${lock.reason}). The active vehicle supplies fuel assumptions and alert thresholds, and scopes History, alerts and reports."
+            }
+            info.setTextColor(if (lock.locked) p.warning else p.ok)
+            addButton.isEnabled = !lock.locked
+            addButton.alpha = if (lock.locked) 0.42f else 1f
+            listContainer.removeAllViews()
+            if (state.vehicles.isEmpty()) {
+                listContainer.addView(Ui.body(activity, p, "No vehicles stored yet. Add a vehicle to begin.", 12f, p.textSecondary))
+                return
+            }
+            for (v in state.vehicles) {
+                val active = v.id == state.activeId
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(activity.dpInt(12), activity.dpInt(10), activity.dpInt(12), activity.dpInt(10))
+                    background = Ui.rounded(p.surfaceAlt, activity.dp(14f), if (active) p.accent else p.outline, activity.dpInt(1))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = activity.dpInt(8)
+                    }
+                }
+                card.addView(Ui.text(activity, p, (if (active) "✓ " else "") + v.name, 14f, if (active) p.accent else p.textPrimary, bold = true))
+                if (active) card.addView(Ui.text(activity, p, "ACTIVE VEHICLE", 11f, p.ok, bold = true))
+                card.addView(Ui.body(activity, p, vehicleSummary(v), 12f, p.textSecondary))
+                val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+                if (!active) row.addView(Ui.button(activity, p, "Use", primary = true, enabled = !lock.locked) { useVehicle(v) })
+                row.addView(Ui.button(activity, p, "Edit", primary = false, enabled = !lock.locked) {
+                    showVehicleEditor(activity, graph, palette, host, v)
+                })
+                row.addView(Ui.button(activity, p, "Delete", primary = false, enabled = !lock.locked && state.vehicles.size > 1) {
+                    confirmDelete(v, state.vehicles.size)
+                })
+                card.addView(row)
+                listContainer.addView(card)
+            }
+        }
+
+        host.show(
+            p, "Garage — vehicles", wide = true,
+            actions = listOf(DialogAction("Close", primary = true)),
+            onDismiss = { job?.cancel() },
+        ) { c ->
+            c.addView(info)
+            c.addView(addButton)
+            c.addView(listContainer)
+        }
+        job = activity.lifecycleScope.launch {
+            combine(
+                graph.repository.vehicles,
+                graph.repository.activeVehicleId,
+                graph.coordinator.fuelUi.map { it.driveLock }.distinctUntilChanged(),
+            ) { vehicles, activeId, lock -> GarageState(vehicles, activeId, lock) }
+                .collect { state -> render(state) }
+        }
+    }
+
+    private fun showVehicleEditor(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost, existing: VehicleEntity?) {
+        val p = palette
+        val openLock = nowLock(graph)
+        if (openLock.locked) {
+            host.message(
+                p, "Vehicle editing locked",
+                "Adding or editing a vehicle profile changes fuel assumptions and thresholds, so it is only available while safely parked with a fresh 0–5 km/h speed reading.\n\n${openLock.reason}",
+                listOf(DialogAction("Close", true)),
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        val initial = existing ?: VehicleEntity(name = "", profileId = "custom", createdAtMs = now, updatedAtMs = now)
+        val nameField = Ui.editText(activity, p, initial.name, "Vehicle name (e.g. 2019 Maruti Swift)")
+        val dispField = Ui.editText(activity, p, trimNum(initial.displacementCc), "Displacement (cc)", decimal = true)
+        val cylField = Ui.editText(activity, p, initial.cylinders.toString(), "Cylinders", numeric = true)
+        val blends = FuelBlend.entries
+        val initialBlend = blends.indexOfFirst { it.name == initial.fuelBlend }.coerceAtLeast(0)
+        val blendSpinner = Ui.spinner(activity, p, blends.map { it.label }, initialBlend)
+        val veField = Ui.editText(activity, p, trimNum(Math.round(initial.volumetricEfficiency * 1000.0) / 10.0), "Volumetric efficiency % (40–120)", decimal = true)
+        val calField = Ui.editText(activity, p, trimNum(initial.calibrationFactor), "Calibration factor (0.5–1.5, 1.0 = none)", decimal = true)
+        val priceField = Ui.editText(activity, p, if (initial.fuelPricePerLitre > 0) trimNum(initial.fuelPricePerLitre) else "", "Fuel price per litre (0 = not estimated)", decimal = true)
+        val currencyField = Ui.editText(activity, p, initial.currencySymbol, "Currency symbol (up to 4 chars)")
+        val gaugeField = Ui.editText(activity, p, trimNum(initial.gaugeMaxLph), "Gauge maximum L/h (5–100)", decimal = true)
+        val coolantWarnField = Ui.editText(activity, p, trimNum(initial.coolantWarnC), "Coolant warning °C (60–130)", decimal = true)
+        val coolantCritField = Ui.editText(activity, p, trimNum(initial.coolantCriticalC), "Coolant critical °C (70–150)", decimal = true)
+        val voltageLowField = Ui.editText(activity, p, trimNum(initial.voltageLowV), "Voltage low V (5–20)", decimal = true)
+        val voltageHighField = Ui.editText(activity, p, trimNum(initial.voltageHighV), "Voltage high V (5–20)", decimal = true)
+        val rpmField = Ui.editText(activity, p, trimNum(initial.rpmHigh), "RPM warning (1000–12000)", numeric = true)
+        val error = errorLine(activity, p)
+        var dialogRef: AlertDialog? = null
+
+        fun parse(field: EditText): Double? = field.text.toString().trim().replace(',', '.').toDoubleOrNull()
+
+        dialogRef = host.show(
+            p, if (existing == null) "Add vehicle" else "Edit vehicle", wide = true,
+            actions = listOf(
+                DialogAction("Cancel"),
+                DialogAction(if (existing == null) "Add vehicle" else "Save vehicle", primary = true, dismissFirst = false) {
+                    val lock = nowLock(graph)
+                    if (lock.locked) {
+                        revealError(activity, error, "Locked: ${lock.reason}", p.warning)
+                        return@DialogAction
+                    }
+                    val name = nameField.text.toString().trim()
+                    val disp = parse(dispField)
+                    val cyl = cylField.text.toString().trim().toIntOrNull()
+                    val ve = parse(veField)?.let { it / 100.0 }
+                    val cal = parse(calField)
+                    val price = priceField.text.toString().trim().let { if (it.isEmpty()) 0.0 else it.replace(',', '.').toDoubleOrNull() }
+                    val currency = currencyField.text.toString().trim().ifBlank { "₹" }.take(4)
+                    val gauge = parse(gaugeField)
+                    val cWarn = parse(coolantWarnField)
+                    val cCrit = parse(coolantCritField)
+                    val vLow = parse(voltageLowField)
+                    val vHigh = parse(voltageHighField)
+                    val rpmHigh = parse(rpmField)
+                    val problem = when {
+                        name.isEmpty() -> "Vehicle name cannot be empty."
+                        name.length > 80 -> "Vehicle name must be 80 characters or fewer."
+                        disp == null || !SettingsValidator.validDisplacement(disp) -> "Displacement must be between 50 and 10000 cc."
+                        cyl == null || !SettingsValidator.validCylinders(cyl) -> "Cylinders must be a whole number from 1 to 16."
+                        ve == null || !SettingsValidator.validVe(ve) -> "Volumetric efficiency must be between 40 and 120%."
+                        cal == null || !SettingsValidator.validCalibration(cal) -> "Calibration factor must be between 0.5 and 1.5."
+                        price == null || !SettingsValidator.validPrice(price) -> "Fuel price must be between 0 and 1000 (or blank for 0)."
+                        gauge == null || !SettingsValidator.validGaugeMax(gauge) -> "Gauge maximum must be between 5 and 100 L/h."
+                        cWarn == null || !SettingsValidator.validCoolantWarn(cWarn) -> "Coolant warning must be between 60 and 130 °C."
+                        cCrit == null || !SettingsValidator.validCoolantCritical(cCrit) -> "Coolant critical must be between 70 and 150 °C."
+                        cCrit <= cWarn -> "Coolant critical must be above the coolant warning threshold."
+                        vLow == null || !SettingsValidator.validVoltage(vLow) -> "Voltage low must be between 5 and 20 V."
+                        vHigh == null || !SettingsValidator.validVoltage(vHigh) -> "Voltage high must be between 5 and 20 V."
+                        vHigh <= vLow -> "Voltage high must be above voltage low."
+                        rpmHigh == null || !SettingsValidator.validRpmHigh(rpmHigh) -> "RPM warning must be between 1000 and 12000."
+                        else -> null
+                    }
+                    if (problem != null) {
+                        revealError(activity, error, problem, p.critical)
+                        return@DialogAction
+                    }
+                    val blend = blends[blendSpinner.selectedItemPosition.coerceIn(0, blends.size - 1)]
+                    activity.lifecycleScope.launch {
+                        if (!lockBeforeWrite(activity, graph, p, "Saving vehicle")) return@launch
+                        try {
+                            val stamp = System.currentTimeMillis()
+                            val base = existing ?: VehicleEntity(name = name, profileId = "custom", createdAtMs = stamp)
+                            val vehicle = base.copy(
+                                name = name, displacementCc = disp!!, cylinders = cyl!!, fuelBlend = blend.name,
+                                volumetricEfficiency = ve!!, calibrationFactor = cal!!,
+                                fuelPricePerLitre = price!!, currencySymbol = currency,
+                                gaugeMaxLph = gauge!!, coolantWarnC = cWarn!!, coolantCriticalC = cCrit!!,
+                                voltageLowV = vLow!!, voltageHighV = vHigh!!, rpmHigh = rpmHigh!!,
+                                updatedAtMs = stamp,
+                            )
+                            if (existing == null) graph.repository.addVehicle(vehicle)
+                            else graph.repository.updateVehicle(vehicle)
+                            if (existing == null || existing.id == graph.repository.activeVehicleId.value) {
+                                graph.coordinator.reloadActiveVehicle()
+                            }
+                            dialogRef?.dismiss()
+                            toast(activity, if (existing == null) "Vehicle added: $name" else "Vehicle updated: $name")
+                        } catch (e: Exception) {
+                            revealError(activity, error, "Could not save vehicle: ${e.message ?: "storage error"}", p.critical)
+                        }
+                    }
+                },
+            ),
+        ) { c ->
+            c.addView(Ui.body(activity, p, if (existing == null) "Create a separate vehicle profile with its own fuel assumptions, thresholds and isolated history. The active vehicle is not changed until you choose Use in the garage." else "Edit this vehicle's profile. Existing history rows and stored settings for other vehicles are not changed.", 12f, p.textSecondary))
+            c.addView(fieldLabel(activity, p, "Vehicle name *")); c.addView(nameField)
+            c.addView(fieldLabel(activity, p, "Engine displacement (cc)")); c.addView(dispField)
+            c.addView(fieldLabel(activity, p, "Cylinders")); c.addView(cylField)
+            c.addView(fieldLabel(activity, p, "Fuel blend")); c.addView(blendSpinner)
+            c.addView(fieldLabel(activity, p, "Volumetric efficiency (%)")); c.addView(veField)
+            c.addView(fieldLabel(activity, p, "Consumption calibration factor (MAF/speed-density only, never PID 5E)")); c.addView(calField)
+            c.addView(fieldLabel(activity, p, "Price per litre (0 or blank = cost not estimated)")); c.addView(priceField)
+            c.addView(fieldLabel(activity, p, "Currency symbol")); c.addView(currencyField)
+            c.addView(fieldLabel(activity, p, "Gauge maximum (L/h)")); c.addView(gaugeField)
+            c.addView(fieldLabel(activity, p, "Coolant warning (°C)")); c.addView(coolantWarnField)
+            c.addView(fieldLabel(activity, p, "Coolant critical (°C)")); c.addView(coolantCritField)
+            c.addView(fieldLabel(activity, p, "Charging voltage low (V)")); c.addView(voltageLowField)
+            c.addView(fieldLabel(activity, p, "Charging voltage high (V)")); c.addView(voltageHighField)
+            c.addView(fieldLabel(activity, p, "Engine speed warning (rpm)")); c.addView(rpmField)
+            c.addView(error)
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // Settings
     // ---------------------------------------------------------------------------------------
     fun showSettings(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val s = graph.settingsStore.settings.value
         val lock = nowLock(graph)
+        // Locked dialogs fail closed: fields stay disabled for the whole dialog lifetime even if
+        // the vehicle later becomes parked; re-opening Settings enables them with fresh values.
         val fieldsEnabled = !lock.locked
         val p = palette
 
@@ -386,6 +683,31 @@ object Dialogs {
 
         fun parse(field: EditText): Double? = field.text.toString().trim().replace(',', '.').toDoubleOrNull()
 
+        val modeRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var railButton: Button
+        fun refreshAppearance() {
+            val currentSettings = graph.settingsStore.settings.value
+            modeRow.removeAllViews()
+            for (mode in ThemeMode.entries) {
+                val selected = currentSettings.themeMode == mode
+                modeRow.addView(Ui.button(activity, p, if (selected) "${mode.label} ✓" else mode.label, primary = selected) {
+                    graph.themeController.setMode(mode)
+                    refreshAppearance()
+                    toast(activity, "Display mode: ${mode.label}")
+                })
+            }
+            val currentSide = currentSettings.railSide
+            val nextSide = if (currentSide == RailSide.RIGHT) RailSide.LEFT else RailSide.RIGHT
+            railButton.text = "Navigation rail: ${currentSide.label} — switch to ${nextSide.label}"
+        }
+        railButton = Ui.wideButton(activity, p, "", primary = false) {
+            val nextSide = if (graph.settingsStore.settings.value.railSide == RailSide.RIGHT) RailSide.LEFT else RailSide.RIGHT
+            graph.settingsStore.setRailSide(nextSide)
+            refreshAppearance()
+            toast(activity, "Rail moved to ${nextSide.label}")
+        }
+        refreshAppearance()
+
         val contentBuilder: (LinearLayout) -> Unit = { c ->
             if (lock.locked) {
                 c.addView(Ui.body(activity, p, "LOCKED for vehicle edits. ${lock.reason}\nDisplay mode and rail side remain available while driving; vehicle, fuel and alert-threshold fields unlock once safely parked with a fresh speed reading.", 12f, p.warning))
@@ -394,6 +716,9 @@ object Dialogs {
             }
 
             c.addView(Ui.sectionTitle(activity, p, "Vehicle & fuel assumptions"))
+            c.addView(Ui.wideButton(activity, p, "Garage — add, edit, switch or delete vehicles…", primary = false) {
+                showGarage(activity, graph, palette, host)
+            })
             c.addView(fieldLabel(activity, p, "Vehicle name"))
             c.addView(nameField)
             c.addView(fieldLabel(activity, p, "Engine displacement (cc)"))
@@ -430,28 +755,15 @@ object Dialogs {
                 c.addView(Ui.body(activity, p, "Threshold fields are disabled while driving/unknown speed; changes are rejected at save time too.", 11f, p.textSecondary))
             }
 
-            c.addView(Ui.sectionTitle(activity, p, "Appearance (always available, even while driving)"))
+            c.addView(Ui.sectionTitle(activity, p, "Appearance (applies immediately, even while driving)"))
             c.addView(Ui.body(activity, p, "NIGHT #0A0D12 · DAY #EEF2F6 · STEALTH uses about 35% emphasis and automatically wakes to full night contrast for ~15 s on Warning/Critical alerts.", 12f, p.textSecondary))
-            val modeRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            for (mode in ThemeMode.entries) {
-                val current = graph.settingsStore.settings.value.themeMode == mode
-                modeRow.addView(Ui.button(activity, p, if (current) "${mode.label} ✓" else mode.label, primary = current) {
-                    graph.themeController.setMode(mode)
-                    toast(activity, "Display mode: ${mode.label}")
-                })
-            }
             c.addView(modeRow)
-            val currentSide = graph.settingsStore.settings.value.railSide
-            val nextSide = if (currentSide == RailSide.RIGHT) RailSide.LEFT else RailSide.RIGHT
-            c.addView(Ui.wideButton(activity, p, "Navigation rail: ${currentSide.label} — switch to ${nextSide.label}", primary = false) {
-                graph.settingsStore.setRailSide(nextSide)
-                toast(activity, "Rail moved to ${nextSide.label}")
-            })
+            c.addView(railButton)
             val remembered = s.lastAdapterTarget()
             val rememberedText = remembered?.let { "${it.displayName} — ${it.kind.label}" } ?: "none remembered"
             c.addView(Ui.body(activity, p, "Adapter: $rememberedText · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}. Background monitoring runs as a foreground service while connected; Android may still stop it under some OEM battery policies.", 11f, p.textSecondary))
             c.addView(Ui.wideButton(activity, p, "About & vehicle profile (facts vs assumptions)…", primary = false) {
-                showAbout(activity, p, host)
+                showAbout(activity, graph, p, host)
             })
             c.addView(error)
         }
@@ -505,15 +817,39 @@ object Dialogs {
                         return@DialogAction
                     }
                     val blend = blends[blendSpinner.selectedItemPosition.coerceIn(0, blends.size - 1)]
-                    val next = graph.settingsStore.settings.value.copy(
-                        vehicleName = name, displacementCc = disp!!, cylinders = cyl!!, fuelBlend = blend,
-                        volumetricEfficiency = ve!!, calibrationFactor = cal!!,
-                    )
-                    graph.settingsStore.setVehicle(next)
-                    graph.settingsStore.setFuelPrice(price!!, currency)
-                    graph.settingsStore.setGaugeAndAlerts(gauge!!, cWarn!!, cCrit!!, vLow!!, vHigh!!, rpmHigh!!)
-                    dialogRef?.dismiss()
-                    toast(activity, "Settings saved")
+                    activity.lifecycleScope.launch {
+                        if (!lockBeforeWrite(activity, graph, p, "Saving settings")) return@launch
+                        try {
+                            val activeId = graph.repository.activeVehicleId.value
+                            val currentVehicle = graph.repository.getVehicle(activeId)
+                            if (currentVehicle == null) {
+                                revealError(activity, error, "No active vehicle is available to update.", p.critical)
+                                return@launch
+                            }
+                            val updated = currentVehicle.copy(
+                                name = name,
+                                displacementCc = disp!!,
+                                cylinders = cyl!!,
+                                fuelBlend = blend.name,
+                                volumetricEfficiency = ve!!,
+                                calibrationFactor = cal!!,
+                                fuelPricePerLitre = price!!,
+                                currencySymbol = currency,
+                                gaugeMaxLph = gauge!!,
+                                coolantWarnC = cWarn!!,
+                                coolantCriticalC = cCrit!!,
+                                voltageLowV = vLow!!,
+                                voltageHighV = vHigh!!,
+                                rpmHigh = rpmHigh!!,
+                            )
+                            graph.repository.updateVehicle(updated)
+                            graph.coordinator.reloadActiveVehicle()
+                            dialogRef?.dismiss()
+                            toast(activity, "Settings saved for ${updated.name}")
+                        } catch (e: Exception) {
+                            revealError(activity, error, "Could not save settings: ${e.message ?: "storage error"}", p.critical)
+                        }
+                    }
                 },
             ),
             build = contentBuilder,
@@ -593,11 +929,17 @@ object Dialogs {
         }
 
         fun actionsFor(item: MaintenanceItemEntity) {
-            if (nowLock(graph).locked) {
-                showError("Locked: ${nowLock(graph).reason}")
+            val clickedLock = nowLock(graph)
+            if (clickedLock.locked) {
+                showError("Locked: ${clickedLock.reason}")
                 return
             }
             activity.lifecycleScope.launch {
+                val fresh = nowLock(graph)
+                if (fresh.locked) {
+                    showError("Locked: ${fresh.reason}")
+                    return@launch
+                }
                 runCatching {
                     if (item.completed) graph.repository.updateMaintenance(item.copy(completed = false, completedAtMs = null))
                     else graph.repository.updateMaintenance(item.copy(completed = true, completedAtMs = System.currentTimeMillis()))
@@ -606,11 +948,17 @@ object Dialogs {
         }
 
         fun deleteItem(item: MaintenanceItemEntity) {
-            if (nowLock(graph).locked) {
-                showError("Locked: ${nowLock(graph).reason}")
+            val clickedLock = nowLock(graph)
+            if (clickedLock.locked) {
+                showError("Locked: ${clickedLock.reason}")
                 return
             }
             activity.lifecycleScope.launch {
+                val fresh = nowLock(graph)
+                if (fresh.locked) {
+                    showError("Locked: ${fresh.reason}")
+                    return@launch
+                }
                 runCatching { graph.repository.deleteMaintenance(item.id) }
                     .onFailure { showError("Could not delete item: ${it.message ?: "storage error"}") }
             }
@@ -703,6 +1051,11 @@ object Dialogs {
                 )
                 titleField.setText(""); detailField.setText(""); dueDateField.setText(""); dueOdoField.setText("")
                 activity.lifecycleScope.launch {
+                    val fresh = nowLock(graph)
+                    if (fresh.locked) {
+                        showError("Locked: ${fresh.reason}")
+                        return@launch
+                    }
                     runCatching { graph.repository.addMaintenance(entity) }
                         .onFailure { showError("Could not add item: ${it.message ?: "storage error"}") }
                 }
@@ -717,14 +1070,16 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     // About & vehicle profile
     // ---------------------------------------------------------------------------------------
-    fun showAbout(activity: ComponentActivity, palette: VoltPalette, host: DialogHost) {
+    fun showAbout(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val p = palette
-        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("1.0.1")
+        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("2.0.0")
         val profile = com.volt.autoscan.VehicleProfiles.default
+        val active = graph.settingsStore.settings.value
         host.show(
             p, "About VOLT AutoScan", wide = true,
             actions = listOf(
-                DialogAction("Vehicle profile…") { showVehicleProfile(activity, p, host) },
+                DialogAction("Garage…") { showGarage(activity, graph, palette, host) },
+                DialogAction("Default profile…") { showVehicleProfile(activity, p, host) },
                 DialogAction("Close", primary = true),
             ),
         ) { c ->
@@ -740,8 +1095,11 @@ object Dialogs {
             })
             c.addView(Ui.text(activity, p, "Version $version · OBD-II Diagnostics & Vehicle Health", 13f, p.textPrimary, bold = true))
             c.addView(Ui.body(activity, p, "Scan · Monitor · Diagnose · Protect", 12f, p.accent).apply { letterSpacing = 0.04f })
-            c.addView(Ui.body(activity, p, "Native Android app for Bluetooth Classic ELM327 OBD-II adapters. Everything runs on this device: no accounts, cloud service, ads, analytics or paid APIs. A network request is made only when you explicitly tap Check for updates.", 12f, p.textSecondary))
-            c.addView(Ui.sectionTitle(activity, p, "Default vehicle profile"))
+            c.addView(Ui.body(activity, p, "Native Android app for ELM327-compatible OBD-II adapters over Bluetooth Classic, Bluetooth LE, Wi-Fi TCP and USB/OTG serial. Everything runs on this device: no accounts, cloud service, ads, analytics or paid APIs. A network request is made only when you explicitly tap Check for updates.", 12f, p.textSecondary))
+            c.addView(Ui.sectionTitle(activity, p, "Active vehicle"))
+            c.addView(Ui.text(activity, p, active.vehicleName, 13f, p.textPrimary, bold = true))
+            c.addView(Ui.body(activity, p, "Vehicle-specific settings are stored per vehicle in the local Room garage; display mode and rail side are app-wide. History, alerts and reports cover the active vehicle only, while backups include the whole garage.", 12f, p.textSecondary))
+            c.addView(Ui.sectionTitle(activity, p, "Default vehicle profile (seed)"))
             c.addView(Ui.text(activity, p, profile.displayName, 13f, p.textPrimary, bold = true))
             for (f in profile.facts) {
                 c.addView(Ui.body(activity, p, "• ${f.label}: ${f.value}", 12f, p.textSecondary))

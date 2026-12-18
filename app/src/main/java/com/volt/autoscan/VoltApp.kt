@@ -1,6 +1,7 @@
 package com.volt.autoscan
 
 import android.app.Application
+import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.data.VoltDatabase
 import com.volt.autoscan.data.VoltRepository
 import com.volt.autoscan.obd.AdapterTarget
@@ -20,9 +21,14 @@ import com.volt.autoscan.obdlink.WifiFacade
 import com.volt.autoscan.store.SettingsStore
 import com.volt.autoscan.telemetry.TelemetryCoordinator
 import com.volt.autoscan.theme.ThemeController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Manual dependency graph owned by the Application so monitoring survives Activity recreation.
@@ -58,10 +64,66 @@ class AppGraph(private val app: Application) {
             alertNotifier.notifyAlert(alert, now)
             themeController.wake(alert.title)
         },
+        onActiveAlertsChanged = { activeKeys ->
+            alertNotifier.syncActiveAlerts(activeKeys)
+        },
     )
 
-    init {
+    private val launchResumeAttempted = AtomicBoolean(false)
+
+    /**
+     * Loads Room before telemetry starts. v1 SharedPreferences vehicle settings are imported into
+     * the seeded default vehicle exactly once, then marked complete so later Room edits win.
+     */
+    private val initJob: Job = scope.launch {
+        try {
+            repository.ensureInitialized()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        try {
+            migrateLegacyVehicleSettings()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
         coordinator.start()
+    }
+
+    init {
+        // Keep the cached vehicle profile in step immediately when the garage switches the active
+        // vehicle; the coordinator also reconciles on its next tick.
+        scope.launch {
+            initJob.join()
+            try {
+                repository.activeVehicleId.collect { id ->
+                    val vehicle = runCatching { repository.getVehicle(id) }.getOrNull() ?: return@collect
+                    settingsStore.syncVehicle(vehicle)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private suspend fun migrateLegacyVehicleSettings() {
+        if (!settingsStore.needsLegacyVehicleMigration()) {
+            settingsStore.markLegacyVehicleMigrated()
+            return
+        }
+        val seeded = repository.getVehicles().minByOrNull { it.id }
+        if (seeded != null) {
+            val legacy = settingsStore.settings.value
+            repository.updateVehicle(legacy.applyToVehicle(seeded))
+        }
+        settingsStore.markLegacyVehicleMigrated()
+    }
+
+    /** Returns true once startup initialization has completed (used by UI/tests). */
+    suspend fun awaitReady() {
+        initJob.join()
     }
 
     private fun transportFor(target: AdapterTarget): ObdTransport = when (target) {
@@ -93,9 +155,14 @@ class AppGraph(private val app: Application) {
      */
     fun connectAdapter(target: AdapterTarget): Boolean {
         if (!canConnectTarget(target)) return false
+        // If Android refuses the foreground start, fail closed instead of claiming monitoring.
+        if (!ObdMonitorService.start(app)) {
+            settingsStore.clearAutoReconnect()
+            sessionManager.disconnect()
+            return false
+        }
         settingsStore.rememberTarget(target)
         sessionManager.connect(target)
-        ObdMonitorService.start(app)
         return true
     }
 
@@ -109,20 +176,30 @@ class AppGraph(private val app: Application) {
         ObdMonitorService.stop(app)
     }
 
-    private var launchResumeAttempted = false
+    /** Called by the monitoring service if Android refuses or revokes foreground execution. */
+    fun onMonitorServiceUnavailable() {
+        settingsStore.clearAutoReconnect()
+        sessionManager.disconnect()
+    }
 
-    /** Reconnects on launch at most once per process, only when the user left monitoring on. */
-    fun resumeOnLaunch(): Boolean {
-        if (launchResumeAttempted) return false
-        launchResumeAttempted = true
-        val s = settingsStore.settings.value
-        if (!s.autoReconnect) return false
-        val target = s.lastAdapterTarget() ?: return false
-        if (!canConnectTarget(target)) return false
-        if (sessionManager.isDesiredConnected) return false
-        sessionManager.connect(target)
-        ObdMonitorService.start(app)
-        return true
+    /** Reconnects on launch at most once per process, only after Room/preferences are ready. */
+    fun resumeOnLaunch() {
+        scope.launch {
+            initJob.join()
+            if (!launchResumeAttempted.compareAndSet(false, true)) return@launch
+            val s = settingsStore.settings.value
+            if (!s.autoReconnect) return@launch
+            val target = s.lastAdapterTarget() ?: return@launch
+            if (!canConnectTarget(target)) return@launch
+            if (sessionManager.isDesiredConnected) return@launch
+            if (!ObdMonitorService.start(app)) {
+                settingsStore.clearAutoReconnect()
+                sessionManager.disconnect()
+                return@launch
+            }
+            settingsStore.rememberTarget(target)
+            sessionManager.connect(target)
+        }
     }
 }
 

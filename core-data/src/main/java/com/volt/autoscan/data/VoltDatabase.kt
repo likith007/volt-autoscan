@@ -4,9 +4,13 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        VehicleEntity::class,
+        AppStateEntity::class,
         TripEntity::class,
         ActiveTripEntity::class,
         RefuelEntity::class,
@@ -16,10 +20,12 @@ import androidx.room.RoomDatabase
         MaintenanceItemEntity::class,
         AlertEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class VoltDatabase : RoomDatabase() {
+    abstract fun vehicleDao(): VehicleDao
+    abstract fun appStateDao(): AppStateDao
     abstract fun tripDao(): TripDao
     abstract fun activeTripDao(): ActiveTripDao
     abstract fun refuelDao(): RefuelDao
@@ -31,8 +37,16 @@ abstract class VoltDatabase : RoomDatabase() {
     companion object {
         const val DATABASE_NAME = "volt_autoscan.db"
 
+        /** Room schema v1 -> v2: preserve every row, seed the default vehicle and scope all rows to it. */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (statement in VoltMigrations.V1_TO_V2) db.execSQL(statement)
+            }
+        }
+
         fun build(context: Context): VoltDatabase =
             Room.databaseBuilder(context.applicationContext, VoltDatabase::class.java, DATABASE_NAME)
+                .addMigrations(MIGRATION_1_2)
                 .build()
     }
 }

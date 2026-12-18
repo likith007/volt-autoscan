@@ -76,6 +76,10 @@ class ObdMonitorService : Service() {
             false
         }
         if (!started) {
+            // Foreground execution was refused by Android/OEM policy. Fail closed so UI state
+            // never claims monitoring is running and auto-reconnect is not kept on.
+            runCatching { graph.onMonitorServiceUnavailable() }
+            runCatching { stopForegroundCompat() }
             stopSelf()
             return START_NOT_STICKY
         }

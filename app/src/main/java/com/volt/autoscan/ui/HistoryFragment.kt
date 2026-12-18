@@ -30,6 +30,7 @@ import com.volt.autoscan.databinding.ItemHistoryRowBinding
 import com.volt.autoscan.fuel.TripState
 import com.volt.autoscan.telemetry.DisplayFormat
 import com.volt.autoscan.telemetry.FuelUiState
+import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -67,6 +68,7 @@ class HistoryFragment : Fragment() {
 
     private var tab: Tab = Tab.TRIPS
     private var tabsPalette: VoltPalette? = null
+    private var tabsSelected: Tab? = null
     private var dataPanelPalette: VoltPalette? = null
     private var dataCountsView: TextView? = null
     private lateinit var adapter: HistoryAdapter
@@ -128,8 +130,9 @@ class HistoryFragment : Fragment() {
         binding.historyTitle.setTextColor(p.accent)
         binding.historySubtitle.setTextColor(p.textSecondary)
         binding.historySubtitle.text = "Local history of trips, refuels, diagnostics, health snapshots and maintenance"
-        if (tabsPalette == p) return
+        if (tabsPalette == p && tabsSelected == tab && binding.historyTabs.childCount == Tab.entries.size) return
         tabsPalette = p
+        tabsSelected = tab
         binding.historyTabs.removeAllViews()
         val ctx = requireContext()
         for (t in Tab.entries) {
@@ -140,12 +143,25 @@ class HistoryFragment : Fragment() {
                 typeface = Typeface.create("sans-serif", Typeface.BOLD)
                 setTextColor(if (selected) p.accent else p.textSecondary)
                 gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                isSelected = selected
+                minimumHeight = ctx.dpInt(48)
                 setPadding(ctx.dpInt(14), ctx.dpInt(8), ctx.dpInt(14), ctx.dpInt(8))
-                background = if (selected) Ui.rounded(p.accentSoft, ctx.dp(999f), p.accent, ctx.dpInt(1))
-                else Ui.rounded(p.surface, ctx.dp(999f), p.outline, ctx.dpInt(1))
+                background = Ui.ripple(
+                    Ui.rounded(
+                        if (selected) p.accentSoft else p.surface,
+                        ctx.dp(999f),
+                        if (selected) p.accent else p.outline,
+                        ctx.dpInt(1),
+                    ),
+                    p.accent,
+                    0.18f,
+                )
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = ctx.dpInt(6)
                 }
+                contentDescription = if (selected) "${t.label}, selected" else t.label
                 setOnClickListener { selectTab(t) }
             }
             binding.historyTabs.addView(tv)
@@ -155,14 +171,48 @@ class HistoryFragment : Fragment() {
     private fun selectTab(t: Tab) {
         if (tab == t) return
         tab = t
-        tabsPalette = null
         renderAll()
+    }
+
+    private fun freshLock() = TelemetryMapper.driveLock(
+        graph.sessionManager.measurements.value,
+        System.currentTimeMillis(),
+    )
+
+    /**
+     * Re-evaluates the parked lock immediately before a history write; if it changed since the
+     * button/dialog opened, the write is refused and the user is told why.
+     */
+    private fun guardedWrite(actionName: String, write: suspend () -> Unit) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val act = activity ?: return@launch
+            val lock = freshLock()
+            if (lock.locked) {
+                DialogHost(act).message(
+                    palette, "$actionName locked",
+                    "This change needs the vehicle safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}",
+                    listOf(DialogAction("Close", true)),
+                )
+                return@launch
+            }
+            try {
+                write()
+            } catch (e: Exception) {
+                if (activity != null) {
+                    DialogHost(act).message(
+                        palette, "$actionName failed",
+                        "The change could not be saved: ${e.message ?: "storage error"}",
+                        listOf(DialogAction("Close", true)),
+                    )
+                }
+            }
+        }
     }
 
     private fun onResetTotals() {
         val activity = activity ?: return
         val host = DialogHost(activity)
-        val lock = fuelUi.driveLock
+        val lock = freshLock()
         if (lock.locked) {
             host.message(palette, "Reset Totals locked", "Totals can only be reset while safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}", listOf(DialogAction("Close")))
             return
@@ -189,7 +239,7 @@ class HistoryFragment : Fragment() {
 
     private fun parkedOrExplain(actionName: String): Boolean {
         val activity = activity ?: return false
-        val lock = fuelUi.driveLock
+        val lock = freshLock()
         if (!lock.locked) return true
         DialogHost(activity).message(palette, "$actionName locked", "This change needs the vehicle safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}", listOf(DialogAction("Close")))
         return false
@@ -203,11 +253,19 @@ class HistoryFragment : Fragment() {
         binding.resetTotalsButton.setTextColor(p.accent)
         binding.historyEmpty.setTextColor(p.textSecondary)
 
+        binding.resetTotalsButton.background = Ui.ripple(
+            Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)),
+            p.accent,
+            0.18f,
+        )
+        binding.resetTotalsButton.text = "Reset totals"
         val isData = tab == Tab.DATA
         binding.historyList.visibility = if (isData) View.GONE else View.VISIBLE
         binding.historyDataScroll.visibility = if (isData) View.VISIBLE else View.GONE
         binding.historyTotalsRow.visibility = if (isData) View.GONE else View.VISIBLE
         binding.resetTotalsButton.visibility = if (tab == Tab.TRIPS) View.VISIBLE else View.GONE
+        binding.resetTotalsButton.isEnabled = tab == Tab.TRIPS && trips.any { it.includedInTotals }
+        binding.resetTotalsButton.alpha = if (binding.resetTotalsButton.isEnabled) 1f else 0.4f
 
         if (isData) {
             binding.historyEmpty.visibility = View.GONE
@@ -215,11 +273,6 @@ class HistoryFragment : Fragment() {
             updateDataCounts()
             return
         }
-
-        binding.resetTotalsButton.background = Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1))
-        binding.resetTotalsButton.text = "Reset totals"
-        binding.resetTotalsButton.isEnabled = tab == Tab.TRIPS && trips.any { it.includedInTotals }
-        binding.resetTotalsButton.alpha = if (binding.resetTotalsButton.isEnabled) 1f else 0.4f
 
         val included = trips.filter { it.includedInTotals }
         val excluded = trips.size - included.size
@@ -324,9 +377,7 @@ class HistoryFragment : Fragment() {
         host.show(palette, "Delete refuel entry?", actions = listOf(
             DialogAction("Cancel"),
             DialogAction("Delete", primary = true) {
-                viewLifecycleOwner.lifecycleScope.launch {
-                    runCatching { graph.repository.deleteRefuel(r.id) }
-                }
+                guardedWrite("Delete refuel") { graph.repository.deleteRefuel(r.id) }
             },
         )) { c -> c.addView(Ui.body(activity, palette, "${fmt(r.litres, 2)} L on ${Ui.formatTime(r.timestampMs)} will be removed from refuel history. Fuel used by trips and totals is not affected.", 13f, palette.textSecondary)) }
     }
@@ -426,11 +477,9 @@ class HistoryFragment : Fragment() {
             val actions = ArrayList<Pair<String, () -> Unit>>()
             actions.add((if (m.completed) "Reopen" else "Mark complete") to {
                 if (parkedOrExplain("Maintenance edit")) {
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        runCatching {
-                            if (m.completed) graph.repository.updateMaintenance(m.copy(completed = false, completedAtMs = null))
-                            else graph.repository.updateMaintenance(m.copy(completed = true, completedAtMs = System.currentTimeMillis()))
-                        }
+                    guardedWrite("Maintenance edit") {
+                        if (m.completed) graph.repository.updateMaintenance(m.copy(completed = false, completedAtMs = null))
+                        else graph.repository.updateMaintenance(m.copy(completed = true, completedAtMs = System.currentTimeMillis()))
                     }
                 }
             })
@@ -441,7 +490,7 @@ class HistoryFragment : Fragment() {
                 host.show(palette, "Delete maintenance item?", actions = listOf(
                     DialogAction("Cancel"),
                     DialogAction("Delete", primary = true) {
-                        viewLifecycleOwner.lifecycleScope.launch { runCatching { graph.repository.deleteMaintenance(m.id) } }
+                        guardedWrite("Maintenance edit") { graph.repository.deleteMaintenance(m.id) }
                     },
                 )) { c -> c.addView(Ui.body(activity, palette, m.title, 13f, palette.textSecondary)) }
             })
@@ -502,6 +551,7 @@ class HistoryFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         tabsPalette = null
+        tabsSelected = null
         dataPanelPalette = null
         dataCountsView = null
         lastActiveBucket = -1L
@@ -573,8 +623,8 @@ class HistoryAdapter(private val paletteProvider: () -> VoltPalette) : RecyclerV
                     isFocusable = true
                     setPadding(ctx.dpInt(14), 0, ctx.dpInt(14), 0)
                     background = Ui.ripple(Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)), p.accent, 0.20f)
-                    layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dpInt(48)).apply {
-                        marginEnd = ctx.dpInt(8)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dpInt(48)).apply {
+                        topMargin = ctx.dpInt(4)
                     }
                     setOnClickListener { action() }
                 }
