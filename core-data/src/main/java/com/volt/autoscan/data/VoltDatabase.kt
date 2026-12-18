@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HealthSnapshotEntity::class,
         MaintenanceItemEntity::class,
         AlertEventEntity::class,
+        CustomPidEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class VoltDatabase : RoomDatabase() {
@@ -33,6 +34,7 @@ abstract class VoltDatabase : RoomDatabase() {
     abstract fun healthDao(): HealthDao
     abstract fun maintenanceDao(): MaintenanceDao
     abstract fun alertEventDao(): AlertEventDao
+    abstract fun customPidDao(): CustomPidDao
 
     companion object {
         const val DATABASE_NAME = "volt_autoscan.db"
@@ -44,9 +46,16 @@ abstract class VoltDatabase : RoomDatabase() {
             }
         }
 
+        /** Room schema v2 -> v3: add catalogue identity fields and custom PID table. */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (statement in VoltMigrations.V2_TO_V3) db.execSQL(statement)
+            }
+        }
+
         fun build(context: Context): VoltDatabase =
             Room.databaseBuilder(context.applicationContext, VoltDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

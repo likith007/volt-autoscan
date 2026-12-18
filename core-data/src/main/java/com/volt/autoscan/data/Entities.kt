@@ -9,7 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Relation
 
 /**
- * Room schema v2 for VOLT AutoScan. Every vehicle-scoped row references the vehicle it belongs to;
+ * Room schema v3 for VOLT AutoScan. Every vehicle-scoped row references the vehicle it belongs to;
  * all flows and restore operations are isolated by [vehicleId]. All rows are local to the device.
  * Fuel/trip values are stored exactly as accumulated by the engines, with provenance labels.
  */
@@ -20,7 +20,7 @@ data class VehicleEntity(
     val profileId: String = "hyundai-i20-pb-2011-1.2-kappa-mpi",
     val displacementCc: Double = 1197.0,
     val cylinders: Int = 4,
-    /** Enum name from the app's FuelBlend (E0, E10, E20). */
+    /** Petrol blend enum name (E0, E10, E20). For non-petrol fuel kinds this is ignored by calculations. */
     val fuelBlend: String = "E10",
     val volumetricEfficiency: Double = 0.82,
     val calibrationFactor: Double = 1.0,
@@ -34,6 +34,17 @@ data class VehicleEntity(
     val rpmHigh: Double = 5500.0,
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
+    // v3: simplified vehicle identity / catalogue fields. Existing rows default safely.
+    @ColumnInfo(defaultValue = "PETROL") val fuelKind: String = "PETROL",
+    @ColumnInfo(defaultValue = "") val brand: String = "",
+    @ColumnInfo(defaultValue = "") val model: String = "",
+    @ColumnInfo(defaultValue = "0") val modelYear: Int = 0,
+    @ColumnInfo(defaultValue = "") val catalogueVehicleId: String = "",
+    @ColumnInfo(defaultValue = "") val catalogueSource: String = "",
+    @ColumnInfo(defaultValue = "USER_ENTERED") val catalogueProvenance: String = "USER_ENTERED",
+    @ColumnInfo(defaultValue = "0") val isCustom: Boolean = false,
+    @ColumnInfo(defaultValue = "CATALOGUE") val displacementSource: String = "CATALOGUE",
+    @ColumnInfo(defaultValue = "0.0") val catalogueDisplacementCc: Double = 0.0,
 )
 
 /** Single-row table storing the selected vehicle so selection survives process death. */
@@ -199,4 +210,28 @@ data class AlertEventEntity(
     val severity: String,
     val acknowledged: Boolean = false,
     @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
+)
+
+/** User-defined manufacturer-specific PID (Mode 21/22 only) stored per vehicle. */
+@Entity(tableName = "custom_pids", indices = [Index("vehicleId")])
+data class CustomPidEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
+    val name: String,
+    /** 21 or 22 */
+    val mode: Int = 22,
+    /** PID/parameter bytes as hex string, e.g. "F190" */
+    val pid: String,
+    /** Header/address as hex string, optional */
+    val header: String = "",
+    /** Formula using A,B,C,D response bytes, e.g. "A-40" */
+    val formula: String = "A",
+    val unit: String = "",
+    val minValue: Double? = null,
+    val maxValue: Double? = null,
+    @ColumnInfo(defaultValue = "0") val enabled: Boolean = true,
+    @ColumnInfo(defaultValue = "USER_ENTERED") val provenance: String = "USER_ENTERED",
+    val notes: String = "",
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
 )

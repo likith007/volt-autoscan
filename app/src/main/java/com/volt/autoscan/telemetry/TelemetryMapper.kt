@@ -137,7 +137,7 @@ object TelemetryMapper {
 
     const val SPEED_FRESH_FOR_LOCK_MS = 3_000L
 
-    /** Safe drive lock: moving >5 km/h or unknown/stale/invalid speed locks editing. */
+    /** Safety gate for manual Mode 04 DTC clearing only. Never used for vehicle management. */
     fun driveLock(measurements: Map<Int, Measurement>, nowMs: Long): DriveLockState {
         val speed = measurements[PID_SPEED]
         val usable = speed != null && isFresh(speed, nowMs)

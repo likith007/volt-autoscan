@@ -233,3 +233,25 @@ interface AlertEventDao {
     @Query("DELETE FROM alert_events WHERE vehicleId = :vehicleId")
     suspend fun deleteForVehicle(vehicleId: Long)
 }
+
+@Dao
+interface CustomPidDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(pid: CustomPidEntity): Long
+
+    @Update
+    suspend fun update(pid: CustomPidEntity)
+
+    @Query("DELETE FROM custom_pids WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("SELECT * FROM custom_pids WHERE vehicleId = :vehicleId ORDER BY name ASC, id ASC")
+    fun observeForVehicle(vehicleId: Long): Flow<List<CustomPidEntity>>
+
+    @Query("SELECT * FROM custom_pids WHERE vehicleId = :vehicleId ORDER BY name ASC, id ASC")
+    suspend fun getForVehicle(vehicleId: Long): List<CustomPidEntity>
+
+    @Query("DELETE FROM custom_pids WHERE vehicleId = :vehicleId")
+    suspend fun deleteForVehicle(vehicleId: Long)
+}
+

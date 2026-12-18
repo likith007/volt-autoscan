@@ -10,7 +10,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.MainActivity
+import com.volt.autoscan.VehicleFuelKind
 import com.volt.autoscan.VoltApp
+import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.databinding.FragmentDashboardBinding
 import com.volt.autoscan.fuel.HealthAssessment
 import com.volt.autoscan.obd.SessionState
@@ -37,6 +39,8 @@ class DashboardFragment : Fragment() {
     private var sessionState: SessionState = SessionState.Disconnected
     private var alerts: List<ActiveAlert> = emptyList()
     private var measurements: Map<Int, com.volt.autoscan.obd.Measurement> = emptyMap()
+    private var vehicles: List<VehicleEntity> = emptyList()
+    private var activeVehicleId: Long = 0L
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentDashboardBinding.inflate(inflater, container, false)
@@ -57,8 +61,15 @@ class DashboardFragment : Fragment() {
         binding.cardVoltage.setOnClickListener {
             (activity as? MainActivity)?.selectTab(MainActivity.Tab.ENGINE)
         }
+        binding.vehicleSwitchButton.setOnClickListener { showVehicleSwitcher() }
+        binding.vehicleManageButton.setOnClickListener { (activity as? MainActivity)?.openGarage() }
         binding.lockPill.setOnClickListener {
-            (activity as? MainActivity)?.showMessage("Edit lock", graph.coordinator.fuelUi.value.driveLock.reason)
+            (activity as? MainActivity)?.showMessage(
+                "Trouble-code clearing safety",
+                "Vehicle management, garage, settings and history edits are never blocked by speed. " +
+                    "Only manual Mode 04 DTC clearing requires a fresh parked speed reading. " +
+                    graph.coordinator.fuelUi.value.driveLock.reason,
+            )
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
@@ -70,7 +81,45 @@ class DashboardFragment : Fragment() {
                 launch { graph.coordinator.alerts.collect { a -> alerts = a; render() } }
                 launch { graph.sessionManager.state.collect { s -> sessionState = s; render() } }
                 launch { graph.sessionManager.measurements.collect { m -> measurements = m; render() } }
+                launch { graph.repository.vehicles.collect { v -> vehicles = v; render() } }
+                launch { graph.repository.activeVehicleId.collect { id -> activeVehicleId = id; render() } }
             }
+        }
+    }
+
+    private fun vehicleLabel(v: VehicleEntity): String = buildString {
+        if (v.brand.isNotBlank() || v.model.isNotBlank()) {
+            append(if (v.modelYear > 0) "${v.modelYear} " else "")
+            append(listOf(v.brand, v.model).filter { it.isNotBlank() }.joinToString(" "))
+        } else append(v.name)
+        val kind = VehicleFuelKind.from(v.fuelKind)
+        append(" · ${if (kind == VehicleFuelKind.PETROL) "${v.fuelBlend} " else ""}${kind.label}")
+    }
+
+    /** Switching is never speed-gated. The coordinator saves the old session before swapping state. */
+    private fun showVehicleSwitcher() {
+        val activity = activity ?: return
+        val host = DialogHost(activity)
+        host.show(palette, "Switch vehicle", wide = true, actions = listOf(DialogAction("Close", true))) { c ->
+            c.addView(Ui.body(activity, palette, "The current session is saved to the previous vehicle before the selected vehicle's trips, scans and settings are loaded. Data is never mixed between vehicles.", 12f, palette.textSecondary))
+            for (v in vehicles.sortedBy { it.id }) {
+                c.addView(Ui.wideButton(activity, palette, vehicleLabel(v), primary = v.id == activeVehicleId) {
+                    if (v.id == activeVehicleId) {
+                        host.message(palette, "Already active", "${v.name} is already the active vehicle.", listOf(DialogAction("Close", true)))
+                    } else {
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            val ok = graph.repository.setActiveVehicle(v.id)
+                            if (ok) {
+                                graph.coordinator.reloadActiveVehicle()
+                                host.message(palette, "Vehicle switched", "Active vehicle: ${v.name}. Existing data for other vehicles is unchanged.", listOf(DialogAction("Close", true)))
+                            }
+                        }
+                    }
+                })
+            }
+            c.addView(Ui.wideButton(activity, palette, "Manage vehicles / add new…", primary = false) {
+                (activity as? MainActivity)?.openGarage()
+            })
         }
     }
 
@@ -84,10 +133,19 @@ class DashboardFragment : Fragment() {
         binding.vehicleName.text = settings.vehicleName
         binding.vehicleName.setTextColor(p.textPrimary)
         binding.vehicleSub.setTextColor(p.textSecondary)
+        val kind = settings.fuelKind
+        val fuelLabel = if (kind == VehicleFuelKind.PETROL) settings.fuelBlend.label else kind.label
         binding.vehicleSub.text = String.format(
             Locale.US, "%.0f cc · %d cyl · %s · %s",
-            settings.displacementCc, settings.cylinders, settings.fuelBlend.label, p.name,
+            settings.displacementCc, settings.cylinders, fuelLabel, p.name,
         )
+        binding.vehicleSwitchButton.text = "Switch (${vehicles.size})"
+        binding.vehicleSwitchButton.setTextColor(p.accent)
+        binding.vehicleSwitchButton.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), p.outline, ctx.dpInt(1))
+        binding.vehicleSwitchButton.contentDescription = "Switch active vehicle. ${vehicles.size} vehicle(s) in the garage."
+        binding.vehicleManageButton.setTextColor(p.accent)
+        binding.vehicleManageButton.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), p.outline, ctx.dpInt(1))
+        binding.vehicleManageButton.contentDescription = "Manage vehicles: add, edit or delete vehicles."
 
         val (connLabel, connColor) = when (val s = sessionState) {
             SessionState.Disconnected -> "OFFLINE" to p.textSecondary
@@ -108,10 +166,10 @@ class DashboardFragment : Fragment() {
         binding.speedText.setTextColor(if (speed != null) p.textPrimary else p.textSecondary)
 
         val lock = fuelUi.driveLock
-        binding.lockPill.text = if (lock.locked) "LOCKED" else "PARKED"
+        binding.lockPill.text = if (lock.locked) "CLEAR: PARK" else "CLEAR: READY"
         binding.lockPill.setTextColor(if (lock.locked) p.warning else p.ok)
         binding.lockPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), if (lock.locked) p.warning else p.ok, ctx.dpInt(1))
-        binding.lockPill.contentDescription = "Edit lock: ${if (lock.locked) "locked" else "parked"}. ${lock.reason}. Tap for details."
+        binding.lockPill.contentDescription = "Trouble-code clearing safety: ${if (lock.locked) "requires a fresh parked reading" else "ready"}. Vehicle management is never speed-locked. Tap for details."
 
         // Passive alert indicator.
         if (alerts.isEmpty()) {

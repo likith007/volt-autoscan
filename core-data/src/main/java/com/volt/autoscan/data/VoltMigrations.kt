@@ -58,4 +58,30 @@ internal object VoltMigrations {
         "CREATE INDEX IF NOT EXISTS `index_dtc_scans_vehicleId_timestampMs` ON `dtc_scans` (`vehicleId`, `timestampMs`)",
         "CREATE INDEX IF NOT EXISTS `index_health_snapshots_vehicleId_timestampMs` ON `health_snapshots` (`vehicleId`, `timestampMs`)",
     )
+
+    /** Schema v2 -> v3: add catalogue/identity fields and custom PID table. No data loss. */
+    val V2_TO_V3: List<String> = listOf(
+        "ALTER TABLE `vehicles` ADD COLUMN `fuelKind` TEXT NOT NULL DEFAULT 'PETROL'",
+        "ALTER TABLE `vehicles` ADD COLUMN `brand` TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE `vehicles` ADD COLUMN `model` TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE `vehicles` ADD COLUMN `modelYear` INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE `vehicles` ADD COLUMN `catalogueVehicleId` TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE `vehicles` ADD COLUMN `catalogueSource` TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE `vehicles` ADD COLUMN `catalogueProvenance` TEXT NOT NULL DEFAULT 'USER_ENTERED'",
+        "ALTER TABLE `vehicles` ADD COLUMN `isCustom` INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE `vehicles` ADD COLUMN `displacementSource` TEXT NOT NULL DEFAULT 'CATALOGUE'",
+        "ALTER TABLE `vehicles` ADD COLUMN `catalogueDisplacementCc` REAL NOT NULL DEFAULT 0.0",
+        // Seed the existing default i20 profile with the known catalogue identity (keeps user calibration/blend).
+        "UPDATE `vehicles` SET brand='Hyundai', model='i20 (PB)', modelYear=2011, fuelKind='PETROL', " +
+            "catalogueVehicleId='hyundai-i20-pb-2011-petrol-1197', catalogueSource='VOLT bundled catalogue v1', " +
+            "catalogueProvenance='THIRD_PARTY', isCustom=0, displacementSource='CATALOGUE', catalogueDisplacementCc=1197.0 " +
+            "WHERE id=1 OR profileId='$SEED_PROFILE_ID'",
+        "CREATE TABLE IF NOT EXISTS `custom_pids` (" +
+            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `vehicleId` INTEGER NOT NULL DEFAULT 1, " +
+            "`name` TEXT NOT NULL, `mode` INTEGER NOT NULL, `pid` TEXT NOT NULL, `header` TEXT NOT NULL, " +
+            "`formula` TEXT NOT NULL, `unit` TEXT NOT NULL, `minValue` REAL, `maxValue` REAL, " +
+            "`enabled` INTEGER NOT NULL DEFAULT 0, `provenance` TEXT NOT NULL DEFAULT 'USER_ENTERED', " +
+            "`notes` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS `index_custom_pids_vehicleId` ON `custom_pids` (`vehicleId`)",
+    )
 }

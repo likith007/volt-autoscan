@@ -1,6 +1,7 @@
 package com.volt.autoscan.data.backup
 
 import com.volt.autoscan.data.AlertEventEntity
+import com.volt.autoscan.data.CustomPidEntity
 import com.volt.autoscan.data.DtcRecordEntity
 import com.volt.autoscan.data.DtcScanEntity
 import com.volt.autoscan.data.HealthSnapshotEntity
@@ -37,8 +38,10 @@ data class BackupDocument(
     val settings: Map<String, String> = emptyMap(),
     /** Schema v2+ vehicle profiles. Schema v1 backups have no vehicle list and merge into the active vehicle. */
     val vehicles: List<VehicleEntity> = emptyList(),
+    /** Optional v3 extension: verified manufacturer PIDs. Older v1/v2 backups simply omit this array. */
+    val customPids: List<CustomPidEntity> = emptyList(),
 ) {
-    val totalRows: Int get() = trips.size + refuels.size + scans.size + healthSnapshots.size + maintenance.size + alertEvents.size
+    val totalRows: Int get() = trips.size + refuels.size + scans.size + healthSnapshots.size + maintenance.size + alertEvents.size + customPids.size
 }
 
 data class ExistingSnapshot(
@@ -51,6 +54,7 @@ data class ExistingSnapshot(
     val settings: Map<String, String> = emptyMap(),
     /** Target device vehicles (schema v2). Empty means a single implicit vehicle for legacy unit tests. */
     val vehicles: List<VehicleEntity> = emptyList(),
+    val customPids: List<CustomPidEntity> = emptyList(),
     val activeVehicleId: Long = 1L,
 )
 
@@ -68,8 +72,9 @@ data class BackupPreview(
     val settingsChanges: Int,
     val duplicatesSkipped: Int,
     val newVehicles: Int = 0,
+    val newCustomPids: Int = 0,
 ) {
-    val newTotalRows: Int get() = newTrips + newRefuels + newScans + newDtcRecords + newHealthSnapshots + newMaintenance + newAlertEvents + newVehicles
+    val newTotalRows: Int get() = newTrips + newRefuels + newScans + newDtcRecords + newHealthSnapshots + newMaintenance + newAlertEvents + newVehicles + newCustomPids
     val hasChanges: Boolean get() = newTotalRows > 0 || settingsChanges > 0
 }
 
@@ -89,6 +94,7 @@ data class BackupMergePlan(
     val alertEvents: List<AlertEventEntity>,
     val settingsUpdates: Map<String, String>,
     val newVehicles: List<PlannedVehicle> = emptyList(),
+    val customPids: List<CustomPidEntity> = emptyList(),
     /** True for schema v1 backups whose implicit single-vehicle settings map the active vehicle. */
     val legacyBackup: Boolean = false,
 )
@@ -103,4 +109,5 @@ data class RestoreResult(
     val alertsInserted: Int,
     val settingsApplied: Int,
     val vehiclesInserted: Int = 0,
+    val customPidsInserted: Int = 0,
 )

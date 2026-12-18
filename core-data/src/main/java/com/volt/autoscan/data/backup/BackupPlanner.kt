@@ -1,6 +1,7 @@
 package com.volt.autoscan.data.backup
 
 import com.volt.autoscan.data.AlertEventEntity
+import com.volt.autoscan.data.CustomPidEntity
 import com.volt.autoscan.data.DtcRecordEntity
 import com.volt.autoscan.data.DtcScanEntity
 import com.volt.autoscan.data.HealthSnapshotEntity
@@ -29,6 +30,7 @@ object BackupPlanner {
     private data class HealthKey(val timestampMs: Long, val overall: Int, val confidencePercent: Int, val criticalCount: Int)
     private data class MaintenanceKey(val title: String, val createdAtMs: Long)
     private data class AlertKey(val timestampMs: Long, val key: String, val title: String, val message: String)
+    private data class CustomPidKey(val name: String, val mode: Int, val pid: String, val formula: String, val header: String)
 
     private fun vehicleKey(v: VehicleEntity) = VehicleKey(v.name.trim(), v.profileId, v.displacementCc, v.cylinders, v.fuelBlend)
     private fun tripKey(t: TripEntity) = TripKey(t.startedAtMs, t.endedAtMs, t.distanceKm, t.fuelUsedL)
@@ -37,6 +39,7 @@ object BackupPlanner {
     private fun healthKey(h: HealthSnapshotEntity) = HealthKey(h.timestampMs, h.overall, h.confidencePercent, h.criticalCount)
     private fun maintenanceKey(m: MaintenanceItemEntity) = MaintenanceKey(m.title, m.createdAtMs)
     private fun alertKey(a: AlertEventEntity) = AlertKey(a.timestampMs, a.key, a.title, a.message)
+    private fun customPidKey(p: CustomPidEntity) = CustomPidKey(p.name.trim(), p.mode, p.pid.trim().uppercase(), p.formula.trim(), p.header.trim().uppercase())
 
     fun plan(document: BackupDocument, existing: ExistingSnapshot): BackupMergePlan {
         var duplicates = 0
@@ -141,6 +144,16 @@ object BackupPlanner {
             if (set.add(alertKey(a))) newAlerts.add(a.copy(id = 0, vehicleId = target)) else duplicates++
         }
 
+        val existingPidsByVehicle = HashMap<Long, MutableSet<CustomPidKey>>()
+        val newCustomPids = ArrayList<CustomPidEntity>()
+        for (p in document.customPids) {
+            val target = targetFor(p.vehicleId)
+            val set = existingPidsByVehicle.getOrPut(target) {
+                existing.customPids.filter { it.vehicleId == target }.mapTo(HashSet()) { customPidKey(it) }
+            }
+            if (set.add(customPidKey(p))) newCustomPids.add(p.copy(id = 0, vehicleId = target)) else duplicates++
+        }
+
         // Schema v2 backups carry each vehicle profile in `vehicles`; existing vehicle profiles
         // are never overwritten by restore, so only global display settings are applied from the
         // top-level settings map. Schema v1 backups have no vehicle list, so their settings map
@@ -164,6 +177,7 @@ object BackupPlanner {
             newHealthSnapshots = newHealth.size,
             newMaintenance = newMaintenance.size,
             newAlertEvents = newAlerts.size,
+            newCustomPids = newCustomPids.size,
             settingsChanges = settingsUpdates.size,
             duplicatesSkipped = duplicates,
             newVehicles = newVehicles.size,
@@ -172,7 +186,7 @@ object BackupPlanner {
             preview = preview,
             trips = newTrips, refuels = newRefuels, scans = newScans, healthSnapshots = newHealth,
             maintenance = newMaintenance, alertEvents = newAlerts, settingsUpdates = settingsUpdates,
-            newVehicles = newVehicles, legacyBackup = legacyBackup,
+            newVehicles = newVehicles, customPids = newCustomPids, legacyBackup = legacyBackup,
         )
     }
 }

@@ -1,8 +1,66 @@
-# Project status — VOLT AutoScan 2.0.0 (Checkpoint B)
+# Project status — VOLT AutoScan 2.1.0 (Checkpoint 1, in progress)
 
 Updated: 2026-12-18
 
-## Current state
+> **2.0.0 remains the stable released version** (`9da4b22`, tag `v2.0.0`). All 2.1.0 work is on
+> `feature/vehicle-catalog-smart-diagnostics` with local backup `backup/pre-v2.1.0`. Nothing has
+> been merged to `main`, published or released. No release APK is signed or distributed for 2.1.0.
+
+## Checkpoint 1 — offline catalogue + simplified garage (uncommitted work)
+
+### Implemented
+
+- **Bundled offline catalogue**: `app/src/main/assets/vehicle_catalog_v1.json` (79,791 bytes JSON;
+  3,840 bytes gzip): 26 brands (India first), 187 models, 471 variants, 6,519 year/fuel/cc entries.
+  Provenance is `THIRD_PARTY` with sources in the asset metadata; no VIN dump, scraping, network,
+  VIN decoding or invented specifications. `VehicleCatalogueLoader` parses it offline and exposes
+  case-insensitive brand/model helpers plus exact matching; no silent fallback to a different spec.
+- **Exactly four primary setup fields**: Brand, Model + Year, Fuel Type and Engine Displacement.
+  The add/edit dialog offers a 4-step catalogue cascade, "Other/manual" at every step, custom
+  displacement, and "Restore from offline catalogue" on existing catalogue-backed vehicles.
+  Advanced assumptions (VE, calibration, price, thresholds) remain separately editable and are
+  not silently overwritten by a catalogue pick.
+- **Fuel identity separated from petrol blend**: `VehicleFuelKind` (petrol/diesel/CNG/LPG/hybrid/
+  electric/other) is stored per vehicle and in `AppSettings`; only petrol keeps an explicit E0/E10/
+  E20 blend. Non-petrol identity is preserved honestly and does **not** receive petrol-based fuel
+  estimates (`FuelProvenance.UNAVAILABLE`, `Confidence.NONE`, `FuelMethod.NONE`).
+- **Room schema v3 (additive, non-destructive)**: identity/fuel-kind columns on `vehicles`,
+  `custom_pids` table + DAO, `V2_TO_V3` SQL, committed schema export `3.json`, repository cascade
+  delete for custom PIDs, backup/restore v3 extensions inside the unchanged v2 envelope
+  (`BackupCodec.SCHEMA_VERSION` stays 2, so v1/v2 files and deterministic tests remain compatible).
+- **Vehicle-management speed lock completely removed** from garage, vehicle editor, settings,
+  history edits, restore and dashboard navigation. The intentional Mode 04 DTC-clear fresh-parked
+  safety gate is preserved and relabelled "CLEAR: PARK / CLEAR: READY" with a clear explanation.
+- **Dashboard selector + Manage Vehicles**: active vehicle label displays catalogue fuel kind,
+  "Switch (n)" and "Garage" buttons switch/select without speed gating; switching saves the
+  previous session before reloading per-vehicle state and never cross-attributes data.
+- **Tests**: new catalogue asset/loader/fuel-kind tests, v1→v2→v3 and direct v2→v3 migration tests
+  (preserving ids, trips, settings, the default i20 profile including E10/calibration, and creating
+  `custom_pids`), v3 backup round-trip/legacy-decode tests and mapping tests.
+
+### Checkpoint 1 verification
+
+- `./gradlew :app:assembleDebug lintDebug --console=plain --offline` — **BUILD SUCCESSFUL**,
+  lint 0 errors.
+- `./gradlew testDebugUnitTest --console=plain --offline --rerun-tasks` — **BUILD SUCCESSFUL**.
+- `./gradlew :core-fuel:test --console=plain --offline` — see final pre-commit verification below.
+- JVM unit tests after this checkpoint: **267 tests, 0 failures/errors/skipped**
+  (`:core-obd` 109, `:core-fuel` 71, `:core-data` 39, `:app` 48 including 4 new catalogue tests).
+- Debug APK installed on K2501 (`192.168.29.69:5555`, 1024×600); `MainActivity` resumed with no
+  FATAL exception in logcat. Screenshot-based inspection is available, but `uiautomator dump`
+  fails on this ROM ("could not get idle state"), so full visual/UX validation remains outstanding.
+
+### Checkpoint 1 limitations
+
+- Physical adapter/ECU/vehicle validation remains **NOT VERIFIED** for every transport.
+- Room DAO flows, catalogue dialog interaction and backup restore still lack Android
+  instrumentation coverage; JVM tests cover SQL, mapping, planning and parsing only.
+- The bundled catalogue is compact and explicitly not exhaustive; every spec is third-party/
+  compiled and must be confirmed against the actual vehicle.
+
+## Historical state — 2.0.0 (Checkpoint B)
+
+### Current state
 
 | Area | Status |
 | --- | --- |
@@ -184,10 +242,15 @@ Details, sizes/SHA-256 and the K2501 UI validation are in `docs/RELEASE.md`,
 
 ## Next actions
 
-- Obtain user approval before starting Checkpoint C (premium UI) and D (final QA/release).
+- Commit Checkpoint 1 on `feature/vehicle-catalog-smart-diagnostics` as
+  `feat(vehicle): add offline catalogue and simplified garage`; do not merge or release.
+- Implement Checkpoint 2: type-aware fuel architecture, honest sensor statuses, used-car
+  inspection, DTC plain language/urgency, adapter benchmark, safe raw terminal, sparklines,
+  verified-only custom manufacturer PIDs (Mode 21/22), UI/docs polish.
 - Perform real hardware tests per `docs/ADAPTER_COMPATIBILITY.md` and record evidence before
   promoting any compatibility label.
-- Validate the 2.0.0 garage/migration/backup flows on a real device with real v1 data.
-- Refresh `gh` auth with `workflow` scope to push CI; create release keystore per
-  `docs/SIGNING.md` for a production-signed release.
+- Add instrumented/Robolectric coverage for Room DAO flows, garage/catalogue dialogs and backup
+  end-to-end; validate migration from a real v1 install with data.
+- Refresh `gh` auth with `workflow` scope to push CI; do not sign or publish 2.1.0 without
+  explicit user approval.
 - Calibrate fuel/VE on the vehicle with real refuels.

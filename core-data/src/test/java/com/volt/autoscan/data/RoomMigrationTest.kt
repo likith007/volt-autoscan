@@ -26,9 +26,9 @@ class RoomMigrationTest {
         error("Could not find Room schema v$version from user.dir=${System.getProperty("user.dir")}")
     }
 
-    private fun createSchema1(connection: Connection) {
-        val database = JSONObject(schemaFile(1).readText()).getJSONObject("database")
-        assertEquals(1, database.getInt("version"))
+    private fun createSchema(connection: Connection, version: Int) {
+        val database = JSONObject(schemaFile(version).readText()).getJSONObject("database")
+        assertEquals(version, database.getInt("version"))
         assertEquals(0, database.optJSONArray("views")?.length() ?: 0)
         val entities = database.getJSONArray("entities")
         connection.createStatement().use { st ->
@@ -42,6 +42,92 @@ class RoomMigrationTest {
                 }
             }
         }
+    }
+
+    private fun createSchema1(connection: Connection) = createSchema(connection, 1)
+
+    /** One representative row per v1 table, with explicit ids so preservation can be asserted. */
+    private fun seedLegacyRows(connection: Connection) {
+        connection.createStatement().use { st ->
+            st.executeUpdate(
+                "INSERT INTO trips (id, startedAtMs, endedAtMs, durationSec, drivingSec, idleSec, unclassifiedSec, " +
+                    "distanceKm, avgSpeedKph, maxSpeedKph, fuelUsedL, idleFuelL, avgKmPerL, estimatedCost, " +
+                    "connectionInterruptions, fuelProvenance, fuelMethod, confidence, fuelValidFraction, " +
+                    "dataQualityNote, createdAtMs, includedInTotals) VALUES (7, 1000, 61000, 60.0, 45.0, 10.0, 5.0, " +
+                    "3.5, 21.0, 48.0, 0.31, 0.05, 11.29, 34.1, 1, 'CALCULATED', 'MAF', 'MEDIUM', 0.98, 'ok', 61000, 1)"
+            )
+            st.executeUpdate(
+                "INSERT INTO active_trip (id, startedAtMs, updatedAtMs, drivingSec, idleSec, unclassifiedSec, " +
+                    "distanceKm, fuelUsedL, idleFuelL, maxSpeedKph, estimatedCost, interruptions, validFuelSec, " +
+                    "ecuSec, mafSec, sdSec, unavailableSec, ecuMethodSec, mafMethodSec, sdMethodSec) " +
+                    "VALUES (1, 2000, 3000, 12.0, 1.0, 0.5, 0.4, 0.03, 0.01, 30.0, 3.0, 2, 10.0, 5.0, 4.0, 2.0, 1.0, 4.0, 3.0, 2.0)"
+            )
+            st.executeUpdate(
+                "INSERT INTO refuels (id, timestampMs, litres, pricePerLitre, totalCost, odometerKm, station, notes, " +
+                    "fullTank, createdAtMs) VALUES (3, 5000, 24.5, 106.5, 2609.25, 12345.0, 'HP', 'full', 1, 6000)"
+            )
+            st.executeUpdate(
+                "INSERT INTO dtc_scans (id, timestampMs, storedCount, pendingCount, permanentCount, " +
+                    "freezeFrameAvailable, warnings, clearEvent) VALUES (11, 9000, 1, 0, 0, 1, '', 0)"
+            )
+            st.executeUpdate(
+                "INSERT INTO dtc_records (id, scanId, timestampMs, code, description, category, severity, status, " +
+                    "known, likelyCauses, nextChecks, freezeFrame) VALUES (21, 11, 9000, 'P0300', 'Misfire', " +
+                    "'Powertrain', 'HIGH', 'Stored', 1, 'Plugs', 'Inspect', 'RPM 1820')"
+            )
+            st.executeUpdate(
+                "INSERT INTO health_snapshots (id, timestampMs, overall, confidence, confidencePercent, " +
+                    "criticalCount, summary, categoriesJson, criticalJson) VALUES (5, 10000, 82, 'HIGH', 95, 0, " +
+                    "'No critical findings', '[]', '[]')"
+            )
+            st.executeUpdate(
+                "INSERT INTO maintenance_items (id, title, detail, dueAtMs, dueOdometerKm, completed, " +
+                    "completedAtMs, createdAtMs) VALUES (9, 'Engine oil & filter', '5W-30', 95000, 15000.0, 0, NULL, 11000)"
+            )
+            st.executeUpdate(
+                "INSERT INTO alert_events (id, timestampMs, key, title, message, severity, acknowledged) " +
+                    "VALUES (4, 12000, 'coolant_high', 'Coolant temperature high', '112.0 °C', 'CRITICAL', 0)"
+            )
+        }
+    }
+
+    private fun assertV3IdentityAndRows(conn: Connection, expectModifiedProfile: Boolean = false) {
+        assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM vehicles"))
+        assertEquals("PETROL", conn.scalarString("SELECT fuelKind FROM vehicles"))
+        assertEquals("Hyundai", conn.scalarString("SELECT brand FROM vehicles"))
+        assertEquals("i20 (PB)", conn.scalarString("SELECT model FROM vehicles"))
+        assertEquals("2011", conn.scalarString("SELECT modelYear FROM vehicles"))
+        assertEquals("hyundai-i20-pb-2011-petrol-1197", conn.scalarString("SELECT catalogueVehicleId FROM vehicles"))
+        assertEquals("THIRD_PARTY", conn.scalarString("SELECT catalogueProvenance FROM vehicles"))
+        assertEquals("CATALOGUE", conn.scalarString("SELECT displacementSource FROM vehicles"))
+        assertEquals("1197.0", conn.scalarString("SELECT catalogueDisplacementCc FROM vehicles"))
+        assertEquals("0", conn.scalarString("SELECT isCustom FROM vehicles"))
+        assertEquals(if (expectModifiedProfile) "E20" else "E10", conn.scalarString("SELECT fuelBlend FROM vehicles"))
+        assertEquals(if (expectModifiedProfile) "1.2" else "1.0", conn.scalarString("SELECT calibrationFactor FROM vehicles"))
+        assertEquals("0.82", conn.scalarString("SELECT volumetricEfficiency FROM vehicles"))
+
+        for (table in listOf("trips", "refuels", "dtc_scans", "health_snapshots", "maintenance_items", "alert_events")) {
+            assertEquals("row count for $table", 1, conn.scalarInt("SELECT COUNT(*) FROM `$table`"))
+            assertEquals("vehicleId for $table", 1, conn.scalarInt("SELECT vehicleId FROM `$table`"))
+        }
+        assertEquals("7", conn.scalarString("SELECT id FROM trips"))
+        assertEquals("3", conn.scalarString("SELECT id FROM refuels"))
+        assertEquals("11", conn.scalarString("SELECT id FROM dtc_scans"))
+        assertEquals("21", conn.scalarString("SELECT id FROM dtc_records WHERE scanId = 11"))
+        assertEquals("5", conn.scalarString("SELECT id FROM health_snapshots"))
+        assertEquals("9", conn.scalarString("SELECT id FROM maintenance_items"))
+        assertEquals("4", conn.scalarString("SELECT id FROM alert_events"))
+        assertEquals("1", conn.scalarString("SELECT vehicleId FROM active_trip"))
+        assertEquals("2000", conn.scalarString("SELECT startedAtMs FROM active_trip"))
+        assertEquals("1", conn.scalarString("SELECT activeVehicleId FROM app_state WHERE id = 1"))
+
+        assertTrue(
+            "custom_pids table/columns missing",
+            setOf("id", "vehicleId", "name", "mode", "pid", "formula", "enabled", "provenance")
+                .all { it in conn.columnNames("custom_pids") },
+        )
+        assertEquals(0, conn.scalarInt("SELECT COUNT(*) FROM custom_pids"))
+        assertTrue("custom_pids vehicleId index missing", conn.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='index_custom_pids_vehicleId'") == 1)
     }
 
     private fun Connection.scalarInt(sql: String): Int = createStatement().use { st ->
@@ -165,6 +251,89 @@ class RoomMigrationTest {
                 .map { schema2.getJSONArray("entities").getJSONObject(it).getString("tableName") }
                 .toSet()
             assertTrue(tables2.containsAll(setOf("vehicles", "app_state", "trips", "active_trip")))
+        }
+    }
+
+    @Test fun chainedV1ToV2ToV3PreservesAllDataAndAddsCatalogueIdentity() {
+        Class.forName("org.sqlite.JDBC")
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { it.execute("PRAGMA foreign_keys = ON") }
+            createSchema(conn, 1)
+            seedLegacyRows(conn)
+            conn.createStatement().use { st ->
+                for (sql in VoltMigrations.V1_TO_V2 + VoltMigrations.V2_TO_V3) st.execute(sql)
+            }
+            assertV3IdentityAndRows(conn)
+
+            val schema3 = JSONObject(schemaFile(3).readText()).getJSONObject("database")
+            assertEquals(3, schema3.getInt("version"))
+            val tables3 = (0 until schema3.getJSONArray("entities").length())
+                .map { schema3.getJSONArray("entities").getJSONObject(it).getString("tableName") }
+                .toSet()
+            assertTrue(tables3.containsAll(setOf("vehicles", "app_state", "trips", "active_trip", "custom_pids")))
+        }
+    }
+
+    @Test fun directV2ToV3KeepsUserCalibrationBlendAndEveryRow() {
+        Class.forName("org.sqlite.JDBC")
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { it.execute("PRAGMA foreign_keys = ON") }
+            createSchema(conn, 2)
+            conn.createStatement().use { st ->
+                // Simulate a user who changed the i20's petrol blend and calibration in 2.0.x.
+                st.executeUpdate(
+                    "INSERT INTO vehicles (id, name, profileId, displacementCc, cylinders, fuelBlend, " +
+                        "volumetricEfficiency, calibrationFactor, fuelPricePerLitre, currencySymbol, gaugeMaxLph, " +
+                        "coolantWarnC, coolantCriticalC, voltageLowV, voltageHighV, rpmHigh, createdAtMs, updatedAtMs) " +
+                        "VALUES (1, '2011 Hyundai i20 PB 1.2 Kappa MPI', '${VoltMigrations.SEED_PROFILE_ID}', 1197.0, 4, 'E20', " +
+                        "0.82, 1.2, 95.0, '₹', 30.0, 100.0, 115.0, 12.2, 15.2, 5500.0, 0, 0)"
+                )
+                st.executeUpdate("INSERT INTO app_state (id, activeVehicleId) VALUES (1, 1)")
+                st.executeUpdate(
+                    "INSERT INTO trips (id, startedAtMs, endedAtMs, durationSec, drivingSec, idleSec, unclassifiedSec, " +
+                        "distanceKm, avgSpeedKph, maxSpeedKph, fuelUsedL, idleFuelL, avgKmPerL, estimatedCost, " +
+                        "connectionInterruptions, fuelProvenance, fuelMethod, confidence, fuelValidFraction, " +
+                        "dataQualityNote, createdAtMs, includedInTotals, vehicleId) VALUES (7, 1000, 61000, 60.0, 45.0, 10.0, 5.0, " +
+                        "3.5, 21.0, 48.0, 0.31, 0.05, 11.29, 34.1, 1, 'CALCULATED', 'MAF', 'MEDIUM', 0.98, 'ok', 61000, 1, 1)"
+                )
+                st.executeUpdate(
+                    "INSERT INTO active_trip (vehicleId, startedAtMs, updatedAtMs, drivingSec, idleSec, unclassifiedSec, " +
+                        "distanceKm, fuelUsedL, idleFuelL, maxSpeedKph, estimatedCost, interruptions, validFuelSec, " +
+                        "ecuSec, mafSec, sdSec, unavailableSec, ecuMethodSec, mafMethodSec, sdMethodSec) " +
+                        "VALUES (1, 2000, 3000, 12.0, 1.0, 0.5, 0.4, 0.03, 0.01, 30.0, 3.0, 2, 10.0, 5.0, 4.0, 2.0, 1.0, 4.0, 3.0, 2.0)"
+                )
+                st.executeUpdate(
+                    "INSERT INTO refuels (id, timestampMs, litres, pricePerLitre, totalCost, odometerKm, station, notes, " +
+                        "fullTank, createdAtMs, vehicleId) VALUES (3, 5000, 24.5, 106.5, 2609.25, 12345.0, 'HP', 'full', 1, 6000, 1)"
+                )
+                st.executeUpdate(
+                    "INSERT INTO dtc_scans (id, timestampMs, storedCount, pendingCount, permanentCount, " +
+                        "freezeFrameAvailable, warnings, clearEvent, vehicleId) VALUES (11, 9000, 1, 0, 0, 1, '', 0, 1)"
+                )
+                st.executeUpdate(
+                    "INSERT INTO dtc_records (id, scanId, timestampMs, code, description, category, severity, status, " +
+                        "known, likelyCauses, nextChecks, freezeFrame) VALUES (21, 11, 9000, 'P0300', 'Misfire', " +
+                        "'Powertrain', 'HIGH', 'Stored', 1, 'Plugs', 'Inspect', 'RPM 1820')"
+                )
+                st.executeUpdate(
+                    "INSERT INTO health_snapshots (id, timestampMs, overall, confidence, confidencePercent, " +
+                        "criticalCount, summary, categoriesJson, criticalJson, vehicleId) VALUES (5, 10000, 82, 'HIGH', 95, 0, " +
+                        "'No critical findings', '[]', '[]', 1)"
+                )
+                st.executeUpdate(
+                    "INSERT INTO maintenance_items (id, title, detail, dueAtMs, dueOdometerKm, completed, " +
+                        "completedAtMs, createdAtMs, vehicleId) VALUES (9, 'Engine oil & filter', '5W-30', 95000, 15000.0, 0, NULL, 11000, 1)"
+                )
+                st.executeUpdate(
+                    "INSERT INTO alert_events (id, timestampMs, key, title, message, severity, acknowledged, vehicleId) " +
+                        "VALUES (4, 12000, 'coolant_high', 'Coolant temperature high', '112.0 °C', 'CRITICAL', 0, 1)"
+                )
+            }
+            conn.createStatement().use { st ->
+                for (sql in VoltMigrations.V2_TO_V3) st.execute(sql)
+            }
+            assertV3IdentityAndRows(conn, expectModifiedProfile = true)
+            assertEquals("95.0", conn.scalarString("SELECT fuelPricePerLitre FROM vehicles"))
         }
     }
 }

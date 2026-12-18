@@ -58,7 +58,6 @@ import com.volt.autoscan.telemetry.ActiveAlert
 import com.volt.autoscan.telemetry.DisplayFormat
 import com.volt.autoscan.telemetry.FuelUiState
 import com.volt.autoscan.telemetry.ScanUiState
-import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
 import com.volt.autoscan.ui.DialogAction
 import com.volt.autoscan.ui.DialogHost
@@ -1443,17 +1442,11 @@ class MainActivity : AppCompatActivity() {
         host.show(p, "Restore backup", wide = true, actions = listOf(
             DialogAction("Cancel"),
             DialogAction("Merge into this device", primary = true) {
-                val lock = TelemetryMapper.driveLock(graph.sessionManager.measurements.value, System.currentTimeMillis())
-                if (lock.locked) {
-                    showMessage("Restore locked", "Restoring a backup can change fuel assumptions and vehicle profiles, so it is only available while safely parked with a fresh 0–5 km/h speed reading.\n\nNo data was changed.\n${lock.reason}")
-                    return@DialogAction
-                }
                 graph.scope.launch {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            // Re-check immediately before the transaction: the dialog may have been open a while.
-                            val current = TelemetryMapper.driveLock(graph.sessionManager.measurements.value, System.currentTimeMillis())
-                            if (current.locked) throw IllegalStateException("Locked for safety (${current.reason}). No data was changed.")
+                            // Restore is vehicle management: never blocked by speed. The merge is
+                            // additive and transactional, so a failure rolls back every row.
                             // Room rolls back the merged rows when the transaction fails; roll back the
                             // SharedPreferences settings applied inside the same transaction too.
                             val settingsBefore = graph.settingsStore.settings.value
@@ -1483,7 +1476,8 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.Main) {
                         result.onSuccess { r ->
                             val vehiclePart = if (r.vehiclesInserted > 0) "${r.vehiclesInserted} new vehicle(s), " else ""
-                            val message = "Merged: $vehiclePart${r.tripsInserted} trip(s), ${r.refuelsInserted} refuel(s), ${r.scansInserted} DTC scan(s) (${r.dtcRecordsInserted} records), ${r.healthInserted} health snapshot(s), ${r.maintenanceInserted} maintenance item(s), ${r.alertsInserted} alert event(s), ${r.settingsApplied} setting(s). Existing data was not deleted."
+                            val pidPart = if (r.customPidsInserted > 0) "${r.customPidsInserted} custom PID(s), " else ""
+                            val message = "Merged: $vehiclePart${r.tripsInserted} trip(s), ${r.refuelsInserted} refuel(s), ${r.scansInserted} DTC scan(s) (${r.dtcRecordsInserted} records), ${r.healthInserted} health snapshot(s), ${r.maintenanceInserted} maintenance item(s), ${r.alertsInserted} alert event(s), $pidPart${r.settingsApplied} setting(s). Existing data was not deleted."
                             if (isDestroyed || isFinishing) Toast.makeText(applicationContext, "Restore complete", Toast.LENGTH_LONG).show()
                             else showMessage("Restore complete", message)
                         }.onFailure { e ->

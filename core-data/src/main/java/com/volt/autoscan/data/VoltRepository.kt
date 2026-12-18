@@ -1,6 +1,7 @@
 package com.volt.autoscan.data
 
 import androidx.room.withTransaction
+import com.volt.autoscan.data.CustomPidEntity
 import com.volt.autoscan.data.backup.BackupDocument
 import com.volt.autoscan.data.backup.BackupMergePlan
 import com.volt.autoscan.data.backup.BackupPlanner
@@ -32,6 +33,7 @@ class VoltRepository(private val db: VoltDatabase) {
     private val healthDao = db.healthDao()
     private val maintenanceDao = db.maintenanceDao()
     private val alertDao = db.alertEventDao()
+    private val customPidDao = db.customPidDao()
 
     private val _activeVehicleId = MutableStateFlow(1L)
     val activeVehicleId: StateFlow<Long> = _activeVehicleId.asStateFlow()
@@ -128,6 +130,7 @@ class VoltRepository(private val db: VoltDatabase) {
             healthDao.deleteForVehicle(target.id)
             maintenanceDao.deleteForVehicle(target.id)
             alertDao.deleteForVehicle(target.id)
+            customPidDao.deleteForVehicle(target.id)
             refuelDao.deleteForVehicle(target.id)
             tripDao.deleteForVehicle(target.id)
             vehicleDao.deleteById(target.id)
@@ -230,7 +233,7 @@ class VoltRepository(private val db: VoltDatabase) {
     suspend fun getAlertEvents(vehicleId: Long = _activeVehicleId.value): List<AlertEventEntity> = alertDao.getAll(vehicleId)
 
     // ---- Backup / restore --------------------------------------------------------------------
-    /** Builds the complete schema-v2 backup payload spanning every vehicle in one snapshot. */
+    /** Builds the complete backup payload spanning every vehicle in one snapshot. */
     suspend fun exportBackup(
         appVersion: String,
         vehicleLabel: String,
@@ -245,6 +248,7 @@ class VoltRepository(private val db: VoltDatabase) {
         val health = ArrayList<HealthSnapshotEntity>()
         val maintenance = ArrayList<MaintenanceItemEntity>()
         val alerts = ArrayList<AlertEventEntity>()
+        val customPids = ArrayList<CustomPidEntity>()
         for (v in vehicles) {
             trips += tripDao.getAll(v.id)
             refuels += refuelDao.getAll(v.id)
@@ -254,6 +258,7 @@ class VoltRepository(private val db: VoltDatabase) {
             health += healthDao.getAll(v.id)
             maintenance += maintenanceDao.getAll(v.id)
             alerts += alertDao.getAll(v.id)
+            customPids += customPidDao.getForVehicle(v.id)
         }
         return BackupDocument(
             exportedAtMs = exportedAtMs,
@@ -267,6 +272,7 @@ class VoltRepository(private val db: VoltDatabase) {
             alertEvents = alerts,
             settings = settings,
             vehicles = vehicles,
+            customPids = customPids,
         )
     }
 
@@ -279,6 +285,7 @@ class VoltRepository(private val db: VoltDatabase) {
         val health = ArrayList<HealthSnapshotEntity>()
         val maintenance = ArrayList<MaintenanceItemEntity>()
         val alerts = ArrayList<AlertEventEntity>()
+        val customPids = ArrayList<CustomPidEntity>()
         for (v in vehicles) {
             trips += tripDao.getAll(v.id)
             refuels += refuelDao.getAll(v.id)
@@ -286,6 +293,7 @@ class VoltRepository(private val db: VoltDatabase) {
             health += healthDao.getAll(v.id)
             maintenance += maintenanceDao.getAll(v.id)
             alerts += alertDao.getAll(v.id)
+            customPids += customPidDao.getForVehicle(v.id)
         }
         return ExistingSnapshot(
             trips = trips,
@@ -296,6 +304,7 @@ class VoltRepository(private val db: VoltDatabase) {
             alertEvents = alerts,
             settings = settings,
             vehicles = vehicles,
+            customPids = customPids,
             activeVehicleId = _activeVehicleId.value,
         )
     }
@@ -325,6 +334,7 @@ class VoltRepository(private val db: VoltDatabase) {
         var maintenanceInserted = 0
         var alertsInserted = 0
         var vehiclesInserted = 0
+        var customPidsInserted = 0
         db.withTransaction {
             val existingVehicleIds = vehicleDao.getAll().mapTo(HashSet()) { it.id }
             val vehicleIdMap = HashMap<Long, Long>()
@@ -364,6 +374,10 @@ class VoltRepository(private val db: VoltDatabase) {
             if (plan.alertEvents.isNotEmpty()) {
                 alertsInserted = alertDao.insertAll(plan.alertEvents.map { it.copy(id = 0, vehicleId = resolveVehicleId(it.vehicleId)) }).size
             }
+            for (pid in plan.customPids) {
+                customPidDao.insert(pid.copy(id = 0, vehicleId = resolveVehicleId(pid.vehicleId)))
+                customPidsInserted++
+            }
             // Apply settings inside the same transaction so a failure rolls back the new rows too.
             if (plan.settingsUpdates.isNotEmpty()) applySettings(plan.settingsUpdates)
             if (updateActiveVehicle != null) {
@@ -380,6 +394,7 @@ class VoltRepository(private val db: VoltDatabase) {
             maintenanceInserted = maintenanceInserted, alertsInserted = alertsInserted,
             settingsApplied = plan.settingsUpdates.size,
             vehiclesInserted = vehiclesInserted,
+            customPidsInserted = customPidsInserted,
         )
     }
 

@@ -112,4 +112,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Real org.json for JVM catalogue tests; android.jar stubs return null under isReturnDefaultValues.
+    testImplementation("org.json:json:20240303")
 }

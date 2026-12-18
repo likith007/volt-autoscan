@@ -1,5 +1,6 @@
 package com.volt.autoscan.telemetry
 
+import com.volt.autoscan.VehicleFuelKind
 import com.volt.autoscan.data.AlertEventEntity
 import com.volt.autoscan.data.DtcRecordEntity
 import com.volt.autoscan.data.DtcScanEntity
@@ -46,8 +47,9 @@ data class FuelUiState(
     val trend: Trend = Trend.NONE,
     val kmPerL: Double? = null,
     val lPer100Km: Double? = null,
+    /** Safety gate for manual Mode 04 DTC clearing only; never used for vehicle management. */
     val driveLock: DriveLockState = DriveLockState(
-        true, "Vehicle speed is not available yet — editing is locked until a fresh 0–5 km/h reading is received."
+        true, "Trouble-code clearing needs a fresh 0–5 km/h speed reading. Vehicle management is never speed-locked."
     ),
     val speedKph: Double? = null,
     val telemetryFresh: Boolean = false,
@@ -72,7 +74,7 @@ sealed interface DiagnosticOutcome {
 
 /**
  * Single telemetry pipeline for the whole app. At 4 Hz it converts validated OBD measurements
- * into fuel results (hierarchy + provenance), drive-lock state, trip integration with durable
+ * into fuel results (hierarchy + provenance), the Mode 04 clearing safety state, trip integration with durable
  * persistence, health assessment, passive alerts and stealth auto-wake. UI screens only observe
  * these StateFlows, so every screen sees exactly the same numbers.
  *
@@ -344,7 +346,19 @@ class TelemetryCoordinator(
         val sensors = sessionManager.sensors.value
         val usable = TelemetryMapper.usable(measurements, now)
         val fuelInputs = TelemetryMapper.toFuelInputs(usable)
-        val result = FuelCalculator.calculate(fuelInputs, settings.fuelAssumptions())
+        val result = if (settings.fuelKind == VehicleFuelKind.PETROL) {
+            FuelCalculator.calculate(fuelInputs, settings.fuelAssumptions())
+        } else {
+            // Identity is known, but no validated type-specific fuel model exists yet. Never apply
+            // petrol AFR/density assumptions to diesel, LPG, CNG, hybrid or electric entries.
+            FuelResult(
+                litresPerHour = null,
+                provenance = FuelProvenance.UNAVAILABLE,
+                confidence = Confidence.NONE,
+                method = FuelMethod.NONE,
+                notes = listOf("No validated fuel-rate model for ${settings.fuelKind.label} in this build."),
+            )
+        }
         val smoothed = if (result.available) smoother.push(result.litresPerHour, now) else {
             smoother.reset(); null
         }
@@ -601,10 +615,6 @@ class TelemetryCoordinator(
 
     /** Discards the Current Session only; completed trips and totals are untouched. */
     suspend fun resetCurrentSession(): DiagnosticOutcome = stateMutex.withLock {
-        val lock = TelemetryMapper.driveLock(sessionManager.measurements.value, clock())
-        if (lock.locked) {
-            return@withLock DiagnosticOutcome.Failure("Park the vehicle with a fresh 0–5 km/h speed reading before resetting the current session. ${lock.reason}")
-        }
         val vehicleId = activeVehicleIdLocked()
         if (vehicleId <= 0L) {
             return@withLock DiagnosticOutcome.Failure("No active vehicle is available to reset the current session.")
@@ -625,10 +635,6 @@ class TelemetryCoordinator(
     }
 
     suspend fun resetTotals(): DiagnosticOutcome = stateMutex.withLock {
-        val lock = TelemetryMapper.driveLock(sessionManager.measurements.value, clock())
-        if (lock.locked) {
-            return@withLock DiagnosticOutcome.Failure("Park the vehicle with a fresh 0–5 km/h speed reading before resetting totals. ${lock.reason}")
-        }
         val vehicleId = activeVehicleIdLocked()
         if (vehicleId <= 0L) {
             return@withLock DiagnosticOutcome.Failure("No active vehicle is available to reset totals.")

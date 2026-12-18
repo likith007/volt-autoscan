@@ -1,6 +1,7 @@
 package com.volt.autoscan.data.backup
 
 import com.volt.autoscan.data.AlertEventEntity
+import com.volt.autoscan.data.CustomPidEntity
 import com.volt.autoscan.data.DtcRecordEntity
 import com.volt.autoscan.data.DtcScanEntity
 import com.volt.autoscan.data.HealthSnapshotEntity
@@ -16,10 +17,16 @@ import org.json.JSONObject
  * Versioned, human-readable JSON backup codec. IDs are never trusted from a file; rows are re-keyed
  * on restore. Schema v1 backups remain readable (they merge into the active vehicle). Schema v2 adds
  * vehicle profiles and vehicleId references so every vehicle's data round-trips in isolation.
+ * The v3 catalogue identity fields and custom PID list are additive optional extensions inside the
+ * same v2 envelope, so old backups still decode and old readers ignore fields they do not know.
  */
 object BackupCodec {
     const val FORMAT = "volt-autoscan-backup"
     const val SCHEMA_VERSION = 2
+
+    private val KnownFuelKinds = setOf("PETROL", "DIESEL", "CNG", "LPG", "HYBRID", "ELECTRIC", "OTHER")
+    private val KnownProvenance = setOf("VERIFIED", "THIRD_PARTY", "ESTIMATED", "USER_ENTERED")
+    private val KnownDisplacementSources = KnownProvenance + "CATALOGUE"
 
     fun encode(document: BackupDocument): String {
         val root = JSONObject()
@@ -55,6 +62,11 @@ object BackupCodec {
         root.put("alertEvents", JSONArray().apply {
             document.alertEvents.forEach { put(alertToJson(it)) }
         })
+        if (document.customPids.isNotEmpty()) {
+            root.put("customPids", JSONArray().apply {
+                document.customPids.forEach { put(customPidToJson(it)) }
+            })
+        }
         root.put("settings", JSONObject().apply {
             document.settings.toSortedMap().forEach { (k, v) -> put(k, v) }
         })
@@ -102,6 +114,8 @@ object BackupCodec {
             val health = root.optJSONArray("healthSnapshots").objects().map { healthFromJson(it, version, defaultVehicleId) }
             val maintenance = root.optJSONArray("maintenance").objects().map { maintenanceFromJson(it, version, defaultVehicleId) }
             val alerts = root.optJSONArray("alertEvents").objects().map { alertFromJson(it, version, defaultVehicleId) }
+            // Optional v3 extension. Absent in every v1/v2 backup — never invent entries.
+            val customPids = root.optJSONArray("customPids").objects().map { customPidFromJson(it, version, defaultVehicleId) }
             val settings = LinkedHashMap<String, String>()
             root.optJSONObject("settings")?.let { obj ->
                 val keys = obj.keys()
@@ -114,6 +128,7 @@ object BackupCodec {
                 schemaVersion = version, exportedAtMs = exportedAt, appVersion = appVersion, vehicleLabel = vehicleLabel,
                 trips = trips, refuels = refuels, scans = scans, healthSnapshots = health,
                 maintenance = maintenance, alertEvents = alerts, settings = settings, vehicles = vehicles,
+                customPids = customPids,
             )
             validateVehicleReferences(document)
             return document
@@ -147,6 +162,7 @@ object BackupCodec {
         addAll(healthSnapshots.map { it.vehicleId })
         addAll(maintenance.map { it.vehicleId })
         addAll(alertEvents.map { it.vehicleId })
+        addAll(customPids.map { it.vehicleId })
     }
 
     // ---- Encoding -------------------------------------------------------------------------
@@ -167,6 +183,12 @@ object BackupCodec {
         put("coolantCriticalC", v.coolantCriticalC); put("voltageLowV", v.voltageLowV)
         put("voltageHighV", v.voltageHighV); put("rpmHigh", v.rpmHigh)
         put("createdAtMs", v.createdAtMs); put("updatedAtMs", v.updatedAtMs)
+        // Additive v3 identity extension. Old v2 readers ignore these keys.
+        put("fuelKind", v.fuelKind); put("brand", v.brand); put("model", v.model)
+        put("modelYear", v.modelYear); put("catalogueVehicleId", v.catalogueVehicleId)
+        put("catalogueSource", v.catalogueSource); put("catalogueProvenance", v.catalogueProvenance)
+        put("isCustom", v.isCustom); put("displacementSource", v.displacementSource)
+        put("catalogueDisplacementCc", v.catalogueDisplacementCc)
     }
 
     private fun tripToJson(t: TripEntity): JSONObject = JSONObject().apply {
@@ -218,6 +240,15 @@ object BackupCodec {
     private fun alertToJson(a: AlertEventEntity): JSONObject = JSONObject().apply {
         put("id", a.id); put("vehicleId", a.vehicleId); put("timestampMs", a.timestampMs); put("key", a.key)
         put("title", a.title); put("message", a.message); put("severity", a.severity); put("acknowledged", a.acknowledged)
+    }
+
+    private fun customPidToJson(p: CustomPidEntity): JSONObject = JSONObject().apply {
+        put("id", p.id); put("vehicleId", p.vehicleId); put("name", p.name)
+        put("mode", p.mode); put("pid", p.pid); put("header", p.header)
+        put("formula", p.formula); put("unit", p.unit)
+        putNullable("minValue", p.minValue); putNullable("maxValue", p.maxValue)
+        put("enabled", p.enabled); put("provenance", p.provenance); put("notes", p.notes)
+        put("createdAtMs", p.createdAtMs); put("updatedAtMs", p.updatedAtMs)
     }
 
     // ---- Decoding -------------------------------------------------------------------------
@@ -305,6 +336,17 @@ object BackupCodec {
             rpmHigh = o.optFiniteDouble("rpmHigh") ?: 5500.0,
             createdAtMs = o.optLong("createdAtMs", 0L).coerceAtLeast(0L),
             updatedAtMs = o.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+            // Missing fields in legacy v2 backups land on honest, non-fabricated defaults.
+            fuelKind = KnownFuelKinds.firstOrNull { it.equals(o.optString("fuelKind", "PETROL"), ignoreCase = true) } ?: "OTHER",
+            brand = o.optString("brand", "").take(40),
+            model = o.optString("model", "").take(40),
+            modelYear = o.optInt("modelYear", 0).takeIf { it == 0 || it in 1900..2100 } ?: 0,
+            catalogueVehicleId = o.optString("catalogueVehicleId", "").take(120),
+            catalogueSource = o.optString("catalogueSource", "").take(120),
+            catalogueProvenance = KnownProvenance.firstOrNull { it.equals(o.optString("catalogueProvenance", "USER_ENTERED"), ignoreCase = true) } ?: "USER_ENTERED",
+            isCustom = o.optBool("isCustom", false),
+            displacementSource = KnownDisplacementSources.firstOrNull { it.equals(o.optString("displacementSource", "CATALOGUE"), ignoreCase = true) } ?: "USER_ENTERED",
+            catalogueDisplacementCc = o.optFiniteDouble("catalogueDisplacementCc")?.takeIf { it in 0.0..10_000.0 } ?: 0.0,
         )
         if (v.displacementCc !in 50.0..10_000.0) throw BackupException("Backup contains a vehicle with invalid displacement")
         if (v.cylinders !in 1..16) throw BackupException("Backup contains a vehicle with invalid cylinder count")
@@ -389,4 +431,37 @@ object BackupCodec {
         message = o.reqString("message"), severity = o.reqString("severity"), acknowledged = o.optBool("acknowledged", false),
         vehicleId = o.reqVehicleId(version, fallbackVehicleId),
     )
+
+    private fun customPidFromJson(o: JSONObject, version: Int, fallbackVehicleId: Long): CustomPidEntity {
+        val mode = o.reqInt("mode")
+        if (mode !in setOf(21, 22)) throw BackupException("Backup contains a custom PID with unsupported mode $mode (only 21/22 are allowed)")
+        val pid = o.reqString("pid").trim().uppercase()
+        if (pid.isEmpty() || pid.length > 8 || pid.any { it !in '0'..'9' && it !in 'A'..'F' }) {
+            throw BackupException("Backup contains a custom PID with an invalid PID value '$pid'")
+        }
+        val name = o.reqString("name").trim()
+        if (name.isEmpty()) throw BackupException("Backup contains a custom PID with an empty name")
+        val formula = o.reqString("formula").trim()
+        if (formula.isEmpty() || formula.length > 120) throw BackupException("Backup contains a custom PID with an invalid formula")
+        val provenance = o.optString("provenance", "USER_ENTERED")
+        if (provenance !in KnownProvenance) throw BackupException("Backup contains a custom PID with unknown provenance '$provenance'")
+        return CustomPidEntity(
+            id = 0,
+            vehicleId = o.reqVehicleId(version, fallbackVehicleId),
+            name = name.take(60), mode = mode, pid = pid,
+            header = o.optString("header", "").trim().uppercase().take(16),
+            formula = formula, unit = o.optString("unit", "").take(16),
+            minValue = o.optFiniteDouble("minValue"), maxValue = o.optFiniteDouble("maxValue"),
+            enabled = o.optBool("enabled", false), provenance = provenance,
+            notes = o.optString("notes", "").take(240),
+            createdAtMs = o.optLong("createdAtMs", 0L).coerceAtLeast(0L),
+            updatedAtMs = o.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+        ).also {
+            val min = it.minValue
+            val max = it.maxValue
+            if (min != null && max != null && (min.isNaN() || max.isNaN() || min > max)) {
+                throw BackupException("Backup contains a custom PID with an invalid value range")
+            }
+        }
+    }
 }

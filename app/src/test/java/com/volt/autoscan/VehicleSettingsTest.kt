@@ -24,7 +24,11 @@ class VehicleSettingsTest {
         )
         val vehicle = VehicleEntity(
             id = 4, name = "  Weekend car  ", profileId = "custom",
-            displacementCc = 1998.0, cylinders = 4, fuelBlend = "E20",
+            displacementCc = 1998.0, cylinders = 4, fuelBlend = "E20", fuelKind = "DIESEL",
+            brand = "Tata", model = "Nexon", modelYear = 2022,
+            catalogueVehicleId = "tata-nexon-2022-diesel-1497", catalogueSource = "VOLT bundled catalogue v1",
+            catalogueProvenance = "THIRD_PARTY", isCustom = false,
+            displacementSource = "CATALOGUE", catalogueDisplacementCc = 1497.0,
             volumetricEfficiency = 0.91, calibrationFactor = 1.07,
             fuelPricePerLitre = 103.5, currencySymbol = " $ ", gaugeMaxLph = 44.0,
             coolantWarnC = 105.0, coolantCriticalC = 120.0,
@@ -36,6 +40,15 @@ class VehicleSettingsTest {
         assertEquals(1998.0, applied.displacementCc, 0.0)
         assertEquals(4, applied.cylinders)
         assertEquals(FuelBlend.E20, applied.fuelBlend)
+        assertEquals(VehicleFuelKind.DIESEL, applied.fuelKind)
+        assertEquals("Tata", applied.brand)
+        assertEquals("Nexon", applied.model)
+        assertEquals(2022, applied.modelYear)
+        assertEquals("tata-nexon-2022-diesel-1497", applied.catalogueVehicleId)
+        assertEquals("THIRD_PARTY", applied.catalogueProvenance)
+        assertFalse(applied.isCustomVehicle)
+        assertEquals("CATALOGUE", applied.displacementSource)
+        assertEquals(1497.0, applied.catalogueDisplacementCc, 0.0)
         assertEquals(0.91, applied.volumetricEfficiency, 0.0)
         assertEquals(1.07, applied.calibrationFactor, 0.0)
         assertEquals(103.5, applied.fuelPricePerLitre, 0.0)
@@ -72,7 +85,12 @@ class VehicleSettingsTest {
     @Test fun applyToVehicleCopiesVehicleFieldsAndPreservesRowIdentityAndTimestamps() {
         val settings = AppSettings(
             vehicleName = "  City hatch  ", displacementCc = 998.0, cylinders = 3,
-            fuelBlend = FuelBlend.E0, volumetricEfficiency = 0.77, calibrationFactor = 0.95,
+            fuelBlend = FuelBlend.E0, fuelKind = VehicleFuelKind.CNG,
+            brand = "Maruti", model = "Swift", modelYear = 2019,
+            catalogueVehicleId = "maruti-swift-2019-cng-1197", catalogueSource = "VOLT bundled catalogue v1",
+            catalogueProvenance = "VERIFIED", isCustomVehicle = false,
+            displacementSource = "USER_ENTERED", catalogueDisplacementCc = 1200.0,
+            volumetricEfficiency = 0.77, calibrationFactor = 0.95,
             fuelPricePerLitre = 0.0, currencySymbol = " € ",
             gaugeMaxLph = 25.0, coolantWarnC = 96.0, coolantCriticalC = 112.0,
             voltageLowV = 12.0, voltageHighV = 15.0, rpmHigh = 6200.0,
@@ -91,6 +109,15 @@ class VehicleSettingsTest {
         assertEquals(998.0, updated.displacementCc, 0.0)
         assertEquals(3, updated.cylinders)
         assertEquals("E0", updated.fuelBlend)
+        assertEquals("CNG", updated.fuelKind)
+        assertEquals("Maruti", updated.brand)
+        assertEquals("Swift", updated.model)
+        assertEquals(2019, updated.modelYear)
+        assertEquals("maruti-swift-2019-cng-1197", updated.catalogueVehicleId)
+        assertEquals("VERIFIED", updated.catalogueProvenance)
+        assertFalse(updated.isCustom)
+        assertEquals("USER_ENTERED", updated.displacementSource)
+        assertEquals(1200.0, updated.catalogueDisplacementCc, 0.0)
         assertEquals(0.77, updated.volumetricEfficiency, 0.0)
         assertEquals(0.95, updated.calibrationFactor, 0.0)
         assertEquals(0.0, updated.fuelPricePerLitre, 0.0)

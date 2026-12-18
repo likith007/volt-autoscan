@@ -29,8 +29,6 @@ import com.volt.autoscan.databinding.FragmentHistoryBinding
 import com.volt.autoscan.databinding.ItemHistoryRowBinding
 import com.volt.autoscan.fuel.TripState
 import com.volt.autoscan.telemetry.DisplayFormat
-import com.volt.autoscan.telemetry.FuelUiState
-import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -57,7 +55,6 @@ class HistoryFragment : Fragment() {
 
     private var palette: VoltPalette = VoltPalette.Night
     private var settings: AppSettings = AppSettings()
-    private var fuelUi: FuelUiState = FuelUiState()
     private var trips: List<TripEntity> = emptyList()
     private var refuels: List<RefuelEntity> = emptyList()
     private var scans: List<DtcScanWithRecords> = emptyList()
@@ -89,15 +86,6 @@ class HistoryFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { graph.themeController.palette.collect { p -> palette = p; renderAll() } }
                 launch { graph.settingsStore.settings.collect { s -> settings = s; renderContent() } }
-                launch {
-                    graph.coordinator.fuelUi.collect { s ->
-                        val lockChanged = fuelUi.driveLock != s.driveLock
-                        fuelUi = s
-                        // Re-render only when lock state/reason changes so maintenance rows update
-                        // without rebuilding the list on every fuel tick.
-                        if (lockChanged) renderContent()
-                    }
-                }
                 launch { graph.repository.trips.collect { v -> trips = v; renderContent() } }
                 launch { graph.repository.refuels.collect { v -> refuels = v; renderContent() } }
                 launch { graph.repository.dtcScans.collect { v -> scans = v; renderContent() } }
@@ -174,27 +162,10 @@ class HistoryFragment : Fragment() {
         renderAll()
     }
 
-    private fun freshLock() = TelemetryMapper.driveLock(
-        graph.sessionManager.measurements.value,
-        System.currentTimeMillis(),
-    )
-
-    /**
-     * Re-evaluates the parked lock immediately before a history write; if it changed since the
-     * button/dialog opened, the write is refused and the user is told why.
-     */
-    private fun guardedWrite(actionName: String, write: suspend () -> Unit) {
+    /** History edits are never speed-gated in 2.1; only explicit confirmation protects writes. */
+    private fun launchWrite(actionName: String, write: suspend () -> Unit) {
         viewLifecycleOwner.lifecycleScope.launch {
             val act = activity ?: return@launch
-            val lock = freshLock()
-            if (lock.locked) {
-                DialogHost(act).message(
-                    palette, "$actionName locked",
-                    "This change needs the vehicle safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}",
-                    listOf(DialogAction("Close", true)),
-                )
-                return@launch
-            }
             try {
                 write()
             } catch (e: Exception) {
@@ -212,11 +183,6 @@ class HistoryFragment : Fragment() {
     private fun onResetTotals() {
         val activity = activity ?: return
         val host = DialogHost(activity)
-        val lock = freshLock()
-        if (lock.locked) {
-            host.message(palette, "Reset Totals locked", "Totals can only be reset while safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}", listOf(DialogAction("Close")))
-            return
-        }
         val note = "Totals currently sum ${trips.count { it.includedInTotals }} included trip(s).\n\nReset Totals deliberately:\n" +
             "• keeps every trip row in History (and in exports/backups),\n" +
             "• marks existing trips as excluded from future totals,\n" +
@@ -235,14 +201,6 @@ class HistoryFragment : Fragment() {
                 }
             },
         )) { c -> c.addView(Ui.body(activity, palette, note, 13f, palette.textSecondary)) }
-    }
-
-    private fun parkedOrExplain(actionName: String): Boolean {
-        val activity = activity ?: return false
-        val lock = freshLock()
-        if (!lock.locked) return true
-        DialogHost(activity).message(palette, "$actionName locked", "This change needs the vehicle safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}", listOf(DialogAction("Close")))
-        return false
     }
 
     private fun renderContent() {
@@ -371,13 +329,12 @@ class HistoryFragment : Fragment() {
     }
 
     private fun confirmDeleteRefuel(r: RefuelEntity) {
-        if (!parkedOrExplain("Delete refuel")) return
         val activity = activity ?: return
         val host = DialogHost(activity)
         host.show(palette, "Delete refuel entry?", actions = listOf(
             DialogAction("Cancel"),
             DialogAction("Delete", primary = true) {
-                guardedWrite("Delete refuel") { graph.repository.deleteRefuel(r.id) }
+                launchWrite("Delete refuel") { graph.repository.deleteRefuel(r.id) }
             },
         )) { c -> c.addView(Ui.body(activity, palette, "${fmt(r.litres, 2)} L on ${Ui.formatTime(r.timestampMs)} will be removed from refuel history. Fuel used by trips and totals is not affected.", 13f, palette.textSecondary)) }
     }
@@ -464,7 +421,6 @@ class HistoryFragment : Fragment() {
     private fun buildMaintenanceRows(): List<HistoryRow> {
         val out = ArrayList<HistoryRow>()
         for (m in maintenance) {
-            val locked = fuelUi.driveLock.locked
             val dueAtMs = m.dueAtMs
             val dueOdo = m.dueOdometerKm
             val due = buildString {
@@ -476,21 +432,18 @@ class HistoryFragment : Fragment() {
             }
             val actions = ArrayList<Pair<String, () -> Unit>>()
             actions.add((if (m.completed) "Reopen" else "Mark complete") to {
-                if (parkedOrExplain("Maintenance edit")) {
-                    guardedWrite("Maintenance edit") {
-                        if (m.completed) graph.repository.updateMaintenance(m.copy(completed = false, completedAtMs = null))
-                        else graph.repository.updateMaintenance(m.copy(completed = true, completedAtMs = System.currentTimeMillis()))
-                    }
+                launchWrite("Maintenance edit") {
+                    if (m.completed) graph.repository.updateMaintenance(m.copy(completed = false, completedAtMs = null))
+                    else graph.repository.updateMaintenance(m.copy(completed = true, completedAtMs = System.currentTimeMillis()))
                 }
             })
-            actions.add("Delete" to delete@{
-                if (!parkedOrExplain("Maintenance edit")) return@delete
-                val activity = activity ?: return@delete
+            actions.add("Delete" to {
+                val activity = activity ?: return@to
                 val host = DialogHost(activity)
                 host.show(palette, "Delete maintenance item?", actions = listOf(
                     DialogAction("Cancel"),
                     DialogAction("Delete", primary = true) {
-                        guardedWrite("Maintenance edit") { graph.repository.deleteMaintenance(m.id) }
+                        launchWrite("Maintenance edit") { graph.repository.deleteMaintenance(m.id) }
                     },
                 )) { c -> c.addView(Ui.body(activity, palette, m.title, 13f, palette.textSecondary)) }
             })
@@ -499,7 +452,7 @@ class HistoryFragment : Fragment() {
                     title = m.title,
                     badge = if (m.completed) "COMPLETED" else if (due.isNotBlank()) "DUE" else "OPEN",
                     badgeColorKey = if (m.completed) 2 else if (due.isNotBlank()) 3 else 0,
-                    subtitle = (if (m.completed) "Completed${m.completedAtMs?.let { " ${Ui.formatDate(it)}" }.orEmpty()}" + (if (due.isNotBlank()) " · was $due" else "") else due.ifBlank { "No due date or odometer set" }) + if (locked) " · edits locked" else "",
+                    subtitle = (if (m.completed) "Completed${m.completedAtMs?.let { " ${Ui.formatDate(it)}" }.orEmpty()}" + (if (due.isNotBlank()) " · was $due" else "") else due.ifBlank { "No due date or odometer set" }) ,
                     body = m.detail.ifBlank { " " }.trim(),
                     actions = actions,
                 )

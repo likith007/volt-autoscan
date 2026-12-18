@@ -16,6 +16,9 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.volt.autoscan.AppGraph
+import com.volt.autoscan.VehicleFuelKind
+import com.volt.autoscan.catalog.VehicleCatalogueLoader
+import com.volt.autoscan.catalog.CatalogueEntry
 import com.volt.autoscan.lastAdapterTarget
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.RailSide
@@ -26,7 +29,6 @@ import com.volt.autoscan.data.MaintenanceItemEntity
 import com.volt.autoscan.data.RefuelEntity
 import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.fuel.Confidence
-import com.volt.autoscan.fuel.DriveLockState
 import com.volt.autoscan.fuel.FuelBlend
 import com.volt.autoscan.fuel.HealthAssessment
 import com.volt.autoscan.obdlink.BluetoothPermissions
@@ -34,7 +36,6 @@ import com.volt.autoscan.telemetry.ActiveAlert
 import com.volt.autoscan.telemetry.AlertLevel
 import com.volt.autoscan.telemetry.DiagnosticOutcome
 import com.volt.autoscan.telemetry.SettingsValidator
-import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,21 +47,11 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * Quick-action dialogs. Every mutating dialog re-evaluates the safe-drive lock at open AND at
- * confirm time; the coordinator also enforces it for DTC clearing and session/totals resets.
+ * Quick-action dialogs. Vehicle management, refuelling, history edits and settings are never
+ * blocked by speed. Only manual Mode 04 DTC clearing keeps the fresh-parked safety gate, enforced
+ * again inside the diagnostic operation by the telemetry coordinator.
  */
 object Dialogs {
-    private fun nowLock(graph: AppGraph) =
-        TelemetryMapper.driveLock(graph.sessionManager.measurements.value, System.currentTimeMillis())
-
-    /** Fresh drive-lock check executed immediately before a mutating database write. */
-    private suspend fun lockBeforeWrite(activity: Activity, graph: AppGraph, palette: VoltPalette, action: String): Boolean {
-        val lock = nowLock(graph)
-        if (!lock.locked) return true
-        toast(activity, "$action locked: ${lock.reason}")
-        return false
-    }
-
     private fun fieldLabel(activity: Activity, p: VoltPalette, text: String): TextView =
         Ui.text(activity, p, text, 12f, p.textSecondary).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -108,15 +99,6 @@ object Dialogs {
     // Refuel
     // ---------------------------------------------------------------------------------------
     fun showRefuel(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
-        val lock = nowLock(graph)
-        if (lock.locked) {
-            host.message(
-                palette, "Refuelling locked",
-                "Logging a refuel changes saved records and is only available while safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}",
-                listOf(DialogAction("Close", true)),
-            )
-            return
-        }
         val s = graph.settingsStore.settings.value
         val litresField = Ui.editText(activity, palette, "", "Litres (e.g. 32.5)", decimal = true)
         val priceField = Ui.editText(activity, palette, if (s.fuelPricePerLitre > 0) trimNum(s.fuelPricePerLitre) else "", "Price per litre (${s.currencySymbol})", decimal = true)
@@ -162,11 +144,7 @@ object Dialogs {
                     val totalTyped = if (totalText.isEmpty()) null else totalText.toDoubleOrNull()
                     val odoText = odoField.text.toString().trim().replace(',', '.')
                     val odo = if (odoText.isEmpty()) null else odoText.toDoubleOrNull()
-                    val current = nowLock(graph)
                     when {
-                        current.locked -> {
-                            revealError(activity, error, "Locked: ${current.reason}", palette.warning)
-                        }
                         litres == null || !litres.isFinite() || litres <= 0.0 || litres > 500.0 -> {
                             revealError(activity, error, "Enter a valid amount greater than 0 and at most 500 litres.", palette.critical)
                         }
@@ -195,11 +173,6 @@ object Dialogs {
                                 fullTank = fullTank.isChecked,
                             )
                             activity.lifecycleScope.launch {
-                                val fresh = nowLock(graph)
-                                if (fresh.locked) {
-                                    revealError(activity, error, "Locked: ${fresh.reason}", palette.warning)
-                                    return@launch
-                                }
                                 try {
                                     graph.repository.addRefuel(entity)
                                     dialogRef?.dismiss()
@@ -294,13 +267,11 @@ object Dialogs {
             actions = listOf(
                 DialogAction("Acknowledge all", primary = false, dismissFirst = false) {
                     activity.lifecycleScope.launch {
-                        if (!lockBeforeWrite(activity, graph, p, "Acknowledging alerts")) return@launch
                         runCatching { graph.repository.acknowledgeAllAlerts() }
                     }
                 },
                 DialogAction("Clear acknowledged", primary = false, dismissFirst = false) {
                     activity.lifecycleScope.launch {
-                        if (!lockBeforeWrite(activity, graph, p, "Clearing acknowledged alerts")) return@launch
                         runCatching { graph.repository.clearAcknowledgedAlerts() }
                     }
                 },
@@ -402,10 +373,17 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     // Garage / vehicles
     // ---------------------------------------------------------------------------------------
-    private data class GarageState(val vehicles: List<VehicleEntity>, val activeId: Long, val lock: DriveLockState)
+    private data class GarageState(val vehicles: List<VehicleEntity>, val activeId: Long)
 
     private fun vehicleSummary(v: VehicleEntity): String = buildString {
-        append("${trimNum(v.displacementCc)} cc · ${v.cylinders} cyl · ${v.fuelBlend} · VE ${fmt(v.volumetricEfficiency * 100.0, 0)}% · cal ${fmt(v.calibrationFactor, 2)}\n")
+        val identity = if (v.brand.isNotBlank() && v.model.isNotBlank()) {
+            "${if (v.modelYear > 0) "${v.modelYear} " else ""}${v.brand} ${v.model}"
+        } else v.name
+        append("$identity\n")
+        val kind = VehicleFuelKind.from(v.fuelKind)
+        val fuelLabel = if (kind == VehicleFuelKind.PETROL) "${kind.label} ${v.fuelBlend}" else kind.label
+        append("${trimNum(v.displacementCc)} cc · ${v.cylinders} cyl · $fuelLabel · VE ${fmt(v.volumetricEfficiency * 100.0, 0)}% · cal ${fmt(v.calibrationFactor, 2)}\n")
+        append("Provenance ${v.catalogueProvenance.ifBlank { "USER_ENTERED" }} · ${v.displacementSource}\n")
         append("Fuel price ${v.currencySymbol}${if (v.fuelPricePerLitre > 0.0) fmt(v.fuelPricePerLitre, 2) else "not set"} · Gauge max ${fmt(v.gaugeMaxLph, 0)} L/h\n")
         append("Coolant ${fmt(v.coolantWarnC, 0)}/${fmt(v.coolantCriticalC, 0)} °C · Voltage ${fmt(v.voltageLowV, 1)}/${fmt(v.voltageHighV, 1)} V · RPM ${fmt(v.rpmHigh, 0)}")
     }
@@ -421,7 +399,6 @@ object Dialogs {
 
         fun useVehicle(v: VehicleEntity) {
             activity.lifecycleScope.launch {
-                if (!lockBeforeWrite(activity, graph, p, "Switching active vehicle")) return@launch
                 val ok = runCatching { graph.coordinator.setActiveVehicle(v.id) }.getOrDefault(false)
                 if (ok) {
                     toast(activity, "Active vehicle: ${v.name}")
@@ -436,18 +413,13 @@ object Dialogs {
                 toast(activity, "At least one vehicle must remain in the garage.")
                 return
             }
-            val deleteLock = nowLock(graph)
-            if (deleteLock.locked) {
-                toast(activity, "Deleting a vehicle is locked: ${deleteLock.reason}")
-                return
-            }
+
             host.show(
                 p, "Delete vehicle?",
                 actions = listOf(
                     DialogAction("Cancel"),
                     DialogAction("Delete vehicle", primary = true) {
                         activity.lifecycleScope.launch {
-                            if (!lockBeforeWrite(activity, graph, p, "Deleting a vehicle")) return@launch
                             try {
                                 val deleted = graph.coordinator.deleteVehicle(v.id)
                                 if (deleted) {
@@ -467,15 +439,10 @@ object Dialogs {
         }
 
         fun render(state: GarageState) {
-            val lock = state.lock
-            info.text = if (lock.locked) {
-                "Vehicle changes are LOCKED: ${lock.reason}\nYou can inspect the garage, but switching, adding, editing or deleting requires the vehicle safely parked with a fresh 0–5 km/h speed reading."
-            } else {
-                "Vehicle edits are unlocked (${lock.reason}). The active vehicle supplies fuel assumptions and alert thresholds, and scopes History, alerts and reports."
-            }
-            info.setTextColor(if (lock.locked) p.warning else p.ok)
-            addButton.isEnabled = !lock.locked
-            addButton.alpha = if (lock.locked) 0.42f else 1f
+            info.text = "Manage vehicles for this device. The active vehicle supplies fuel assumptions and alert thresholds, and scopes History, alerts and reports. Vehicle management is not blocked by vehicle speed."
+            info.setTextColor(p.textSecondary)
+            addButton.isEnabled = true
+            addButton.alpha = 1f
             listContainer.removeAllViews()
             if (state.vehicles.isEmpty()) {
                 listContainer.addView(Ui.body(activity, p, "No vehicles stored yet. Add a vehicle to begin.", 12f, p.textSecondary))
@@ -495,11 +462,11 @@ object Dialogs {
                 if (active) card.addView(Ui.text(activity, p, "ACTIVE VEHICLE", 11f, p.ok, bold = true))
                 card.addView(Ui.body(activity, p, vehicleSummary(v), 12f, p.textSecondary))
                 val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
-                if (!active) row.addView(Ui.button(activity, p, "Use", primary = true, enabled = !lock.locked) { useVehicle(v) })
-                row.addView(Ui.button(activity, p, "Edit", primary = false, enabled = !lock.locked) {
+                if (!active) row.addView(Ui.button(activity, p, "Use", primary = true, enabled = true) { useVehicle(v) })
+                row.addView(Ui.button(activity, p, "Edit", primary = false, enabled = true) {
                     showVehicleEditor(activity, graph, palette, host, v)
                 })
-                row.addView(Ui.button(activity, p, "Delete", primary = false, enabled = !lock.locked && state.vehicles.size > 1) {
+                row.addView(Ui.button(activity, p, "Delete", primary = false, enabled = state.vehicles.size > 1) {
                     confirmDelete(v, state.vehicles.size)
                 })
                 card.addView(row)
@@ -520,31 +487,153 @@ object Dialogs {
             combine(
                 graph.repository.vehicles,
                 graph.repository.activeVehicleId,
-                graph.coordinator.fuelUi.map { it.driveLock }.distinctUntilChanged(),
-            ) { vehicles, activeId, lock -> GarageState(vehicles, activeId, lock) }
+            ) { vehicles, activeId -> GarageState(vehicles, activeId) }
                 .collect { state -> render(state) }
         }
     }
 
-    private fun showVehicleEditor(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost, existing: VehicleEntity?) {
-        val p = palette
-        val openLock = nowLock(graph)
-        if (openLock.locked) {
-            host.message(
-                p, "Vehicle editing locked",
-                "Adding or editing a vehicle profile changes fuel assumptions and thresholds, so it is only available while safely parked with a fresh 0–5 km/h speed reading.\n\n${openLock.reason}",
-                listOf(DialogAction("Close", true)),
+    private data class CataloguePick(
+        val entry: CatalogueEntry?,
+        val manual: Boolean = false,
+        val customDisplacement: Boolean = false,
+    )
+
+    /** One visible "Fuel type" field; petrol keeps explicit blends, other kinds are honest identity only. */
+    private data class FuelTypeOption(val kind: VehicleFuelKind, val blend: FuelBlend?, val label: String) {
+        companion object {
+            val ALL = listOf(
+                FuelTypeOption(VehicleFuelKind.PETROL, FuelBlend.E0, "Petrol — E0"),
+                FuelTypeOption(VehicleFuelKind.PETROL, FuelBlend.E10, "Petrol — E10"),
+                FuelTypeOption(VehicleFuelKind.PETROL, FuelBlend.E20, "Petrol — E20"),
+                FuelTypeOption(VehicleFuelKind.DIESEL, null, "Diesel"),
+                FuelTypeOption(VehicleFuelKind.CNG, null, "CNG"),
+                FuelTypeOption(VehicleFuelKind.LPG, null, "LPG"),
+                FuelTypeOption(VehicleFuelKind.HYBRID, null, "Hybrid"),
+                FuelTypeOption(VehicleFuelKind.ELECTRIC, null, "Electric"),
+                FuelTypeOption(VehicleFuelKind.OTHER, null, "Other / unspecified"),
             )
+
+            fun indexOf(kind: VehicleFuelKind, blend: FuelBlend?): Int =
+                ALL.indexOfFirst { it.kind == kind && (blend == null || it.blend == blend) }
+                    .takeIf { it >= 0 }
+                    ?: ALL.indexOfFirst { it.kind == VehicleFuelKind.PETROL && it.blend == FuelBlend.E10 }
+
+            fun at(position: Int): FuelTypeOption =
+                ALL[position.coerceIn(ALL.indices)]
+        }
+    }
+
+    /**
+     * Presents the bundled offline catalogue as a compact India-first cascade:
+     * Brand -> Model + Year -> Fuel Type -> Engine displacement. "Other", manual entry and
+     * custom displacement are always available; no value is invented if it is not in the catalogue.
+     */
+    private fun pickCatalogueEntry(
+        activity: ComponentActivity,
+        p: VoltPalette,
+        host: DialogHost,
+        initial: VehicleEntity?,
+        onPicked: (CataloguePick) -> Unit,
+    ) {
+        val bundle = runCatching { VehicleCatalogueLoader.load(activity) }.getOrNull()
+        if (bundle == null) {
+            host.message(p, "Catalogue unavailable", "The bundled offline catalogue could not be read. You can still enter all four setup fields manually.", listOf(DialogAction("Continue manually", true)))
+            onPicked(CataloguePick(null, manual = true))
             return
         }
+        lateinit var choice: androidx.appcompat.app.AlertDialog
+        fun chooseDisplacement(brandName: String, modelName: String, year: Int, fuel: String) {
+            val variants = bundle.variantsFor(brandName, modelName, year).filter { it.fuel.equals(fuel, ignoreCase = true) }
+            val ccChoice = host.show(p, "Add vehicle — 4/4 Engine displacement", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+                c.addView(Ui.body(activity, p, "$year $brandName $modelName · $fuel", 13f, p.textSecondary))
+                for (variant in variants) {
+                    c.addView(Ui.wideButton(activity, p, "${variant.cc} cc · ${variant.provenance}", primary = false) {
+                        val entry = bundle.match(brandName, modelName, year, fuel, variant.cc.toDouble())
+                        onPicked(CataloguePick(entry))
+                    })
+                }
+                c.addView(Ui.wideButton(activity, p, "Other / custom displacement", primary = true) {
+                    // Keep the catalogue identity/provenance but let the user supply the real cc.
+                    val representative = variants.firstOrNull()
+                    val entry = representative?.let {
+                        bundle.match(brandName, modelName, year, fuel, it.cc.toDouble())
+                    }
+                    onPicked(CataloguePick(entry, customDisplacement = true))
+                })
+            }
+            ccChoice.show()
+        }
+
+        fun chooseFuel(brandName: String, modelName: String, year: Int) {
+            val variants = bundle.variantsFor(brandName, modelName, year)
+            val fuelChoice = host.show(p, "Add vehicle — 3/4 Fuel type", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+                c.addView(Ui.body(activity, p, "$year $brandName $modelName", 13f, p.textSecondary))
+                val fuels = variants.map { it.fuel }.distinct()
+                for (fuel in fuels) c.addView(Ui.wideButton(activity, p, fuel, primary = false) { chooseDisplacement(brandName, modelName, year, fuel) })
+                c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { onPicked(CataloguePick(null, manual = true)) })
+            }
+            fuelChoice.show()
+        }
+
+        fun chooseModel(brandName: String) {
+            choice.dismiss()
+            val modelChoice = host.show(p, "Add vehicle — 2/4 Model + year", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+                val filter = Ui.editText(activity, p, "", "Filter models")
+                val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                fun render(query: String) {
+                    list.removeAllViews()
+                    for (model in bundle.modelsMatching(brandName, query)) {
+                        list.addView(Ui.text(activity, p, model.name, 13f, p.accent, bold = true))
+                        val years = model.years.chunked(12)
+                        for (row in years) {
+                            val rowView = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                            for (year in row) rowView.addView(Ui.button(activity, p, year.toString(), primary = false) { chooseFuel(brandName, model.name, year) })
+                            list.addView(rowView)
+                        }
+                    }
+                }
+                filter.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun afterTextChanged(s: android.text.Editable?) { render(s?.toString().orEmpty()) }
+                })
+                c.addView(filter)
+                c.addView(list)
+                render("")
+                c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { onPicked(CataloguePick(null, manual = true)) })
+            }
+            modelChoice.show()
+        }
+
+        choice = host.show(p, "Add vehicle — 1/4 Brand", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+            c.addView(Ui.body(activity, p, "Offline catalogue: ${bundle.brands.size} brands · India first, then international. Specifications are third-party/compiled unless explicitly verified; always confirm against the vehicle's actual engine and fuel. No network or VIN database is used.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, bundle.notes, 11f, p.textSecondary))
+            for (brand in bundle.brands) {
+                c.addView(Ui.wideButton(activity, p, "${brand.name}${if (brand.country.isNotBlank()) " · ${brand.country}" else ""} (${brand.models.size} models)", primary = false) {
+                    chooseModel(brand.name)
+                })
+            }
+            c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { onPicked(CataloguePick(null, manual = true)) })
+        }
+        choice.show()
+    }
+
+    private fun showVehicleEditor(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost, existing: VehicleEntity?) {
+        val p = palette
         val now = System.currentTimeMillis()
         val initial = existing ?: VehicleEntity(name = "", profileId = "custom", createdAtMs = now, updatedAtMs = now)
+        val brandField = Ui.editText(activity, p, initial.brand.ifBlank { "Hyundai" }, "Brand (catalogue or manual)")
+        val modelField = Ui.editText(activity, p, initial.model.ifBlank { "i20 (PB)" }, "Model")
+        val yearField = Ui.editText(activity, p, if (initial.modelYear > 0) initial.modelYear.toString() else "", "Model year", numeric = true)
         val nameField = Ui.editText(activity, p, initial.name, "Vehicle name (e.g. 2019 Maruti Swift)")
         val dispField = Ui.editText(activity, p, trimNum(initial.displacementCc), "Displacement (cc)", decimal = true)
         val cylField = Ui.editText(activity, p, initial.cylinders.toString(), "Cylinders", numeric = true)
-        val blends = FuelBlend.entries
-        val initialBlend = blends.indexOfFirst { it.name == initial.fuelBlend }.coerceAtLeast(0)
-        val blendSpinner = Ui.spinner(activity, p, blends.map { it.label }, initialBlend)
+        val initialKind = VehicleFuelKind.from(initial.fuelKind)
+        val initialBlend = FuelBlend.entries.firstOrNull { it.name == initial.fuelBlend } ?: FuelBlend.E10
+        val fuelSpinner = Ui.spinner(
+            activity, p, FuelTypeOption.ALL.map { it.label },
+            FuelTypeOption.indexOf(initialKind, initialBlend),
+        )
         val veField = Ui.editText(activity, p, trimNum(Math.round(initial.volumetricEfficiency * 1000.0) / 10.0), "Volumetric efficiency % (40–120)", decimal = true)
         val calField = Ui.editText(activity, p, trimNum(initial.calibrationFactor), "Calibration factor (0.5–1.5, 1.0 = none)", decimal = true)
         val priceField = Ui.editText(activity, p, if (initial.fuelPricePerLitre > 0) trimNum(initial.fuelPricePerLitre) else "", "Fuel price per litre (0 = not estimated)", decimal = true)
@@ -557,6 +646,10 @@ object Dialogs {
         val rpmField = Ui.editText(activity, p, trimNum(initial.rpmHigh), "RPM warning (1000–12000)", numeric = true)
         val error = errorLine(activity, p)
         var dialogRef: AlertDialog? = null
+        var catalogueState = Triple(initial.catalogueVehicleId, initial.catalogueProvenance.ifBlank { "USER_ENTERED" }, initial.catalogueSource)
+        var catalogueCcState = initial.catalogueDisplacementCc
+        var dispSourceState = initial.displacementSource.ifBlank { "USER_ENTERED" }
+        var customState = initial.isCustom
 
         fun parse(field: EditText): Double? = field.text.toString().trim().replace(',', '.').toDoubleOrNull()
 
@@ -565,12 +658,11 @@ object Dialogs {
             actions = listOf(
                 DialogAction("Cancel"),
                 DialogAction(if (existing == null) "Add vehicle" else "Save vehicle", primary = true, dismissFirst = false) {
-                    val lock = nowLock(graph)
-                    if (lock.locked) {
-                        revealError(activity, error, "Locked: ${lock.reason}", p.warning)
-                        return@DialogAction
-                    }
+
                     val name = nameField.text.toString().trim()
+                    val brand = brandField.text.toString().trim().ifBlank { "Other" }.take(40)
+                    val model = modelField.text.toString().trim().ifBlank { "Other" }.take(40)
+                    val year = yearField.text.toString().trim().toIntOrNull() ?: 0
                     val disp = parse(dispField)
                     val cyl = cylField.text.toString().trim().toIntOrNull()
                     val ve = parse(veField)?.let { it / 100.0 }
@@ -583,10 +675,14 @@ object Dialogs {
                     val vLow = parse(voltageLowField)
                     val vHigh = parse(voltageHighField)
                     val rpmHigh = parse(rpmField)
+                    val fuelOption = FuelTypeOption.at(fuelSpinner.selectedItemPosition)
+                    val electricWithoutDisplacement = fuelOption.kind == VehicleFuelKind.ELECTRIC && disp == 0.0
                     val problem = when {
                         name.isEmpty() -> "Vehicle name cannot be empty."
                         name.length > 80 -> "Vehicle name must be 80 characters or fewer."
-                        disp == null || !SettingsValidator.validDisplacement(disp) -> "Displacement must be between 50 and 10000 cc."
+                        year != 0 && year !in 1900..2100 -> "Model year must be between 1900 and 2100 (or blank)."
+                        disp == null || (!SettingsValidator.validDisplacement(disp) && !electricWithoutDisplacement) ->
+                            "Displacement must be between 50 and 10000 cc (0 is allowed for Electric vehicles)."
                         cyl == null || !SettingsValidator.validCylinders(cyl) -> "Cylinders must be a whole number from 1 to 16."
                         ve == null || !SettingsValidator.validVe(ve) -> "Volumetric efficiency must be between 40 and 120%."
                         cal == null || !SettingsValidator.validCalibration(cal) -> "Calibration factor must be between 0.5 and 1.5."
@@ -605,14 +701,21 @@ object Dialogs {
                         revealError(activity, error, problem, p.critical)
                         return@DialogAction
                     }
-                    val blend = blends[blendSpinner.selectedItemPosition.coerceIn(0, blends.size - 1)]
+                    val blend = fuelOption.blend ?: FuelBlend.E10
                     activity.lifecycleScope.launch {
-                        if (!lockBeforeWrite(activity, graph, p, "Saving vehicle")) return@launch
                         try {
                             val stamp = System.currentTimeMillis()
                             val base = existing ?: VehicleEntity(name = name, profileId = "custom", createdAtMs = stamp)
                             val vehicle = base.copy(
-                                name = name, displacementCc = disp!!, cylinders = cyl!!, fuelBlend = blend.name,
+                                name = name, displacementCc = disp!!, cylinders = cyl!!,
+                                fuelBlend = blend.name, fuelKind = fuelOption.kind.name,
+                                brand = brand, model = model, modelYear = year,
+                                catalogueVehicleId = catalogueState.first,
+                                catalogueProvenance = catalogueState.second.ifBlank { "USER_ENTERED" },
+                                catalogueSource = catalogueState.third,
+                                isCustom = customState || catalogueState.first.isBlank(),
+                                displacementSource = dispSourceState,
+                                catalogueDisplacementCc = catalogueCcState,
                                 volumetricEfficiency = ve!!, calibrationFactor = cal!!,
                                 fuelPricePerLitre = price!!, currencySymbol = currency,
                                 gaugeMaxLph = gauge!!, coolantWarnC = cWarn!!, coolantCriticalC = cCrit!!,
@@ -633,11 +736,55 @@ object Dialogs {
                 },
             ),
         ) { c ->
-            c.addView(Ui.body(activity, p, if (existing == null) "Create a separate vehicle profile with its own fuel assumptions, thresholds and isolated history. The active vehicle is not changed until you choose Use in the garage." else "Edit this vehicle's profile. Existing history rows and stored settings for other vehicles are not changed.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, if (existing == null) "Four primary setup fields are Brand, Model + Year, Fuel Type and Engine Displacement. Use the catalogue cascade below or enter them manually; specify Other/custom when a value is not listed. Advanced assumptions remain editable." else "Edit this vehicle's identity and assumptions. Existing history rows and stored settings for other vehicles are not changed.", 12f, p.textSecondary))
+            c.addView(Ui.wideButton(
+                activity, p,
+                if (initial.catalogueVehicleId.isNotBlank()) "Restore from offline catalogue (4-step)…"
+                else "Choose from offline catalogue (4-step)…",
+                primary = false,
+            ) {
+                pickCatalogueEntry(activity, p, host, initial) { pick ->
+                    val entry = pick.entry
+                    if (entry != null) {
+                        brandField.setText(entry.brand.name)
+                        modelField.setText(entry.model.name)
+                        yearField.setText(entry.year.toString())
+                        nameField.setText(entry.displayName)
+                        val kind = VehicleFuelKind.fromCatalogue(entry.variant.fuel)
+                        fuelSpinner.setSelection(
+                            FuelTypeOption.indexOf(kind, if (kind == VehicleFuelKind.PETROL) FuelBlend.E10 else null)
+                        )
+                        catalogueState = Triple(entry.id, entry.variant.provenance, entry.variant.source)
+                        if (pick.customDisplacement) {
+                            // Keep the user's displacement; the catalogue value is not silently copied.
+                            catalogueCcState = 0.0
+                            dispSourceState = "USER_ENTERED"
+                            customState = true
+                            toast(activity, "Catalogue identity restored — enter the actual engine displacement.")
+                        } else {
+                            dispField.setText(entry.variant.cc.toString())
+                            catalogueCcState = entry.variant.cc.toDouble()
+                            dispSourceState = "CATALOGUE"
+                            customState = false
+                            toast(activity, "Catalogue selection: ${entry.displayName}")
+                        }
+                    } else if (pick.manual) {
+                        customState = true
+                        dispSourceState = "USER_ENTERED"
+                        catalogueState = Triple("", "USER_ENTERED", "")
+                        catalogueCcState = 0.0
+                        toast(activity, "Manual entry: fill the four setup fields.")
+                    }
+                }
+            })
+            c.addView(fieldLabel(activity, p, "1. Brand")); c.addView(brandField)
+            c.addView(fieldLabel(activity, p, "2. Model")); c.addView(modelField)
+            c.addView(fieldLabel(activity, p, "2. Model year")); c.addView(yearField)
+            c.addView(fieldLabel(activity, p, "3. Fuel type (petrol blends / other kinds)")); c.addView(fuelSpinner)
+            c.addView(Ui.body(activity, p, "Non-petrol kinds are stored as vehicle identity. Fuel-rate calculation is petrol-only until type-specific 2.1 logic is available; no petrol estimate is shown for them.", 11f, p.textSecondary))
+            c.addView(fieldLabel(activity, p, "4. Engine displacement (cc)")); c.addView(dispField)
             c.addView(fieldLabel(activity, p, "Vehicle name *")); c.addView(nameField)
-            c.addView(fieldLabel(activity, p, "Engine displacement (cc)")); c.addView(dispField)
             c.addView(fieldLabel(activity, p, "Cylinders")); c.addView(cylField)
-            c.addView(fieldLabel(activity, p, "Fuel blend")); c.addView(blendSpinner)
             c.addView(fieldLabel(activity, p, "Volumetric efficiency (%)")); c.addView(veField)
             c.addView(fieldLabel(activity, p, "Consumption calibration factor (MAF/speed-density only, never PID 5E)")); c.addView(calField)
             c.addView(fieldLabel(activity, p, "Price per litre (0 or blank = cost not estimated)")); c.addView(priceField)
@@ -657,10 +804,8 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     fun showSettings(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val s = graph.settingsStore.settings.value
-        val lock = nowLock(graph)
-        // Locked dialogs fail closed: fields stay disabled for the whole dialog lifetime even if
-        // the vehicle later becomes parked; re-opening Settings enables them with fresh values.
-        val fieldsEnabled = !lock.locked
+        // 2.1.0: vehicle/settings editing is not blocked by speed.
+        val fieldsEnabled = true
         val p = palette
 
         val nameField = Ui.editText(activity, p, s.vehicleName, "Vehicle name").apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
@@ -709,11 +854,8 @@ object Dialogs {
         refreshAppearance()
 
         val contentBuilder: (LinearLayout) -> Unit = { c ->
-            if (lock.locked) {
-                c.addView(Ui.body(activity, p, "LOCKED for vehicle edits. ${lock.reason}\nDisplay mode and rail side remain available while driving; vehicle, fuel and alert-threshold fields unlock once safely parked with a fresh speed reading.", 12f, p.warning))
-            } else {
-                c.addView(Ui.body(activity, p, "Vehicle and fuel fields are editable because the vehicle is parked (${lock.reason}).", 12f, p.ok))
-            }
+            c.addView(Ui.body(activity, p, "Vehicle and fuel fields are editable. Vehicle management is not blocked by speed; use care when editing while parked/stationary.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, "Active fuel kind: ${s.fuelKind.label}. The petrol blend below only affects petrol calculations; non-petrol kinds report fuel rate as unavailable rather than applying petrol assumptions. Use Garage to change the vehicle identity or kind.", 11f, p.textSecondary))
 
             c.addView(Ui.sectionTitle(activity, p, "Vehicle & fuel assumptions"))
             c.addView(Ui.wideButton(activity, p, "Garage — add, edit, switch or delete vehicles…", primary = false) {
@@ -751,9 +893,7 @@ object Dialogs {
             c.addView(voltageHighField)
             c.addView(fieldLabel(activity, p, "Engine speed warning (rpm)"))
             c.addView(rpmField)
-            if (!fieldsEnabled) {
-                c.addView(Ui.body(activity, p, "Threshold fields are disabled while driving/unknown speed; changes are rejected at save time too.", 11f, p.textSecondary))
-            }
+
 
             c.addView(Ui.sectionTitle(activity, p, "Appearance (applies immediately, even while driving)"))
             c.addView(Ui.body(activity, p, "NIGHT #0A0D12 · DAY #EEF2F6 · STEALTH uses about 35% emphasis and automatically wakes to full night contrast for ~15 s on Warning/Critical alerts.", 12f, p.textSecondary))
@@ -772,16 +912,7 @@ object Dialogs {
             p, "Settings", wide = true,
             actions = listOf(
                 DialogAction("Cancel"),
-                DialogAction(if (fieldsEnabled) "Save settings" else "Done", primary = true, dismissFirst = false) {
-                    if (!fieldsEnabled) {
-                        dialogRef?.dismiss()
-                        return@DialogAction
-                    }
-                    val currentLock = nowLock(graph)
-                    if (currentLock.locked) {
-                        revealError(activity, error, "Vehicle is no longer confirmed parked, so calculation-affecting settings were not changed. ${currentLock.reason}", p.warning)
-                        return@DialogAction
-                    }
+                DialogAction("Save settings", primary = true, dismissFirst = false) {
                     val name = nameField.text.toString().trim()
                     val disp = parse(dispField)
                     val cyl = cylField.text.toString().trim().toIntOrNull()
@@ -818,7 +949,6 @@ object Dialogs {
                     }
                     val blend = blends[blendSpinner.selectedItemPosition.coerceIn(0, blends.size - 1)]
                     activity.lifecycleScope.launch {
-                        if (!lockBeforeWrite(activity, graph, p, "Saving settings")) return@launch
                         try {
                             val activeId = graph.repository.activeVehicleId.value
                             val currentVehicle = graph.repository.getVehicle(activeId)
@@ -860,11 +990,6 @@ object Dialogs {
     // Reset Current Session
     // ---------------------------------------------------------------------------------------
     fun showResetCurrentSession(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
-        val lock = nowLock(graph)
-        if (lock.locked) {
-            host.message(palette, "Reset locked", "The Current Session can only be reset while safely parked with a fresh 0–5 km/h speed reading.\n\n${lock.reason}", listOf(DialogAction("Close", true)))
-            return
-        }
         val active = graph.coordinator.activeTrip.value
         if (active == null) {
             host.message(palette, "No active session", "There is no Current Session in progress to reset. Completed trips and totals are changed only through Reset Totals in HISTORY → Trips (deliberate, parked-only, history preserved).", listOf(DialogAction("Close", true)))
@@ -892,7 +1017,6 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     fun showMaintenance(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val p = palette
-        var lock = nowLock(graph)
         val titleField = Ui.editText(activity, p, "", "Title (e.g. Engine oil & filter)")
         val detailField = Ui.editText(activity, p, "", "Details / workshop notes (optional)")
         val dueDateField = Ui.editText(activity, p, "", "Due date YYYY-MM-DD (optional)")
@@ -903,43 +1027,20 @@ object Dialogs {
         var addButton: Button? = null
         var job: Job? = null
 
-        fun applyLockToForm() {
-            val enabled = !lock.locked
-            for (v in listOf<View>(titleField, detailField, dueDateField, dueOdoField)) {
-                v.isEnabled = enabled
-                v.alpha = if (enabled) 1f else 0.5f
-            }
-            addButton?.isEnabled = enabled
-            addButton?.alpha = if (enabled) 1f else 0.42f
-            infoLine.text = if (enabled) {
-                "Edits are allowed (${lock.reason}). Maintenance items are reminders only and never reset service intervals automatically."
-            } else {
-                "LOCKED: ${lock.reason} Maintenance editing unlocks while safely parked with a fresh speed reading."
-            }
-            infoLine.setTextColor(if (enabled) p.ok else p.warning)
+        fun applyFormState() {
+            for (v in listOf<View>(titleField, detailField, dueDateField, dueOdoField)) { v.isEnabled = true; v.alpha = 1f }
+            addButton?.isEnabled = true
+            addButton?.alpha = 1f
+            infoLine.text = "Maintenance items are reminders only and never reset service intervals automatically. Editing is never blocked by vehicle speed."
+            infoLine.setTextColor(p.textSecondary)
         }
 
         fun showError(msg: String) {
             revealError(activity, error, msg, p.critical)
         }
 
-        fun refreshLock() {
-            lock = nowLock(graph)
-            applyLockToForm()
-        }
-
         fun actionsFor(item: MaintenanceItemEntity) {
-            val clickedLock = nowLock(graph)
-            if (clickedLock.locked) {
-                showError("Locked: ${clickedLock.reason}")
-                return
-            }
             activity.lifecycleScope.launch {
-                val fresh = nowLock(graph)
-                if (fresh.locked) {
-                    showError("Locked: ${fresh.reason}")
-                    return@launch
-                }
                 runCatching {
                     if (item.completed) graph.repository.updateMaintenance(item.copy(completed = false, completedAtMs = null))
                     else graph.repository.updateMaintenance(item.copy(completed = true, completedAtMs = System.currentTimeMillis()))
@@ -948,17 +1049,7 @@ object Dialogs {
         }
 
         fun deleteItem(item: MaintenanceItemEntity) {
-            val clickedLock = nowLock(graph)
-            if (clickedLock.locked) {
-                showError("Locked: ${clickedLock.reason}")
-                return
-            }
             activity.lifecycleScope.launch {
-                val fresh = nowLock(graph)
-                if (fresh.locked) {
-                    showError("Locked: ${fresh.reason}")
-                    return@launch
-                }
                 runCatching { graph.repository.deleteMaintenance(item.id) }
                     .onFailure { showError("Could not delete item: ${it.message ?: "storage error"}") }
             }
@@ -994,14 +1085,14 @@ object Dialogs {
                 if (due.isNotBlank()) card.addView(Ui.body(activity, p, due, 11f, p.textSecondary))
                 if (m.detail.isNotBlank()) card.addView(Ui.body(activity, p, m.detail, 12f, p.textSecondary))
                 val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
-                row.addView(Ui.button(activity, p, if (m.completed) "Reopen" else "Mark complete", primary = false, enabled = !lock.locked) { refreshLock(); actionsFor(m) })
-                row.addView(Ui.button(activity, p, "Delete", primary = false, enabled = !lock.locked) { refreshLock(); deleteItem(m) })
+                row.addView(Ui.button(activity, p, if (m.completed) "Reopen" else "Mark complete", primary = false, enabled = true) { actionsFor(m) })
+                row.addView(Ui.button(activity, p, "Delete", primary = false, enabled = true) { deleteItem(m) })
                 card.addView(row)
                 itemsContainer.addView(card)
             }
         }
 
-        applyLockToForm()
+        applyFormState()
         host.show(p, "Maintenance log & reminders", wide = true, actions = listOf(DialogAction("Close", primary = true)), onDismiss = { job?.cancel() }) { c ->
             c.addView(infoLine)
             c.addView(Ui.sectionTitle(activity, p, "Items"))
@@ -1018,11 +1109,6 @@ object Dialogs {
             c.addView(error)
             addButton = Ui.wideButton(activity, p, "Add maintenance item", primary = true) {
                 error.text = ""
-                refreshLock()
-                if (lock.locked) {
-                    showError("Locked: ${lock.reason}")
-                    return@wideButton
-                }
                 val title = titleField.text.toString().trim()
                 if (title.isEmpty()) {
                     showError("Title is required.")
@@ -1051,11 +1137,6 @@ object Dialogs {
                 )
                 titleField.setText(""); detailField.setText(""); dueDateField.setText(""); dueOdoField.setText("")
                 activity.lifecycleScope.launch {
-                    val fresh = nowLock(graph)
-                    if (fresh.locked) {
-                        showError("Locked: ${fresh.reason}")
-                        return@launch
-                    }
                     runCatching { graph.repository.addMaintenance(entity) }
                         .onFailure { showError("Could not add item: ${it.message ?: "storage error"}") }
                 }

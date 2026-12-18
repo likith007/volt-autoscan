@@ -1,5 +1,6 @@
 package com.volt.autoscan.data
 
+import com.volt.autoscan.data.CustomPidEntity
 import com.volt.autoscan.data.backup.BackupCodec
 import com.volt.autoscan.data.backup.BackupDocument
 import com.volt.autoscan.data.backup.BackupException
@@ -323,6 +324,65 @@ class BackupCodecTest {
         assertEquals(0, plan.preview.settingsChanges)
         assertTrue(plan.settingsUpdates.isEmpty())
         assertFalse(plan.preview.hasChanges)
+    }
+
+    @Test fun v3IdentityAndCustomPidExtensionsRoundTripInsideV2Envelope() {
+        val vehicle = VehicleEntity(
+            id = 1, name = "2011 Hyundai i20 PB 1.2 Kappa MPI", fuelKind = "PETROL",
+            brand = "Hyundai", model = "i20 (PB)", modelYear = 2011,
+            catalogueVehicleId = "hyundai-i20-pb-2011-petrol-1197",
+            catalogueSource = "VOLT bundled catalogue v1", catalogueProvenance = "THIRD_PARTY",
+            isCustom = false, displacementSource = "CATALOGUE", catalogueDisplacementCc = 1197.0,
+        )
+        val pid = CustomPidEntity(
+            id = 9, vehicleId = 1, name = "Engine oil temp", mode = 22, pid = "F190",
+            formula = "A-40", unit = "°C", enabled = true, provenance = "VERIFIED",
+            notes = "Confirmed on 2011 i20 PB only", createdAtMs = 100, updatedAtMs = 200,
+        )
+        val doc = BackupDocument(
+            exportedAtMs = 40, appVersion = "2.1.0", vehicleLabel = "garage",
+            vehicles = listOf(vehicle), customPids = listOf(pid),
+            settings = mapOf("theme" to "NIGHT"),
+        )
+        val json = BackupCodec.encode(doc)
+        assertTrue(json.contains("\"schemaVersion\": 2"))
+        assertTrue(json.contains("\"fuelKind\": \"PETROL\""))
+        assertTrue(json.contains("customPids"))
+        val decoded = BackupCodec.decode(json)
+        assertEquals(2, decoded.schemaVersion)
+        assertEquals("PETROL", decoded.vehicles.single().fuelKind)
+        assertEquals("hyundai-i20-pb-2011-petrol-1197", decoded.vehicles.single().catalogueVehicleId)
+        assertEquals("THIRD_PARTY", decoded.vehicles.single().catalogueProvenance)
+        assertEquals(1197.0, decoded.vehicles.single().catalogueDisplacementCc, 0.0)
+        assertEquals(pid.copy(id = 0), decoded.customPids.single())
+
+        // Legacy v2 file without the optional extensions decodes to honest defaults.
+        val legacyV2 = org.json.JSONObject(json).apply { remove("customPids") }.let { root ->
+            root.getJSONArray("vehicles").getJSONObject(0).apply {
+                remove("fuelKind"); remove("brand"); remove("catalogueProvenance"); remove("catalogueDisplacementCc")
+            }
+            root.toString()
+        }
+        val old = BackupCodec.decode(legacyV2)
+        assertTrue(old.customPids.isEmpty())
+        assertEquals("PETROL", old.vehicles.single().fuelKind)
+        assertEquals("USER_ENTERED", old.vehicles.single().catalogueProvenance)
+        assertEquals(0.0, old.vehicles.single().catalogueDisplacementCc, 0.0)
+
+        val plan = BackupPlanner.plan(decoded, ExistingSnapshot(vehicles = listOf(vehicle.copy(id = 7)), activeVehicleId = 7))
+        assertEquals(1, plan.preview.newCustomPids)
+        assertEquals(7L, plan.customPids.single().vehicleId)
+        assertEquals(0L, plan.customPids.single().id)
+
+        val badMode = org.json.JSONObject(json).getJSONArray("customPids").getJSONObject(0).put("mode", 3).let {
+            org.json.JSONObject(json).put("customPids", org.json.JSONArray().put(it)).toString()
+        }
+        try {
+            BackupCodec.decode(badMode)
+            fail("Expected unsupported Mode 3 to be rejected")
+        } catch (e: BackupException) {
+            assertTrue(e.message!!.contains("only 21/22"))
+        }
     }
 
     @Test fun v1BackupIsLegacyAndAppliesFullVehicleSettingsToActiveVehicle() {
