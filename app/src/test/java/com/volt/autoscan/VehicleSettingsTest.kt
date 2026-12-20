@@ -134,4 +134,25 @@ class VehicleSettingsTest {
         assertEquals("€€€€", blank.currencySymbol)
         assertFalse(blank.name.isBlank())
     }
+
+    @Test fun applyToSettingsKeepsManualIdentityWithoutLegacyI20Fallback() {
+        val manual = VehicleEntity(
+            id = 9, name = "Weekend car", profileId = "custom",
+            brand = "", model = "", modelYear = 0,
+            catalogueVehicleId = "", catalogueProvenance = "USER_ENTERED",
+            displacementCc = 1497.0, cylinders = 4, fuelKind = "PETROL",
+        ).applyToSettings(AppSettings())
+        assertEquals("", manual.brand)
+        assertEquals("", manual.model)
+        assertEquals(0, manual.modelYear)
+        assertEquals("USER_ENTERED", manual.catalogueProvenance)
+
+        val preCatalogue = VehicleEntity(
+            id = 10, name = "Old hatch", brand = "  Maruti  ", model = "  Swift  ",
+            modelYear = 2016, catalogueVehicleId = "",
+        ).applyToSettings(AppSettings())
+        assertEquals("Maruti", preCatalogue.brand)
+        assertEquals("Swift", preCatalogue.model)
+        assertEquals(2016, preCatalogue.modelYear)
+    }
 }

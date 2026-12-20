@@ -1,12 +1,58 @@
 # Changelog
 
-## 3.0.0 — 2026-12-20 (Royal Obsidian — released)
+## 3.0.1 — 2026-12-20 (Royal Obsidian — clean follow-up release)
+
+Stable follow-up to 3.0.0 on `feature/vehicle-catalog-smart-diagnostics`. `versionCode` 5,
+`versionName` 3.0.1; `minSdk` 24, `compileSdk`/`targetSdk` 36 (AGP 8.7.3, Gradle 8.9,
+Kotlin 2.0.21, JDK 17). **All physical adapter/ECU/vehicle paths remain NOT VERIFIED.** Tagged
+`v3.0.1`, signed with the existing release keystore and published as a GitHub Release with the
+signed APK.
+
+### Fixes and cleanup
+- **Clean source tree at the release tag:** `.gitignore` now ignores only root `/backup/` instead
+  of every `backup/` directory. The pure-Kotlin `core-data/src/main/java/com/volt/autoscan/data/
+  backup/BackupBase64.kt` (needed for `minSdk 24` encrypted backups) is tracked and included in
+  clean builds; the published `v3.0.0` tag was missing this file.
+- **No legacy identity overwrite:** `VehicleSettings.applyToSettings` keeps the stored brand/model/
+  modelYear (including blank values for manual or pre-catalogue vehicles) instead of silently
+  substituting the sample i20 identity during Room → settings sync. `applyToVehicle` already
+  preserved manual values; a regression test covers both paths.
+- **Dead code removed:** unreferenced `ui/FuelGaugeView.kt`, `ui/MetricCardView.kt` and
+  `res/layout/view_metric_card.xml` deleted after a repository-wide reference check;
+  `DtcCatalog.normalize` simplified to the trimmed uppercase code (removed no-op branch).
+- **Lint/resource cleanup:** removed unused platform fallback colours; replaced hard-coded
+  dashboard strings with string resources and scoped `tools:ignore` where needed; cached shader and
+  preallocated RectF in `HorizontalFuelEconomyView` and suppressed the intentional draw-time
+  allocation annotation. `:app` lint dropped from 23 warnings to 3.
+
+### Verification (actual, 2026-12-20)
+- `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
+  --offline --rerun-tasks --console=plain` — **BUILD SUCCESSFUL**.
+- `testDebugUnitTest` — **292 tests, 0 failures, 0 errors, 0 skipped** (`:app` 53, `:core-obd` 119,
+  `:core-fuel` 78, `:core-data` 42).
+- Lint — **0 errors**, **9 warnings** across modules (`:app` 3, `:core-obd` 3, `:core-data` 3:
+  inlined API 29 FGS constant, ChromeOS x86_64 ABI note, nested weights, dependency/KAPT
+  suggestions intentionally not upgraded). `:app:lintDebug` ran in the clean build;
+  `:core-obd:lintDebug :core-data:lintDebug` passed separately with the same results.
+- Release APK `app/build/outputs/apk/release/app-release.apk`: `com.volt.autoscan`, version
+  `3.0.1` (`versionCode` 5), 6,016,170 bytes, SHA-256
+  `b3eb5ee51316a75142fa04f08dc47cc33d3814eff355b86749ab6cb8036802bb`; APK Signature Scheme v2
+  verified; signer cert SHA-256
+  `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`; no native `.so` libraries.
+- Debug APK `app/build/outputs/apk/debug/app-debug.apk`: `com.volt.autoscan.debug`, `3.0.1-debug`
+  (`versionCode` 5), 7,610,702 bytes, SHA-256
+  `d92e89401d26e6121c21cf2449c10bd8e4d5d4b2197fc6cb2ea571eb9b8c670a`; standard Android debug cert.
+- APKs and checksum file copied to `/storage/emulated/0/Apk/Volt/` and `~/storage/downloads/`.
+
+## 3.0.0 — 2026-12-20 (Royal Obsidian — historical release)
 
 Major UI/diagnostics/fuel/health upgrade on `feature/vehicle-catalog-smart-diagnostics` (released on
 top of 2.1.0 Checkpoint 1 `0aae277`). `versionCode` 4, `versionName` 3.0.0; `minSdk` lowered to 24;
 `compileSdk`/`targetSdk` 36 (AGP 8.7.3, Gradle 8.9, Kotlin 2.0.21). **All physical
 adapter/ECU/vehicle paths remain NOT VERIFIED.** Tagged `v3.0.0`, signed with the existing release
-keystore and published as a GitHub Release with the signed APK.
+keystore and published as a GitHub Release with the signed APK. Note: the `v3.0.0` tag source tree
+is missing `BackupBase64.kt` due to the old `.gitignore`; use `v3.0.1` for clean builds from
+source.
 
 ### Verified bug fixes
 - **Vehicle management no longer speed-locked**: offline/unknown/stale speed does not block
@@ -25,10 +71,11 @@ keystore and published as a GitHub Release with the signed APK.
   strict `BackupBase64` in encrypted backups.
 
 ### Royal Obsidian UI
-- Native Views/Canvas redesign: near-black obsidian surfaces (`#07080B` / `#101218`), warm ivory
-  text (`#F1ECE1`), champagne-gold default accent (`#D8B26A`) and sapphire alternative (`#5AA9FF`),
-  available across NIGHT, DAY (`#EEF2F6`) and STEALTH (~35% emphasis, automatic alert wake).
-  `AccentChoice` persisted in settings and backup/restore; MODE dialog switches accent live.
+- Native Views/Canvas redesign: NIGHT canvas `#070B14`, cards `#0F172A`, borders `#1E293B`, top
+  highlight `#14FFFFFF`, with Royal Champagne Gold default accent `#D4AF37` and Electric Sapphire
+  alternative `#38BDF8`; DAY canvas `#F1F5F9` / white cards / `#CBD5E1` borders / `#0F172A` text;
+  STEALTH fixed `#030508` with muted Deep Sapphire `#1E3A8A` and zero bright white (automatic alert
+  wake). `AccentChoice` persisted in settings and backup/restore; MODE dialog switches accent live.
 - Updated styles/colors/splash/platform-widget defaults; collision-free adaptive layouts and phone
   bottom navigation; accessibility content descriptions and preserved status/text contrast.
 
@@ -60,7 +107,7 @@ keystore and published as a GitHub Release with the signed APK.
 - **Fuel identity**: `FuelKind` separates petrol from diesel/CNG/LPG/hybrid/electric/other; non-
   petrol never inherits petrol AFR/density and returns `UNAVAILABLE`, `Confidence.NONE`,
   `FuelMethod.NONE` with an explicit reason. Petrol keeps priority `015E` → `0110` → MAP/IAT/RPM
-  speed-density → `UNAVAILABLE`, E0 14.70 / E10 14.13 / E20 13.56, provenance/method/confidence.
+  speed-density → `UNAVAILABLE`, E0 14.7 / E10 14.1 / E20 13.6, provenance/method/confidence.
 - **60-second sparklines** in ENGINE: pure-Kotlin `SparklineBuffer` (timestamp order, 60 s window,
   240-sample cap, 60 s pruning, duplicate-timestamp replacement, rejects non-finite/out-of-order)
   and Canvas `SparklineView`. Fed only fresh numeric measurements; cleared/hidden on disconnect;

@@ -9,4 +9,7 @@
     <string name="close">Close</string>
     <string name="vehicle_switch">Switch</string>
     <string name="vehicle_garage">Garage</string>
+    <string name="demo_badge">DEMO</string>
+    <string name="alert_dismiss">Dismiss</string>
+    <string name="alert_dismiss_desc">Dismiss alert banner</string>
 </resources>

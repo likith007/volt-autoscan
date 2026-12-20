@@ -212,10 +212,7 @@ object DtcCatalog {
         DtcUrgency.UNKNOWN -> "The ECU reports: $description. Follow manufacturer service information."
     }
 
-    fun normalize(rawCode: String): String {
-        val cleaned = rawCode.trim().uppercase()
-        return if (cleaned.matches(Regex("[PCBU][0-9A-F]{4}"))) cleaned else cleaned
-    }
+    fun normalize(rawCode: String): String = rawCode.trim().uppercase()
 
     fun isCritical(code: String): Boolean = entries[normalize(code)]?.severity == "CRITICAL"
 

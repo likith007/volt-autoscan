@@ -1,14 +1,15 @@
 # Branding — VOLT AutoScan
 
-## 3.0.0 “Royal Obsidian” runtime palette
+## 3.0.1 “Royal Obsidian” runtime palette (introduced in 3.0.0)
 
-The splash/launcher identity and original vector artwork are unchanged. The 3.0.0 in-app runtime
-palette is **Royal Obsidian**: near-black obsidian surfaces (`#07080B` background, `#101218`
-surface, `#181B24` surface-alt), warm ivory text (`#F1ECE1`), semantic status colours and a
-**champagne-gold** default accent (`#D8B26A`) with a **sapphire** alternative (`#5AA9FF`), across
-NIGHT, DAY and STEALTH modes. `AccentChoice` is user-selectable in the MODE/settings dialog and
-included in backup/restore. Splash artwork and platform styles were left compatible with the new
-palette. The 3.0.0 UI has not yet been visually validated on a device.
+The splash/launcher identity and original vector artwork are unchanged. The 3.0.x in-app runtime
+palette is **Royal Obsidian**: NIGHT uses canvas `#070B14`, cards `#0F172A`, borders `#1E293B`,
+top highlight `#14FFFFFF`, and a **Royal Champagne Gold** `#D4AF37` default accent with an
+**Electric Sapphire** `#38BDF8` alternative. DAY uses canvas `#F1F5F9`, white cards, `#CBD5E1`
+borders and `#0F172A` text. STEALTH uses fixed `#030508` with muted Deep Sapphire `#1E3A8A` and
+zero bright white (alert wake to night contrast). `AccentChoice` is user-selectable in the
+MODE/settings dialog and included in backup/restore. Splash artwork and platform styles were left
+compatible with the new palette. The 3.0.x UI has not yet been visually validated on device.
 
 ## Concept
 
@@ -42,7 +43,8 @@ Manifest references use `@mipmap/ic_launcher` and `@mipmap/ic_launcher_round`; t
 
 ## Preview images
 
-Committed under `docs/branding/`:
+Committed under `docs/branding/` (and the README logo at `docs/assets/volt_autoscan_logo.svg` /
+`docs/assets/volt_autoscan_logo.png`):
 
 - `ic_launcher_512.png` — 512×512 primary standalone icon.
 - `ic_launcher_round_512.png` — 512×512 circular preview.

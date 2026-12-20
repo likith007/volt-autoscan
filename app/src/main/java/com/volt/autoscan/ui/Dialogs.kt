@@ -1249,7 +1249,7 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     fun showAbout(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val p = palette
-        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("3.0.0")
+        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("3.0.1")
         val profile = com.volt.autoscan.VehicleProfiles.default
         val active = graph.settingsStore.settings.value
         host.show(

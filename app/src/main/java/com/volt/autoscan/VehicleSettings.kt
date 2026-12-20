@@ -20,9 +20,12 @@ fun VehicleEntity.applyToSettings(base: AppSettings): AppSettings = base.copy(
     voltageLowV = voltageLowV,
     voltageHighV = voltageHighV,
     rpmHigh = rpmHigh,
-    brand = brand.ifBlank { "Hyundai" },
-    model = model.ifBlank { "i20 (PB)" },
-    modelYear = if (modelYear in 1900..2100) modelYear else 2011,
+    // Keep the stored catalogue identity exact. A blank brand/model/year is a valid manual or
+    // pre-catalogue vehicle and must never be rewritten to the legacy sample i20 identity during
+    // a Room -> settings sync (the editor remains the only place identity is entered/changed).
+    brand = brand.trim(),
+    model = model.trim(),
+    modelYear = if (modelYear in 1900..2100) modelYear else 0,
     catalogueVehicleId = catalogueVehicleId,
     catalogueSource = catalogueSource,
     catalogueProvenance = catalogueProvenance,

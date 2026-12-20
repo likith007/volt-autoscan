@@ -1,8 +1,8 @@
 # Signing the release APK
 
-Release 2.0.0 and 3.0.0 APKs were signed with the user-confirmed existing external keystore
+Release 2.0.0, 3.0.0 and 3.0.1 APKs were signed with the user-confirmed existing external keystore
 (`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, certificate `CN=VOLT Launcher`, cert SHA-256
-`65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). For 3.0.0 the existing local
+`65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). For 3.0.0/3.0.1 the existing local
 keystore is wired through the gitignored root `keystore.properties` (or environment variables);
 the keystore and passwords are not in this repository. No keystore was generated or guessed. The
 debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is signed with the standard Android debug

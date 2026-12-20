@@ -12,10 +12,11 @@
 
 JVM unit tests run on the host JDK (target bytecode 17). JUnit 4 XML reports are written to `<module>/build/test-results/testDebugUnitTest/TEST-*.xml` for Android modules (`:app`, `:core-obd`, `:core-data`) and `core-fuel/build/test-results/test/TEST-*.xml` for the pure-Kotlin `:core-fuel` module. The root `testDebugUnitTest` alias in `build.gradle.kts` depends on `:core-fuel:test`, so `./gradlew testDebugUnitTest` runs every module's unit tests.
 
-**Latest verified result (3.0.0 Royal Obsidian, 2026-12-20): 291 tests, 0 failures, 0 errors, 0 skipped.**
+**Latest verified result (3.0.1 Royal Obsidian, 2026-12-20): 292 tests, 0 failures, 0 errors, 0 skipped.**
 
-Lint result for the same run: **0 errors**, 32 warnings (`:app` 23, `:core-obd` 3, `:core-data` 3;
-dependency/KAPT suggestions and minor layout/API advisories). Dependency/tooling upgrades were
+Lint result for the same run: **0 errors**, 9 warnings (`:app` 3, `:core-obd` 3, `:core-data` 3:
+inlined API 29 FGS constant, ChromeOS x86_64 ABI note and nested weights in `:app`;
+dependency/KAPT suggestions in core modules). Dependency/tooling upgrades were
 intentionally not applied.
 
 Counts per module (from the final XML reports):
@@ -23,7 +24,7 @@ Counts per module (from the final XML reports):
 - `:core-obd` — **119**
 - `:core-fuel` — **78**
 - `:core-data` — **42**
-- `:app` — **52**
+- `:app` — **53**
 
 Use `--rerun-tasks` (or delete build directories) when verifying launcher resources; incremental resource merging may miss changes in this Termux environment.
 
@@ -69,7 +70,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `RoomMigrationTest` | 4 | Executes the exact production `V1_TO_V2`, `V2_TO_V3` and `V3_TO_V4` statements against committed schema fixtures with a real SQLite engine; verifies vehicle/app-state seeding, row preservation and `vehicleId` scoping, active-trip re-keying, indexes, v2 schema tables, catalogue columns, `custom_pids` table and `tripStatus`. |
 | `BackupTextReaderTest` | 5 | 20,000,000-char import accepted, 20,000,001 rejected with the “limit 20 MB” message, smaller limits enforced and clean reads. |
 
-### `:app` — 52 tests
+### `:app` — 53 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
@@ -81,7 +82,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `AdapterTargetSettingsTest` | 8 | Default settings have no launch target; round-trips/validation for Bluetooth Classic, BLE (profile fallback to auto), Wi-Fi (rejects invalid persisted endpoints/hosts/ports/timeouts) and USB (invalid descriptors/baud); preserving unrelated fields across targets; target and pairing data excluded from backup maps. |
 | `SettingsStoreTest` | 5 | Defaults and one-time legacy migration flag; active-vehicle sync preserving globals/adapter target; v2 global-only backup map; v1 full backup map; invalid map entries; snapshot rollback. |
 | `BackupSettingsTest` | 4 | Backup map whitelisting/round trip and vehicle-field scoping semantics. |
-| `VehicleSettingsTest` | 3 | `VehicleEntity` ↔ `AppSettings` conversion, per-vehicle fuel assumptions and sanitised values. |
+| `VehicleSettingsTest` | 4 | `VehicleEntity` ↔ `AppSettings` conversion, per-vehicle fuel assumptions, sanitised values, and manual/blank catalogue identity preservation without legacy i20 fallback. |
 | `VehicleCatalogueTest` | 3 | Offline catalogue asset parsing, brand/model cascade lookup, manual fallback, no silent cross-spec fallback and provenance checks. |
 | `InspectionAndSparklineTest` | 4 | 60 s `SparklineBuffer` ordering/window/pruning/dedupe/cap/non-finite rejection; used-car inspection evidence labels and non-verification of physical items. |
 
@@ -94,14 +95,14 @@ On a real **K2501** head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi, roo
 - QUICK drawer, About dialog (new logo/branding + vehicle profile facts/assumptions) and encrypted-backup dialog including validation error were exercised; no crash/FATAL EXCEPTION in logcat.
 - K2501 standard Bluetooth stack was confirmed broken at the ROM level (details/evidence in `DEVICE_VALIDATION.md`) — not an app test failure.
 
-**3.0.0 Royal Obsidian UI, adaptive portrait/landscape layouts, new diagnostics dialogs and
+**3.0.1 Royal Obsidian UI, adaptive portrait/landscape layouts, new diagnostics dialogs and
 custom-PID flows have not been visually validated on a device.** The garage, per-vehicle settings,
 Room migrations on a real install with data, and v1/v2 backup restore with additive v3 fields also
 require on-device validation.
 
 ## What is not covered by automated tests or this validation
 
-- **All physical hardware validation (Checkpoint A and 3.0.0): NOT VERIFIED.** No physical Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG adapter has been exercised against an ECU/vehicle. Fake transports/fixtures cannot prove real adapter timing, firmware quirks or ECU compatibility; see [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md).
+- **All physical hardware validation (Checkpoint A and 3.0.x): NOT VERIFIED.** No physical Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG adapter has been exercised against an ECU/vehicle. Fake transports/fixtures cannot prove real adapter timing, firmware quirks or ECU compatibility; see [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md).
 - Physical ELM327 Bluetooth Classic connection, adapter quirks (timing, clone firmware quirks, header formats, voltage sag, multi-ECU responses) and vehicle ECU communication — **not tested**; blocked on the tested K2501 by its ROM Bluetooth stack, and not yet tested on another phone/vehicle.
 - BLE hardware/GATT framework behaviour (`BluetoothGatt`, `BluetoothLeScanner`, permissions, MTU/notification quirks across Android vendors), Wi-Fi no-internet network binding on real OEMs, and Android USB host/OTG permission/claim/detach flows are **not covered by JVM tests** (the app module has no Robolectric/instrumented tests for these facades) and are **not hardware-verified**.
 - Real Wi-Fi adapter firmware behaviour, real USB serial clone revisions, OTG hubs/power, and Android 10 head-unit compatibility for BLE/Wi-Fi/USB remain untested.

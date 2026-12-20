@@ -2,16 +2,8 @@
     <!-- Royal Obsidian platform-widget fallback; the runtime palette overrides these immediately. -->
     <color name="night_bg">#070B14</color>
     <color name="night_surface">#0F172A</color>
-    <color name="night_border">#1E293B</color>
     <color name="night_text">#F8FAFC</color>
     <color name="night_text_secondary">#94A3B8</color>
     <color name="night_accent">#D4AF37</color>
     <color name="night_accent_soft">#2A2414</color>
-    <color name="night_sapphire">#38BDF8</color>
-    <color name="night_top_highlight">#14FFFFFF</color>
-    <color name="stealth_bg">#030508</color>
-    <color name="stealth_sapphire">#1E3A8A</color>
-    <color name="day_bg">#F1F5F9</color>
-    <color name="day_border">#CBD5E1</color>
-    <color name="day_text">#0F172A</color>
 </resources>

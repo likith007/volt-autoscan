@@ -1,6 +1,7 @@
 package com.volt.autoscan.ui
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -65,6 +66,9 @@ class HorizontalFuelEconomyView @JvmOverloads constructor(
     }
     private val barRect = RectF()
     private val glowRect = RectF()
+    private val fillRect = RectF()
+    private var barShader: LinearGradient? = null
+    private var barShaderKey: String? = null
     private val markerPath = Path()
 
     private var pulse: Float = 0.5f
@@ -136,6 +140,7 @@ class HorizontalFuelEconomyView @JvmOverloads constructor(
         animator = null
     }
 
+    @SuppressLint("DrawAllocation")
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -198,17 +203,25 @@ class HorizontalFuelEconomyView @JvmOverloads constructor(
         canvas.drawRoundRect(barRect, barRadius, barRadius, barTrackPaint)
 
         val max = maxKmPerL.toFloat()
-        val shader = LinearGradient(
-            barLeft, 0f, barRight, 0f,
-            intArrayOf(
-                p.critical,
-                p.warning,
-                if (p.isLight) 0xFF0369A1.toInt() else 0xFF38BDF8.toInt(),
-                p.ok,
-            ),
-            floatArrayOf(0f, 0.28f, 0.58f, 0.85f),
-            Shader.TileMode.CLAMP,
-        )
+        val shaderKey = "${w.toInt()}|${p.name}|${p.isLight}"
+        val shader = if (shaderKey == barShaderKey && barShader != null) {
+            barShader!!
+        } else {
+            LinearGradient(
+                barLeft, 0f, barRight, 0f,
+                intArrayOf(
+                    p.critical,
+                    p.warning,
+                    if (p.isLight) 0xFF0369A1.toInt() else 0xFF38BDF8.toInt(),
+                    p.ok,
+                ),
+                floatArrayOf(0f, 0.28f, 0.58f, 0.85f),
+                Shader.TileMode.CLAMP,
+            ).also {
+                barShader = it
+                barShaderKey = shaderKey
+            }
+        }
         val fraction = state.kmPerL?.takeIf { it.isFinite() && !offline }?.let { (it / maxKmPerL).coerceIn(0.0, 1.0).toFloat() } ?: 0f
         if (fraction > 0.001f) {
             val fillRight = barLeft + (barRight - barLeft) * fraction
@@ -220,7 +233,8 @@ class HorizontalFuelEconomyView @JvmOverloads constructor(
             glowPaint.alpha = (55 + (70 * (1f - pulse).coerceIn(0f, 1f))).toInt()
             canvas.drawRoundRect(glowRect, barRadius + 3f * density, barRadius + 3f * density, glowPaint)
             barFillPaint.shader = shader
-            canvas.drawRoundRect(RectF(barLeft, barTop, maxOf(fillRight, barLeft + barHeight), barBottom), barRadius, barRadius, barFillPaint)
+            fillRect.set(barLeft, barTop, maxOf(fillRight, barLeft + barHeight), barBottom)
+            canvas.drawRoundRect(fillRect, barRadius, barRadius, barFillPaint)
             // Active leading dot.
             markerPaint.color = Color.WHITE
             markerPaint.alpha = 210

@@ -14,8 +14,8 @@ android {
         applicationId = "com.volt.autoscan"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "3.0.0"
+        versionCode = 5
+        versionName = "3.0.1"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

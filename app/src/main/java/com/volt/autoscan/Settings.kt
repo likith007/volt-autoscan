@@ -38,7 +38,7 @@ data class AppSettings(
     val fuelBlend: FuelBlend = VehicleProfiles.default.defaultFuelBlend,
     /** Catalogue-level fuel identity, independent of the petrol blend used by 2.0 calculations. */
     val fuelKind: VehicleFuelKind = VehicleFuelKind.PETROL,
-    /** 2.1 simplified catalogue identity. Empty values fall back to the legacy i20 identity. */
+    /** 2.1 simplified catalogue identity. Stored per vehicle; blank brand/model/year is valid for manual entries. */
     val brand: String = "Hyundai",
     val model: String = "i20 (PB)",
     val modelYear: Int = 2011,

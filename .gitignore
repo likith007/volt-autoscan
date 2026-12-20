@@ -28,8 +28,8 @@ keystore.properties
 signing.properties
 release.properties
 
-# Local backups and scratch material
-backup/
+# Local backups and scratch material (root only — never ignore source packages named backup/)
+/backup/
 *.bak
 *.orig
 *.rej

@@ -1,4 +1,64 @@
-# Release 3.0.0 — VOLT AutoScan “Royal Obsidian”
+# Release 3.0.1 — VOLT AutoScan “Royal Obsidian”
+
+Released: 2026-12-20
+`versionCode`: **5** · `versionName`: **3.0.1** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17
+Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **`v3.0.1`**
+GitHub Release: `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.1`
+
+**Status:** built, tested, linted, **release-key signed** with the same existing keystore as
+2.0.0/3.0.0, tagged `v3.0.1` and published to GitHub Releases. Signed APK copy:
+`~/storage/downloads/VOLT-AutoScan-v3.0.1-release.apk` (also in `/storage/emulated/0/Apk/Volt/`).
+**Physical adapter/ECU/vehicle validation remains NOT VERIFIED; final on-device 3.0.1 UI
+validation is pending user testing.**
+
+## What is in this release
+
+- Clean follow-up to 3.0.0: `.gitignore` fixed (`/backup/` root only) so
+  `core-data/.../data/backup/BackupBase64.kt` is tracked and clean builds work from the tag
+  (the published `v3.0.0` tag was missing that file).
+- Manual/pre-catalogue vehicle identity preserved during Room → settings sync (no legacy i20
+  brand/model/year fallback in `applyToSettings`).
+- Removed dead UI files (`FuelGaugeView.kt`, `MetricCardView.kt`, `view_metric_card.xml`) and
+  redundant `DtcCatalog.normalize` branch; lint warnings reduced from 32 to 9 (app 23 → 3).
+- All 3.0.0 Royal Obsidian features remain: native Views/Canvas redesign, `#070B14`/`#0F172A`/
+  `#1E293B`/`#D4AF37`/`#38BDF8` palette, DEMO mode, evidence-gated health, crash-safe
+  `INTERRUPTED` trips, `.volt` backup/restore, Adapter & PID Health with sanitised log, tiered
+  polling + `ATAT1`, fuel trim-corrected MAP, API 24–37 compatibility work, offline catalogue and
+  four-field garage editor. Includes 2.1.0 Checkpoint 1 (`0aae277`).
+
+Full itemised list: [../CHANGELOG.md](../CHANGELOG.md) · Product doc: [../DOCUMENT.md](../DOCUMENT.md).
+
+## Build verification (this environment, 2026-12-20)
+
+- `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
+  --offline --rerun-tasks --console=plain` — **BUILD SUCCESSFUL**.
+- `./gradlew testDebugUnitTest --console=plain --offline` — **BUILD SUCCESSFUL**: **292 tests,
+  0 failures, 0 errors, 0 skipped** (`:app` 53, `:core-obd` 119, `:core-fuel` 78, `:core-data` 42).
+- Lint — **0 errors**, **9 warnings** across modules (`:app` 3, `:core-obd` 3, `:core-data` 3);
+  `:app:lintDebug` ran in the clean build and `:core-obd:lintDebug :core-data:lintDebug` passed
+  separately.
+
+| Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
+| --- | --- | ---: | --- | --- |
+| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `3.0.1` | 6,016,170 | `b3eb5ee51316a75142fa04f08dc47cc33d3814eff355b86749ab6cb8036802bb` | Release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
+| `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `3.0.1-debug` | 7,610,702 | `d92e89401d26e6121c21cf2449c10bd8e4d5d4b2197fc6cb2ea571eb9b8c670a` | Android debug key, APK Signature Scheme v2 verified (`CN=Android Debug`, cert SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567`) |
+
+- APK metadata: `versionCode 5`, `minSdk 24`, `compileSdk`/`targetSdk` 36, no native `.so`
+  libraries (ABI-independent; `armeabi-v7a` + `arm64-v8a` configured in `abiFilters`).
+- Signed with the existing external keystore via gitignored `keystore.properties`; see
+  [SIGNING.md](SIGNING.md).
+
+## Distribution
+
+- GitHub Release **v3.0.1** with `VOLT-AutoScan-v3.0.1-release.apk`,
+  `VOLT-AutoScan-v3.0.1-debug.apk` and `SHA256SUMS-3.0.1.txt`.
+- Local copies: `~/storage/downloads/VOLT-AutoScan-v3.0.1-release.apk` / `-debug.apk` and
+  `/storage/emulated/0/Apk/Volt/VOLT-AutoScan-v3.0.1-release.apk` / `-debug.apk`.
+- Physical adapter/ECU/vehicle communication remains **NOT VERIFIED**.
+
+---
+
+# Release 3.0.0 — VOLT AutoScan “Royal Obsidian” (historical)
 
 Released: 2026-12-20
 `versionCode`: **4** · `versionName`: **3.0.0** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17
@@ -7,8 +67,10 @@ GitHub Release: `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.0`
 
 **Status:** built, tested, linted, **release-key signed** with the same existing keystore as 2.0.0,
 tagged `v3.0.0` and published to GitHub Releases. Signed APK copy:
-`~/storage/downloads/VOLT-AutoScan-v3.0.0-release.apk`. **Physical adapter/ECU/vehicle validation
-remains NOT VERIFIED; final on-device 3.0.0 UI validation is pending user testing.**
+`~/storage/downloads/VOLT-AutoScan-v3.0.0-release.apk`. **Tag source caveat:** the `v3.0.0` tag is
+missing `core-data/.../backup/BackupBase64.kt` (old `.gitignore`), so a clean build from that tag
+fails; use **v3.0.1** for reproducible source builds. **Physical adapter/ECU/vehicle validation
+remains NOT VERIFIED; final on-device 3.0.x UI validation is pending user testing.**
 
 ## What is in this release
 

@@ -4,7 +4,8 @@
     android:id="@+id/dashboard_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    tools:context=".ui.DashboardFragment">
+    tools:context=".ui.DashboardFragment"
+    tools:ignore="SmallSp,UselessParent">
 
     <LinearLayout
         android:id="@+id/dashboard_column"
@@ -69,7 +70,7 @@
                             android:paddingTop="1dp"
                             android:paddingEnd="6dp"
                             android:paddingBottom="1dp"
-                            android:text="DEMO"
+                            android:text="@string/demo_badge"
                             android:textSize="9sp"
                             android:textStyle="bold"
                             android:visibility="gone" />
@@ -209,11 +210,11 @@
                 android:id="@+id/alert_dismiss"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="Dismiss alert banner"
+                android:contentDescription="@string/alert_dismiss_desc"
                 android:gravity="center"
                 android:minWidth="48dp"
                 android:minHeight="48dp"
-                android:text="Dismiss"
+                android:text="@string/alert_dismiss"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>

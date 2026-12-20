@@ -1,7 +1,8 @@
 # Physical device validation checklist
 
-**Status: PARTIAL.** The only real-device UI validation was the 1.0.1 baseline; **2.0.0 (garage,
-per-vehicle settings, migration and backup schema v2) is not yet validated on a device**.
+**Status: PARTIAL.** The only real-device UI validation was the 1.0.1 baseline; **2.0.0–3.0.1
+(garage, per-vehicle settings, migrations, backup schema v2/v3+ fields, Royal Obsidian UI) are not
+yet validated on a device**.
 
 - **K2501 UI:** validated on a real K2501 head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi) with the 1.0.1 debug APK — splash, dashboard/rail, full-screen edge-to-edge behaviour, QUICK drawer, About/vehicle-profile dialog, encrypted-backup dialog and inline validation error were exercised; no crash occurred.
 - **K2501 Bluetooth Classic + ELM327:** **BLOCKED by the head-unit ROM** (standard Android Bluetooth stack is stripped/stuck; see diagnosis below).
@@ -120,7 +121,7 @@ The user reported that a Bluetooth 2.1 ELM327 scanner does not appear in Android
 - [ ] HISTORY tabs render long lists smoothly (RecyclerView) on K2501; badges/actions readable in NIGHT, DAY, STEALTH.
 - [ ] Data tab: export CSV and PDF; share sheet opens; exported files contain expected trips/refuels/scans/health/maintenance and open correctly in spreadsheet/PDF viewer.
 - [x] Encrypted-backup dialog opens, inline password validation error displays, dialog doesn't crash on K2501. (Full save/restore cycle still to test on a working device.)
-- [ ] Backup plain JSON: CreateDocument writes `.json`; reopen/import on same and another device shows accurate merge preview; merge preserves existing rows and applies settings; duplicate re-import skips duplicates; invalid/large file shows error and changes nothing.
+- [ ] Backup plain JSON: CreateDocument writes `.volt`; reopen/import on same and another device shows accurate merge preview; merge preserves existing rows and applies settings; duplicate re-import skips duplicates; invalid/large file shows error and changes nothing.
 - [ ] Backup password-encrypted: create file, verify it is unreadable JSON envelope, restore with correct password, reject wrong password/tampered file without changing local data, restore plaintext legacy file still works.
 - [ ] Update check with network: displays installed vs latest release; if no GitHub Release exists shows 404 message; draft/prerelease handled; buttons open only trusted `https://github.com/likith007/volt-autoscan...` URLs in browser; no APK auto-download.
 

@@ -1,4 +1,4 @@
-# VOLT AutoScan — Product Documentation (v3.0.0 “Royal Obsidian”)
+# VOLT AutoScan — Product Documentation (v3.0.1 “Royal Obsidian”)
 
 <p align="center">
   <img src="docs/assets/volt_autoscan_logo.svg" alt="VOLT AutoScan" width="560">
@@ -182,10 +182,11 @@ cd volt-autoscan
   `android.suppressUnsupportedCompileSdk=36` because AGP 8.7.3 officially advertises compileSdk 35.
 - Modules: `:app` (Views UI), `:core-obd` (protocol/transports/diagnostics), `:core-fuel` (fuel,
   trips, health), `:core-data` (Room, backup, reports).
-- Debug build: `applicationId com.volt.autoscan.debug`, `versionName 3.0.0-debug`. Release signing
+- Debug build: `applicationId com.volt.autoscan.debug`, `versionName 3.0.1-debug`. Release signing
   uses the existing local keystore via the gitignored `keystore.properties` or environment
-  variables; keystore and passwords are never committed. Release `v3.0.0` is published on GitHub
-  Releases with the signed APK (`~/storage/downloads/VOLT-AutoScan-v3.0.0-release.apk`).
+  variables; keystore and passwords are never committed. Release `v3.0.1` is published on GitHub
+  Releases with the signed APK (`~/storage/downloads/VOLT-AutoScan-v3.0.1-release.apk`); `v3.0.0`
+  remains published as a historical release whose tag is missing `BackupBase64.kt`.
 - Verification status and known limitations are recorded in `PROJECT_STATUS.md`, `CHANGELOG.md` and
   `docs/TESTING.md`. Hardware adapter/ECU/vehicle validation has not been performed; all real-hardware
   paths are **NOT VERIFIED**.
