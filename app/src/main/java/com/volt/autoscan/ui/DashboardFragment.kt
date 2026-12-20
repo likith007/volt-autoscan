@@ -1,31 +1,49 @@
 package com.volt.autoscan.ui
 
+import android.animation.ValueAnimator
+import android.graphics.Typeface
 import android.os.Bundle
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.volt.autoscan.AppSettings
+import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.MainActivity
 import com.volt.autoscan.VehicleFuelKind
 import com.volt.autoscan.VoltApp
 import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.databinding.FragmentDashboardBinding
-import com.volt.autoscan.fuel.HealthAssessment
+import com.volt.autoscan.fuel.CompletedTrip
+import com.volt.autoscan.fuel.FuelCalculator
+import com.volt.autoscan.fuel.TripState
+import com.volt.autoscan.fuel.TripStatus
+import com.volt.autoscan.obd.Measurement
 import com.volt.autoscan.obd.SessionState
 import com.volt.autoscan.telemetry.ActiveAlert
 import com.volt.autoscan.telemetry.AlertLevel
+import com.volt.autoscan.telemetry.DemoTelemetry
 import com.volt.autoscan.telemetry.DisplayFormat
 import com.volt.autoscan.telemetry.FuelUiState
 import com.volt.autoscan.telemetry.TelemetryMapper
 import com.volt.autoscan.theme.VoltPalette
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** DRIVE dashboard: 72dp top strip, Canvas fuel gauge hero and 92dp bottom metric strip. */
+/**
+ * DRIVE dashboard for v3.0 “Royal Obsidian”: Horizontal fuel-economy cluster, a 2×2 portrait /
+ * 4-across landscape strip of micro-meter cards (RPM, Coolant, Voltage, Engine Load) with a
+ * Minimal Numbers fallback, a clearly badged isolated DEMO mode, pulsing critical alerts with a
+ * dismissible banner and a post-drive Trip Summary shown only after the trip is persisted to Room.
+ */
 class DashboardFragment : Fragment() {
     private var _binding: FragmentDashboardBinding? = null
     private val binding get() = _binding!!
@@ -35,12 +53,25 @@ class DashboardFragment : Fragment() {
     private var palette: VoltPalette = VoltPalette.Night
     private var fuelUi: FuelUiState = FuelUiState()
     private var settings: AppSettings = AppSettings()
-    private var health: HealthAssessment? = null
     private var sessionState: SessionState = SessionState.Disconnected
     private var alerts: List<ActiveAlert> = emptyList()
-    private var measurements: Map<Int, com.volt.autoscan.obd.Measurement> = emptyMap()
+    private var measurements: Map<Int, Measurement> = emptyMap()
     private var vehicles: List<VehicleEntity> = emptyList()
     private var activeVehicleId: Long = 0L
+    private var activeTrip: TripState? = null
+
+    private var gaugeRpm: MiniTelemetryGaugeView? = null
+    private var gaugeCoolant: MiniTelemetryGaugeView? = null
+    private var gaugeVoltage: MiniTelemetryGaugeView? = null
+    private var gaugeLoad: MiniTelemetryGaugeView? = null
+    private var gaugesKey: String? = null
+
+    private var dismissedAlertKey: String? = null
+    private var pillAnimator: ValueAnimator? = null
+    private var bannerAnimator: ValueAnimator? = null
+    private var summaryClearJob: Job? = null
+    private var summaryCard: LinearLayout? = null
+    private var summaryTrip: CompletedTrip? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentDashboardBinding.inflate(inflater, container, false)
@@ -51,15 +82,9 @@ class DashboardFragment : Fragment() {
         binding.connectionPill.setOnClickListener { (activity as? MainActivity)?.showConnectionDialog() }
         binding.alertBanner.setOnClickListener { (activity as? MainActivity)?.openNotifications() }
         binding.alertPill.setOnClickListener { (activity as? MainActivity)?.openNotifications() }
-        binding.cardHealth.setOnClickListener { (activity as? MainActivity)?.openVehicleHealth() }
-        binding.cardRpm.setOnClickListener {
-            (activity as? MainActivity)?.selectTab(MainActivity.Tab.ENGINE)
-        }
-        binding.cardCoolant.setOnClickListener {
-            (activity as? MainActivity)?.selectTab(MainActivity.Tab.ENGINE)
-        }
-        binding.cardVoltage.setOnClickListener {
-            (activity as? MainActivity)?.selectTab(MainActivity.Tab.ENGINE)
+        binding.alertDismiss.setOnClickListener {
+            dismissedAlertKey = alerts.firstOrNull()?.key
+            render()
         }
         binding.vehicleSwitchButton.setOnClickListener { showVehicleSwitcher() }
         binding.vehicleManageButton.setOnClickListener { (activity as? MainActivity)?.openGarage() }
@@ -71,18 +96,23 @@ class DashboardFragment : Fragment() {
                     graph.coordinator.fuelUi.value.driveLock.reason,
             )
         }
+        // Tabular numerals on live numeric text.
+        for (tv in listOf(binding.speedText, binding.vehicleSub)) {
+            tv.fontFeatureSettings = "tnum"
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { graph.themeController.palette.collect { p -> palette = p; render() } }
                 launch { graph.coordinator.fuelUi.collect { s -> fuelUi = s; render() } }
                 launch { graph.settingsStore.settings.collect { s -> settings = s; render() } }
-                launch { graph.coordinator.health.collect { h -> health = h; render() } }
                 launch { graph.coordinator.alerts.collect { a -> alerts = a; render() } }
                 launch { graph.sessionManager.state.collect { s -> sessionState = s; render() } }
                 launch { graph.sessionManager.measurements.collect { m -> measurements = m; render() } }
                 launch { graph.repository.vehicles.collect { v -> vehicles = v; render() } }
                 launch { graph.repository.activeVehicleId.collect { id -> activeVehicleId = id; render() } }
+                launch { graph.coordinator.activeTrip.collect { t -> activeTrip = t; render() } }
+                launch { graph.coordinator.tripSummary.collect { t -> onTripSummary(t) } }
             }
         }
     }
@@ -123,22 +153,77 @@ class DashboardFragment : Fragment() {
         }
     }
 
+    private fun ensureGauges() {
+        val ctx = requireContext()
+        val p = palette
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val key = "${if (landscape) "land" else "port"}|${p.name}"
+        if (gaugesKey == key && gaugeRpm != null) return
+        gaugesKey = key
+        binding.gaugesContainer.removeAllViews()
+        fun makeGauge(): MiniTelemetryGaugeView = MiniTelemetryGaugeView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = ctx.dpInt(3)
+                marginEnd = ctx.dpInt(3)
+                topMargin = ctx.dpInt(3)
+                bottomMargin = ctx.dpInt(3)
+            }
+            minimumHeight = ctx.dpInt(if (landscape) 112 else 104)
+        }
+        gaugeRpm = makeGauge()
+        gaugeCoolant = makeGauge()
+        gaugeVoltage = makeGauge()
+        gaugeLoad = makeGauge()
+        val list = listOf(gaugeRpm!!, gaugeCoolant!!, gaugeVoltage!!, gaugeLoad!!)
+        if (landscape) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            for (g in list) row.addView(g)
+            binding.gaugesContainer.addView(row)
+        } else {
+            for (chunk in list.chunked(2)) {
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                for (g in chunk) row.addView(g)
+                binding.gaugesContainer.addView(row)
+            }
+        }
+    }
+
     private fun render() {
         if (_binding == null) return
         val p = palette
         val ctx = requireContext()
         binding.dashboardRoot.setBackgroundColor(p.background)
+        val demo = settings.demoMode
+        // Demo mode never uses the stored vehicle profile for display or calculations.
+        val eff = if (demo) AppSettings() else settings
+        val live = demo || sessionState is SessionState.Monitoring
 
         // Top strip.
-        binding.vehicleName.text = settings.vehicleName
         binding.vehicleName.setTextColor(p.textPrimary)
         binding.vehicleSub.setTextColor(p.textSecondary)
-        val kind = settings.fuelKind
-        val fuelLabel = if (kind == VehicleFuelKind.PETROL) settings.fuelBlend.label else kind.label
-        binding.vehicleSub.text = String.format(
-            Locale.US, "%.0f cc · %d cyl · %s · %s",
-            settings.displacementCc, settings.cylinders, fuelLabel, p.name,
-        )
+        binding.demoBadge.visibility = if (demo) View.VISIBLE else View.GONE
+        binding.demoBadge.setTextColor(p.accent)
+        binding.demoBadge.background = Ui.rounded(p.accentSoft, ctx.dp(999f), p.accent, ctx.dpInt(1))
+        if (demo) {
+            binding.vehicleName.text = "DEMO MODE"
+            binding.vehicleSub.text = "Simulated telemetry · no vehicle data · nothing saved"
+            binding.vehicleSwitchButton.visibility = View.GONE
+        } else {
+            binding.vehicleSwitchButton.visibility = View.VISIBLE
+            binding.vehicleName.text = eff.vehicleName
+            val kind = eff.fuelKind
+            val fuelLabel = if (kind == VehicleFuelKind.PETROL) eff.fuelBlend.label else kind.label
+            binding.vehicleSub.text = String.format(
+                Locale.US, "%.0f cc · %d cyl · %s · %s",
+                eff.displacementCc, eff.cylinders, fuelLabel, p.name,
+            )
+        }
         binding.vehicleSwitchButton.text = "Switch (${vehicles.size})"
         binding.vehicleSwitchButton.setTextColor(p.accent)
         binding.vehicleSwitchButton.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), p.outline, ctx.dpInt(1))
@@ -147,7 +232,13 @@ class DashboardFragment : Fragment() {
         binding.vehicleManageButton.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), p.outline, ctx.dpInt(1))
         binding.vehicleManageButton.contentDescription = "Manage vehicles: add, edit or delete vehicles."
 
-        val (connLabel, connColor) = when (val s = sessionState) {
+        val connecting = demo.not() && (sessionState is SessionState.Connecting ||
+            sessionState is SessionState.Initializing ||
+            sessionState is SessionState.Discovering ||
+            sessionState is SessionState.Reconnecting)
+        val (connLabel, connColor) = if (demo) {
+            "DEMO · SIMULATED" to p.accent
+        } else when (val s = sessionState) {
             SessionState.Disconnected -> "OFFLINE" to p.textSecondary
             is SessionState.Connecting -> "CONNECTING" to p.warning
             is SessionState.Initializing -> "INITIALISING" to p.warning
@@ -160,6 +251,7 @@ class DashboardFragment : Fragment() {
         binding.connectionPill.setTextColor(connColor)
         binding.connectionPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), connColor, ctx.dpInt(1))
         binding.connectionPill.contentDescription = "Connection: $connLabel. Tap to manage connection."
+        if (connecting) startPillPulse() else stopPillPulse()
 
         val speed = fuelUi.speedKph
         binding.speedText.text = if (speed != null) String.format(Locale.US, "%.0f km/h", speed) else "-- km/h"
@@ -171,118 +263,263 @@ class DashboardFragment : Fragment() {
         binding.lockPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), if (lock.locked) p.warning else p.ok, ctx.dpInt(1))
         binding.lockPill.contentDescription = "Trouble-code clearing safety: ${if (lock.locked) "requires a fresh parked reading" else "ready"}. Vehicle management is never speed-locked. Tap for details."
 
-        // Passive alert indicator.
-        if (alerts.isEmpty()) {
+        // Passive alerts: pulsing crimson + dismissible banner.
+        val worst = alerts.firstOrNull()
+        val critical = alerts.any { it.level == AlertLevel.CRITICAL }
+        val showBanner = worst != null && dismissedAlertKey != worst.key
+        if (worst == null) {
             binding.alertPill.visibility = View.GONE
-            binding.alertBanner.visibility = View.GONE
+            binding.alertRow.visibility = View.GONE
+            stopBannerPulse()
         } else {
-            val worst = alerts.first()
-            val critical = alerts.any { it.level == AlertLevel.CRITICAL }
             val color = if (critical) p.critical else p.warning
             binding.alertPill.visibility = View.VISIBLE
             binding.alertPill.text = if (critical) "CRITICAL" else "WARNING"
             binding.alertPill.setTextColor(color)
             binding.alertPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), color, ctx.dpInt(1))
-            binding.alertBanner.visibility = View.VISIBLE
+            binding.alertRow.visibility = if (showBanner) View.VISIBLE else View.GONE
             binding.alertBanner.setTextColor(color)
             binding.alertBanner.background = Ui.rounded(p.surfaceAlt, ctx.dp(10f), color, ctx.dpInt(1))
+            binding.alertDismiss.setTextColor(p.accent)
+            binding.alertDismiss.background = Ui.rounded(p.surfaceAlt, ctx.dp(10f), p.outline, ctx.dpInt(1))
+            binding.alertDismiss.layoutParams = (binding.alertDismiss.layoutParams as LinearLayout.LayoutParams).apply {
+                marginStart = ctx.dpInt(6)
+            }
             val extra = if (alerts.size > 1) "  (+${alerts.size - 1} more)" else ""
             binding.alertBanner.text = "${worst.title}: ${worst.message}$extra  ·  Tap for alert centre"
+            if (showBanner && critical) startBannerPulse() else stopBannerPulse()
         }
+        binding.alertPill.contentDescription = if (worst == null) "" else "${worst.level.label} alert. Tap for alert centre."
 
-        binding.alertPill.contentDescription = if (alerts.isEmpty()) "" else "${alerts.first().level.label} alert. Tap for alert centre."
+        // Fuel economy cluster.
+        val fuelLevel = fuelUi.fuelLevelPercent
+        val rangeKm = FuelCalculator.remainingRangeKm(
+            fuelLevelPercent = fuelLevel,
+            tankCapacityL = eff.tankCapacityL,
+            liveKmPerL = fuelUi.kmPerL,
+            tripDistanceKm = activeTrip?.distanceKm,
+            tripFuelUsedL = activeTrip?.fuelUsedL,
+            tripCost = activeTrip?.estimatedCost,
+            fuelPricePerLitre = eff.fuelPricePerLitre,
+        )
+        val avgKmPerL = activeTrip?.avgKmPerL()?.takeIf { it > 0.0 } ?: fuelUi.kmPerL
+        binding.fuelEconomy.render(
+            state = fuelUi,
+            palette = p,
+            maxKmPerL = 50.0,
+            rangeKm = rangeKm,
+            averageKmPerL = avgKmPerL,
+            offline = demo.not() && sessionState !is SessionState.Monitoring,
+            maxLph = eff.gaugeMaxLph.takeIf { it > 0.0 } ?: 30.0,
+        )
 
-        // Hero gauge.
-        binding.fuelGauge.render(fuelUi, p, settings.gaugeMaxLph)
-
-        // Bottom strip cards — only fresh, validated values are displayed.
+        // Micro-meter strip: RPM / Coolant / Voltage / Engine Load (HEALTH is no longer here).
+        ensureGauges()
         val now = System.currentTimeMillis()
-        val usable = TelemetryMapper.usable(measurements, now)
-        val live = sessionState is SessionState.Monitoring
-
-        binding.cardRpm.applyPalette(p)
+        val rawMeasurements = if (demo) DemoTelemetry.measurements(now) else measurements
+        val usable = TelemetryMapper.usable(rawMeasurements, now)
+        val minimal = eff.dashboardStyle == DashboardStyle.MINIMAL_NUMBERS
+        val offline = !live
         val rpm = usable.value(TelemetryMapper.PID_RPM)
-        val rpmValue = if (live && rpm != null) String.format(Locale.US, "%.0f", rpm) else "--"
-        binding.cardRpm.setData(
-            title = "RPM", value = rpmValue,
-            unit = "rpm",
-            subtitle = when {
-                !live -> "not connected"
-                rpm == null -> "waiting / stale"
-                else -> "engine speed"
-            },
-            valueColor = if (live && rpm != null) p.textPrimary else p.textSecondary,
-        )
-        binding.cardRpm.contentDescription = "Engine speed $rpmValue rpm. Tap for live engine sensors."
-
-        binding.cardCoolant.applyPalette(p)
         val coolant = usable.value(TelemetryMapper.PID_COOLANT)
-        val coolantColor = when {
-            !live || coolant == null -> p.textSecondary
-            coolant >= settings.coolantCriticalC -> p.critical
-            coolant >= settings.coolantWarnC -> p.warning
-            else -> p.textPrimary
-        }
-        val coolantSub = when {
-            !live -> "not connected"
-            coolant == null -> "waiting / stale"
-            coolant >= settings.coolantCriticalC -> "CRITICAL"
-            coolant >= settings.coolantWarnC -> "high"
-            else -> "normal"
-        }
-        val coolantValue = if (live && coolant != null) String.format(Locale.US, "%.0f", coolant) else "--"
-        binding.cardCoolant.setData(
-            title = "Coolant", value = coolantValue,
-            unit = "°C",
-            subtitle = coolantSub,
-            valueColor = coolantColor,
-        )
-        binding.cardCoolant.contentDescription = "Coolant temperature $coolantValue degrees Celsius, $coolantSub. Tap for live engine sensors."
-
-        binding.cardVoltage.applyPalette(p)
         val voltage = usable.value(TelemetryMapper.PID_VOLTAGE)
-        val voltageColor = when {
-            !live || voltage == null -> p.textSecondary
-            voltage < settings.voltageLowV || voltage > settings.voltageHighV -> p.warning
-            else -> p.textPrimary
-        }
-        val voltageSub = when {
-            !live -> "not connected"
-            voltage == null -> "waiting / stale"
-            voltage < settings.voltageLowV -> "low"
-            voltage > settings.voltageHighV -> "high"
-            else -> "charging range"
-        }
-        val voltageValue = if (live && voltage != null) String.format(Locale.US, "%.1f", voltage) else "--"
-        binding.cardVoltage.setData(
-            title = "Voltage", value = voltageValue,
-            unit = "V",
-            subtitle = voltageSub,
-            valueColor = voltageColor,
-        )
-        binding.cardVoltage.contentDescription = "Battery voltage $voltageValue volts, $voltageSub. Tap for live engine sensors."
+        val load = usable.value(TelemetryMapper.PID_LOAD)
+        val coolantCritical = live && coolant != null && coolant >= eff.coolantCriticalC
+        val voltageCritical = live && voltage != null && voltage < eff.voltageLowV
 
-        binding.cardHealth.applyPalette(p)
-        val h = health
-        val healthColor = when {
-            h == null -> p.textSecondary
-            h.criticalFaults.isNotEmpty() || h.overall < 50 -> p.critical
-            h.overall < 75 -> p.warning
-            else -> p.ok
-        }
-        val healthValue = h?.overall?.toString() ?: "--"
-        val healthSub = if (h != null) "${h.confidence.label} confidence · ${h.criticalFaults.size} critical" else "no assessment yet"
-        binding.cardHealth.setData(
-            title = "Health",
-            value = healthValue,
-            unit = "/100",
-            subtitle = healthSub,
-            valueColor = healthColor,
+        gaugeRpm?.render(
+            title = "RPM", value = rpm, unit = "rpm", palette = p,
+            min = 0.0, max = 8000.0, decimals = 0,
+            warnFrom = eff.rpmHigh,
+            offline = offline, minimal = minimal,
         )
-        binding.cardHealth.contentDescription = "Vehicle health $healthValue out of 100, $healthSub. Tap for detailed health."
+        gaugeCoolant?.render(
+            title = "Coolant", value = coolant, unit = "°C", palette = p,
+            min = -40.0, max = 130.0, decimals = 0,
+            warnFrom = eff.coolantWarnC, criticalFrom = eff.coolantCriticalC,
+            offline = offline, minimal = minimal, criticalPulse = coolantCritical,
+            statusOverride = when {
+                offline -> "N/A"
+                coolant == null -> "STALE"
+                coolant >= eff.coolantCriticalC -> "HIGH"
+                coolant >= eff.coolantWarnC -> "WARM"
+                else -> "OPTIMAL"
+            },
+        )
+        gaugeVoltage?.render(
+            title = "Voltage", value = voltage, unit = "V", palette = p,
+            min = 8.0, max = 16.0, decimals = 1,
+            warnFrom = eff.voltageHighV,
+            lowWarnBelow = eff.voltageLowV + 0.6,
+            lowCriticalBelow = eff.voltageLowV,
+            offline = offline, minimal = minimal, criticalPulse = voltageCritical,
+            statusOverride = when {
+                offline -> "N/A"
+                voltage == null -> "STALE"
+                voltage < eff.voltageLowV -> "LOW"
+                voltage < eff.voltageLowV + 0.6 -> "LOW"
+                voltage > eff.voltageHighV -> "HIGH"
+                else -> "OPTIMAL"
+            },
+        )
+        gaugeLoad?.render(
+            title = "Engine Load", value = load, unit = "%", palette = p,
+            min = 0.0, max = 100.0, decimals = 0,
+            warnFrom = 85.0,
+            offline = offline, minimal = minimal,
+        )
+    }
+
+    /** Called by MainActivity when rotation / window resize changes the wide or compact layout. */
+    fun onHostConfigurationChanged() {
+        if (_binding == null) return
+        gaugesKey = null
+        render()
+    }
+
+    private fun startPillPulse() {
+        if (pillAnimator?.isStarted == true) return
+        pillAnimator = ValueAnimator.ofFloat(1f, 0.45f).apply {
+            duration = 650L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            addUpdateListener { binding.connectionPill.alpha = it.animatedValue as Float }
+            start()
+        }
+    }
+
+    private fun stopPillPulse() {
+        pillAnimator?.cancel()
+        pillAnimator = null
+        if (_binding != null) binding.connectionPill.alpha = 1f
+    }
+
+    private fun startBannerPulse() {
+        if (bannerAnimator?.isStarted == true) return
+        bannerAnimator = ValueAnimator.ofFloat(1f, 0.55f).apply {
+            duration = 620L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            addUpdateListener {
+                if (_binding != null) binding.alertBanner.alpha = it.animatedValue as Float
+            }
+            start()
+        }
+    }
+
+    private fun stopBannerPulse() {
+        bannerAnimator?.cancel()
+        bannerAnimator = null
+        if (_binding != null) binding.alertBanner.alpha = 1f
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Post-drive Trip Summary (shown only after durable Room persistence)
+    // -------------------------------------------------------------------------------------
+    private fun onTripSummary(trip: CompletedTrip?) {
+        summaryTrip = trip
+        summaryClearJob?.cancel()
+        summaryClearJob = null
+        if (trip == null || _binding == null) {
+            summaryCard?.visibility = View.GONE
+            return
+        }
+        val card = ensureSummaryCard()
+        val p = palette
+        card.removeAllViews()
+        card.background = Ui.rounded(p.surface, requireContext().dp(18f), p.accent, requireContext().dpInt(2))
+        val title = Ui.text(requireContext(), p, "TRIP SUMMARY" + if (trip.status == TripStatus.INTERRUPTED) " · INTERRUPTED" else "", 12f, p.accent, bold = true).apply {
+            letterSpacing = 0.08f
+        }
+        card.addView(title)
+        val eff = if (settings.demoMode) AppSettings() else settings
+        fun row(label: String, value: String) {
+            val r = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = requireContext().dpInt(6)
+                }
+            }
+            r.addView(Ui.text(requireContext(), p, label, 13f, p.textSecondary).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            r.addView(Ui.text(requireContext(), p, value, 15f, p.textPrimary, bold = true).apply {
+                fontFeatureSettings = "tnum"
+                gravity = Gravity.END
+            })
+            card.addView(r)
+        }
+        row("Distance", String.format(Locale.US, "%.2f km", trip.distanceKm))
+        row("Duration", formatDuration(trip.durationSec))
+        row("Average", trip.avgKmPerL?.let { String.format(Locale.US, "%.1f km/L", it) } ?: "-- km/L")
+        row("Fuel used", String.format(Locale.US, "%.2f L", trip.fuelUsedL))
+        row("Trip cost", if (trip.estimatedCost > 0.0) String.format(Locale.US, "%s%.2f", eff.currencySymbol, trip.estimatedCost) else "--")
+        card.addView(Ui.body(requireContext(), p, "Tap to dismiss · saves automatically to History", 11f, p.textSecondary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = requireContext().dpInt(10)
+            }
+        })
+        card.visibility = View.VISIBLE
+        summaryClearJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(8_000L)
+            dismissTripSummary()
+        }
+    }
+
+    private fun ensureSummaryCard(): LinearLayout {
+        summaryCard?.let { return it }
+        val ctx = requireContext()
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpInt(18), ctx.dpInt(16), ctx.dpInt(18), ctx.dpInt(14))
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ).apply {
+                marginStart = ctx.dpInt(20)
+                marginEnd = ctx.dpInt(20)
+            }
+            elevation = ctx.dp(8f)
+            setOnClickListener { dismissTripSummary() }
+            visibility = View.GONE
+        }
+        binding.dashboardRoot.addView(card)
+        summaryCard = card
+        return card
+    }
+
+    private fun dismissTripSummary() {
+        summaryClearJob?.cancel()
+        summaryClearJob = null
+        summaryCard?.visibility = View.GONE
+        if (summaryTrip != null) {
+            summaryTrip = null
+            graph.coordinator.clearTripSummary()
+        }
+    }
+
+    private fun formatDuration(seconds: Double): String {
+        val total = seconds.coerceAtLeast(0.0).toLong()
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%d:%02d", m, s)
     }
 
     override fun onDestroyView() {
+        summaryClearJob?.cancel()
+        summaryClearJob = null
+        stopPillPulse()
+        stopBannerPulse()
+        gaugeRpm = null
+        gaugeCoolant = null
+        gaugeVoltage = null
+        gaugeLoad = null
+        gaugesKey = null
+        summaryCard = null
+        summaryTrip = null
         super.onDestroyView()
         _binding = null
     }

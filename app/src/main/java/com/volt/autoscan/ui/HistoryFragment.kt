@@ -28,6 +28,7 @@ import com.volt.autoscan.data.TripEntity
 import com.volt.autoscan.databinding.FragmentHistoryBinding
 import com.volt.autoscan.databinding.ItemHistoryRowBinding
 import com.volt.autoscan.fuel.TripState
+import com.volt.autoscan.obd.DtcCatalog
 import com.volt.autoscan.telemetry.DisplayFormat
 import com.volt.autoscan.theme.VoltPalette
 import kotlinx.coroutines.launch
@@ -286,17 +287,19 @@ class HistoryFragment : Fragment() {
             )
         }
         for (t in trips) {
+            val interrupted = t.tripStatus.equals("INTERRUPTED", ignoreCase = true)
             out.add(
                 HistoryRow(
-                    title = "Trip · ${Ui.formatDate(t.startedAtMs)}",
-                    badge = t.fuelProvenance.replace('_', ' ') + if (!t.includedInTotals) " · EXCLUDED" else "",
-                    badgeColorKey = provenanceColorKey(t.fuelProvenance),
+                    title = "Trip · ${Ui.formatDate(t.startedAtMs)}" + if (interrupted) " · INTERRUPTED" else "",
+                    badge = (if (interrupted) "INTERRUPTED · " else "") + t.fuelProvenance.replace('_', ' ') + if (!t.includedInTotals) " · EXCLUDED" else "",
+                    badgeColorKey = if (interrupted) 3 else provenanceColorKey(t.fuelProvenance),
                     subtitle = "${Ui.formatTimeOnly(t.startedAtMs)} → ${Ui.formatTimeOnly(t.endedAtMs)} (${fmt(t.durationSec / 60.0, 1)} min) · ${fmt(t.distanceKm, 2)} km · ${fmt(t.fuelUsedL, 2)} L",
                     body = buildString {
                         append("Avg speed ${fmt(t.avgSpeedKph, 1)} km/h · Max ${fmt(t.maxSpeedKph, 0)} km/h · Avg ${DisplayFormat.kmPerL(t.avgKmPerL)} km/L\n")
                         append("Driving ${fmt(t.drivingSec / 60.0, 1)} min · Idle ${fmt(t.idleSec / 60.0, 1)} min · Idle fuel ${fmt(t.idleFuelL, 2)} L\n")
                         append("Method ${t.fuelMethod.replace('_', ' ').lowercase()} · ${t.confidence} confidence · valid fuel data ${fmt(t.fuelValidFraction * 100, 0)}%\n")
                         if (t.estimatedCost > 0) append("Estimated fuel cost ${settings.currencySymbol}${fmt(t.estimatedCost, 2)}\n")
+                        if (interrupted) append("Recovered after an app/service interruption — only persisted samples are included; totals were not fabricated.\n")
                         append("Connection interruptions: ${t.connectionInterruptions} · ${t.dataQualityNote}")
                         if (!t.includedInTotals) append("\nExcluded from Totals by a deliberate Reset Totals; row retained in history and exports.")
                     },
@@ -356,20 +359,25 @@ class HistoryFragment : Fragment() {
                 continue
             }
             val counts = "S${scan.storedCount} · P${scan.pendingCount} · 0A${scan.permanentCount}"
+            val zeroVerified = s.records.isEmpty() && scan.warnings.isBlank()
             val body = buildString {
                 if (scan.freezeFrameAvailable) append("Freeze frame (Mode 02) captured.\n")
-                if (s.records.isEmpty()) append("No codes returned in this scan.")
+                if (s.records.isEmpty()) {
+                    append(if (zeroVerified) "Verified: no stored, pending or permanent codes returned." else "No codes stored in the saved records, but the scan reported notes/unanswered modes — treat as NOT VERIFIED rather than a clean bill of health.")
+                }
                 for ((i, r) in s.records.withIndex()) {
                     if (i > 0) append("\n")
-                    append("${r.code} [${r.status} · ${if (r.known) r.severity else "UNKNOWN"}] ${r.description}")
+                    val diag = DtcCatalog.describe(r.code)
+                    append("${r.code} [${r.status} · ${if (r.known) r.severity else "UNKNOWN"} · ${diag.urgency.label}] ${r.description}")
+                    if (diag.plainLanguage.isNotBlank()) append("\n   ${diag.plainLanguage}")
                 }
                 if (scan.warnings.isNotBlank()) append("\nNotes: ${scan.warnings}")
             }
             out.add(
                 HistoryRow(
                     title = "DTC scan · ${Ui.formatTime(scan.timestampMs)}",
-                    badge = counts,
-                    badgeColorKey = if (scan.storedCount + scan.pendingCount + scan.permanentCount > 0) 3 else 2,
+                    badge = if (scan.storedCount + scan.pendingCount + scan.permanentCount == 0 && !zeroVerified) "NOT VERIFIED" else if (scan.storedCount + scan.pendingCount + scan.permanentCount == 0) "0 CODES · VERIFIED" else counts,
+                    badgeColorKey = if (scan.storedCount + scan.pendingCount + scan.permanentCount > 0) 3 else if (zeroVerified) 2 else 1,
                     subtitle = "Stored ${scan.storedCount} · Pending ${scan.pendingCount} · Permanent ${scan.permanentCount}",
                     body = body,
                 )
@@ -396,11 +404,13 @@ class HistoryFragment : Fragment() {
                 for (i in 0 until arr.length()) critical.add(arr.optString(i))
             } catch (_: Exception) {
             }
+            val verified = h.confidence == "HIGH" || h.confidence == "MEDIUM"
             out.add(
                 HistoryRow(
-                    title = "Health ${h.overall}/100",
-                    badge = "${h.confidence} · ${h.confidencePercent}%",
+                    title = if (verified) "Health ${h.overall}/100" else "Health not verified",
+                    badge = if (verified) "${h.confidence} · ${h.confidencePercent}%" else "NOT VERIFIED · ${h.confidence}",
                     badgeColorKey = when {
+                        !verified -> 1
                         h.criticalCount > 0 || h.overall < 50 -> 4
                         h.overall < 75 -> 3
                         else -> 2
@@ -410,6 +420,7 @@ class HistoryFragment : Fragment() {
                         append(h.summary)
                         if (critical.isNotEmpty()) append("\nCritical: ${critical.joinToString("; ")}")
                         if (cats.isNotEmpty()) append("\nCategories: ${cats.joinToString(" · ")}")
+                        append("\nOnly evidence-verified snapshots are saved by v3.0; snapshots from older versions may predate that check.")
                         append("\nInformational assessment only — not a certified mechanical inspection.")
                     },
                 )
@@ -473,7 +484,7 @@ class HistoryFragment : Fragment() {
         card.addView(Ui.wideButton(ctx, p, "Open alert centre", primary = false) { (activity as? MainActivity)?.openNotifications() })
         card.addView(Ui.wideButton(ctx, p, "Export CSV report", primary = false) { (activity as? MainActivity)?.exportReport(MainActivity.ReportKind.CSV) })
         card.addView(Ui.wideButton(ctx, p, "Export PDF report", primary = false) { (activity as? MainActivity)?.exportReport(MainActivity.ReportKind.PDF) })
-        card.addView(Ui.wideButton(ctx, p, "Back up local data (.json)", primary = true) { (activity as? MainActivity)?.startBackup() })
+        card.addView(Ui.wideButton(ctx, p, "Back up local data (.volt)", primary = true) { (activity as? MainActivity)?.startBackup() })
         card.addView(Ui.wideButton(ctx, p, "Restore from backup (merge preview)…", primary = false) { (activity as? MainActivity)?.startRestore() })
         card.addView(Ui.wideButton(ctx, p, "Check for app updates", primary = false) { (activity as? MainActivity)?.checkForUpdates() })
         binding.historyDataPanel.addView(card)

@@ -37,6 +37,8 @@ data class TripState(
     fun validFuelFraction(): Double = if (activeSec > 0.0) (validFuelSec / activeSec).coerceIn(0.0, 1.0) else 0.0
 }
 
+enum class TripStatus(val label: String) { COMPLETED("Completed"), INTERRUPTED("Interrupted — recovered") }
+
 data class CompletedTrip(
     val startedAtMs: Long,
     val endedAtMs: Long,
@@ -56,7 +58,9 @@ data class CompletedTrip(
     val fuelMethod: FuelMethod,
     val confidence: Confidence,
     val fuelValidFraction: Double,
-    val dataQualityNote: String
+    val dataQualityNote: String,
+    /** INTERRUPTED means the session was recovered from durable incremental state after a process/service interruption. */
+    val status: TripStatus = TripStatus.COMPLETED
 )
 
 data class TripTelemetry(
@@ -284,7 +288,7 @@ class TripTracker(
                 FuelProvenance.ECU_MEASURED -> ecu += dt
                 FuelProvenance.CALCULATED -> maf += dt
                 FuelProvenance.ESTIMATED -> sd += dt
-                FuelProvenance.UNAVAILABLE -> unavailable += dt
+                FuelProvenance.MANUAL, FuelProvenance.UNAVAILABLE -> unavailable += dt
             }
             when (fuel.method) {
                 FuelMethod.ECU_FUEL_RATE -> ecuMethod += dt
@@ -318,7 +322,8 @@ class TripTracker(
                 val base = when (provenance) {
                     FuelProvenance.ECU_MEASURED -> Confidence.HIGH
                     FuelProvenance.CALCULATED -> Confidence.MEDIUM
-                    FuelProvenance.ESTIMATED, FuelProvenance.UNAVAILABLE -> Confidence.LOW
+                    FuelProvenance.ESTIMATED -> Confidence.LOW
+                    FuelProvenance.MANUAL, FuelProvenance.UNAVAILABLE -> Confidence.NONE
                 }
                 when {
                     validFraction >= 0.95 && s.interruptions == 0 -> base
@@ -327,8 +332,10 @@ class TripTracker(
                 }
             }
         }
+        val status = if (recovered) TripStatus.INTERRUPTED else TripStatus.COMPLETED
         val note = buildString {
             append("Fuel data valid for ${(validFraction * 100).toInt()}% of running time")
+            if (status == TripStatus.INTERRUPTED) append("; recovered after an app/service interruption — only persisted samples are included, no totals were fabricated")
             if (s.interruptions > 0) append("; ${s.interruptions} connection interruption(s)")
             if (s.unclassifiedSec > 0.5) append("; speed unavailable for ${s.unclassifiedSec.toInt()} s (no distance added)")
         }
@@ -339,7 +346,7 @@ class TripTracker(
             fuelUsedL = s.fuelUsedL, idleFuelL = s.idleFuelL, avgKmPerL = s.avgKmPerL(),
             estimatedCost = s.estimatedCost, connectionInterruptions = s.interruptions,
             fuelProvenance = provenance, fuelMethod = method, confidence = confidence,
-            fuelValidFraction = validFraction, dataQualityNote = note
+            fuelValidFraction = validFraction, dataQualityNote = note, status = status
         )
         active = null; engineOnSinceMs = null; engineOffSinceMs = null; lastSampleAtMs = null
         lastSampleRpm = null; previousSpeedKph = null; disconnectCounted = false; recovered = false

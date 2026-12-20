@@ -158,7 +158,7 @@ object BackupPlanner {
         // are never overwritten by restore, so only global display settings are applied from the
         // top-level settings map. Schema v1 backups have no vehicle list, so their settings map
         // (including single-vehicle fields) keeps legacy restore semantics for the active vehicle.
-        val globalOnly = setOf("theme", "rail_side")
+        val globalOnly = setOf("theme", "accent_choice", "rail_side")
         val settingsUpdates = LinkedHashMap<String, String>()
         for ((k, v) in document.settings.toSortedMap()) {
             if (!legacyBackup && k !in globalOnly) continue

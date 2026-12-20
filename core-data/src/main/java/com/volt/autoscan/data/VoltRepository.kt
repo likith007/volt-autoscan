@@ -71,6 +71,9 @@ class VoltRepository(private val db: VoltDatabase) {
     @OptIn(ExperimentalCoroutinesApi::class)
     val alertEvents: Flow<List<AlertEventEntity>> = _activeVehicleId.flatMapLatest { alertDao.observeRecent(it, 120) }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val customPids: Flow<List<CustomPidEntity>> = _activeVehicleId.flatMapLatest { customPidDao.observeForVehicle(it) }
+
     // ---- Vehicle garage ----------------------------------------------------------------------
     /**
      * Ensures a default vehicle and state row exist, restores the persisted active vehicle and
@@ -231,6 +234,31 @@ class VoltRepository(private val db: VoltDatabase) {
     suspend fun acknowledgeAllAlerts() = alertDao.acknowledgeAll(_activeVehicleId.value)
     suspend fun clearAcknowledgedAlerts() = alertDao.deleteAcknowledged(_activeVehicleId.value)
     suspend fun getAlertEvents(vehicleId: Long = _activeVehicleId.value): List<AlertEventEntity> = alertDao.getAll(vehicleId)
+
+    // ---- Custom manufacturer PIDs (user-entered, Mode 21/22 only) ---------------------------
+    suspend fun getCustomPids(vehicleId: Long = _activeVehicleId.value): List<CustomPidEntity> = customPidDao.getForVehicle(vehicleId)
+
+    suspend fun addCustomPid(pid: CustomPidEntity, nowMs: Long = System.currentTimeMillis()): Long =
+        customPidDao.insert(
+            pid.copy(
+                id = 0,
+                vehicleId = _activeVehicleId.value,
+                provenance = "USER_ENTERED",
+                createdAtMs = if (pid.createdAtMs > 0) pid.createdAtMs else nowMs,
+                updatedAtMs = nowMs,
+            )
+        )
+
+    suspend fun updateCustomPid(pid: CustomPidEntity, nowMs: Long = System.currentTimeMillis()) =
+        customPidDao.update(
+            pid.copy(
+                vehicleId = _activeVehicleId.value,
+                provenance = "USER_ENTERED",
+                updatedAtMs = nowMs,
+            )
+        )
+
+    suspend fun deleteCustomPid(id: Long) = customPidDao.deleteById(id)
 
     // ---- Backup / restore --------------------------------------------------------------------
     /** Builds the complete backup payload spanning every vehicle in one snapshot. */

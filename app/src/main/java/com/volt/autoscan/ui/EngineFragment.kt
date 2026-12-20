@@ -40,6 +40,8 @@ class EngineFragment : Fragment() {
         val status: TextView,
         val value: TextView,
         val unit: TextView,
+        val sparkline: SparklineView,
+        val sparkData: SparklineBuffer,
     )
 
     private val rows = LinkedHashMap<Int, SensorRow>()
@@ -115,12 +117,15 @@ class EngineFragment : Fragment() {
 
         for (def in PidCatalog.all) {
             val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
                 setPadding(ctx.dpInt(12), ctx.dpInt(8), ctx.dpInt(12), ctx.dpInt(8))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = ctx.dpInt(6)
                 }
+            }
+            val mainLine = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
             val left = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
@@ -151,10 +156,19 @@ class EngineFragment : Fragment() {
             }
             right.addView(value)
             right.addView(unit)
-            row.addView(left)
-            row.addView(right)
+            mainLine.addView(left)
+            mainLine.addView(right)
+            row.addView(mainLine)
+            val sparkline = SparklineView(ctx).apply {
+                applyPalette(p)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(30)).apply {
+                    topMargin = ctx.dpInt(5)
+                }
+                visibility = View.GONE
+            }
+            row.addView(sparkline)
             binding.engineContent.addView(row)
-            rows[def.pid] = SensorRow(row, name, status, value, unit)
+            rows[def.pid] = SensorRow(row, name, status, value, unit, sparkline, SparklineBuffer())
         }
         if (restoreScrollY > 0) {
             binding.engineScroll.post { binding.engineScroll.scrollTo(0, restoreScrollY) }
@@ -188,6 +202,7 @@ class EngineFragment : Fragment() {
                 com.volt.autoscan.fuel.FuelProvenance.ECU_MEASURED -> p.accent
                 com.volt.autoscan.fuel.FuelProvenance.CALCULATED -> p.ok
                 com.volt.autoscan.fuel.FuelProvenance.ESTIMATED -> p.warning
+                com.volt.autoscan.fuel.FuelProvenance.MANUAL, com.volt.autoscan.fuel.FuelProvenance.UNAVAILABLE -> p.textSecondary
                 else -> p.textSecondary
             }
         )
@@ -219,16 +234,20 @@ class EngineFragment : Fragment() {
             val m = measurements[def.pid]
             val show = live && (rec?.advertised == true || rec?.status == Reliability.WORKING || rec?.status == Reliability.UNRELIABLE || m != null)
             holder.container.visibility = if (show) View.VISIBLE else View.GONE
+            if (!live) {
+                holder.sparkData.clear()
+                holder.sparkline.visibility = View.GONE
+            }
             if (!show) continue
             visible++
             holder.container.background = Ui.rounded(p.surface, ctx.dp(12f), p.outline, ctx.dpInt(1))
             holder.name.setTextColor(p.textPrimary)
             holder.name.text = def.name
-            val fresh = m != null && TelemetryMapper.isFresh(m, now)
+            val liveMeasurement = m?.takeIf { TelemetryMapper.isFresh(it, now) }
             val (valueText, color, statusText) = when {
-                fresh && m != null -> {
-                    val v = m.formatted(def.decimals)
-                    Triple("$v".let { if (v == "--") "--" else v }, p.textPrimary, "LIVE · ${m.source} · ${m.provenance.name.replace('_', ' ')}")
+                liveMeasurement != null -> {
+                    val v = liveMeasurement.formatted(def.decimals)
+                    Triple("$v".let { if (v == "--") "--" else v }, p.textPrimary, "LIVE · ${liveMeasurement.source} · ${liveMeasurement.provenance.name.replace('_', ' ')}")
                 }
                 rec?.status == Reliability.UNRELIABLE || (m != null && m.reliability == Reliability.UNRELIABLE) -> Triple(
                     "--", p.warning,
@@ -241,8 +260,22 @@ class EngineFragment : Fragment() {
             holder.value.setTextColor(color)
             holder.unit.setTextColor(p.textSecondary)
             holder.status.text = statusText
-            holder.status.setTextColor(if (fresh) p.ok else if (rec?.status == Reliability.UNRELIABLE) p.warning else p.textSecondary)
+            holder.status.setTextColor(if (liveMeasurement != null) p.ok else if (rec?.status == Reliability.UNRELIABLE) p.warning else p.textSecondary)
             holder.container.contentDescription = "${def.name}: $valueText ${def.unit}, $statusText"
+            val point = liveMeasurement?.value
+            if (liveMeasurement != null && point != null) {
+                holder.sparkData.add(liveMeasurement.timestampMs, point)
+                val samples = holder.sparkData.snapshot(now)
+                if (samples.size >= 2) {
+                    holder.sparkline.applyPalette(p)
+                    holder.sparkline.update(samples, now, SparklineBuffer.DEFAULT_WINDOW_MS)
+                    holder.sparkline.visibility = View.VISIBLE
+                } else {
+                    holder.sparkline.visibility = View.GONE
+                }
+            } else {
+                holder.sparkline.visibility = View.GONE
+            }
         }
         emptyNote.visibility = if (visible == 0) View.VISIBLE else View.GONE
     }

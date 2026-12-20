@@ -2,8 +2,10 @@ package com.volt.autoscan.store
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.volt.autoscan.AccentChoice
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.BackupSettings
+import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.RailSide
 import com.volt.autoscan.ThemeMode
 import com.volt.autoscan.applyToSettings
@@ -133,7 +135,19 @@ class SettingsStore internal constructor(private val prefs: SharedPreferences) {
 
     fun setThemeMode(mode: ThemeMode): Boolean = update { it.copy(themeMode = mode) }
 
+    fun setAccentChoice(accent: AccentChoice): Boolean = update { it.copy(accentChoice = accent) }
+
     fun setRailSide(side: RailSide): Boolean = update { it.copy(railSide = side) }
+
+    fun setDashboardStyle(style: DashboardStyle): Boolean = update { it.copy(dashboardStyle = style) }
+
+    fun setDemoMode(enabled: Boolean): Boolean = update { it.copy(demoMode = enabled) }
+
+    fun setAlertSound(chime: Boolean, muted: Boolean): Boolean = update { it.copy(alertChime = chime, alertMuted = muted) }
+
+    fun setTankCapacity(litres: Double): Boolean = update {
+        if (!SettingsValidator.validTankCapacity(litres)) it else it.copy(tankCapacityL = litres)
+    }
 
     fun setVehicle(s: AppSettings): Boolean = update { current ->
         val valid = SettingsValidator.validDisplacement(s.displacementCc) &&
@@ -211,9 +225,7 @@ class SettingsStore internal constructor(private val prefs: SharedPreferences) {
      */
     fun applyBackupMap(map: Map<String, String>, applyVehicleFields: Boolean = true): Map<String, String> {
         var changed: Map<String, String> = emptyMap()
-        val effectiveMap = if (applyVehicleFields) map else map.filterKeys {
-            it == BackupSettings.KEY_THEME || it == BackupSettings.KEY_RAIL_SIDE
-        }
+        val effectiveMap = if (applyVehicleFields) map else map.filterKeys { it in BackupSettings.globalKeys }
         synchronized(lock) {
             val current = _settings.value
             val before = BackupSettings.toMap(current)

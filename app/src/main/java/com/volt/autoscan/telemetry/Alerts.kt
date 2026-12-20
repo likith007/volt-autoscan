@@ -12,8 +12,8 @@ enum class AlertLevel(val label: String) {
 
 data class AlertThresholds(
     val coolantWarnC: Double = 100.0,
-    val coolantCriticalC: Double = 115.0,
-    val voltageLowV: Double = 12.2,
+    val coolantCriticalC: Double = 105.0,
+    val voltageLowV: Double = 11.8,
     val voltageHighV: Double = 15.2,
     val rpmHigh: Double = 5500.0,
 )
@@ -60,9 +60,9 @@ object AlertEvaluator {
                 when {
                     v < thresholds.voltageLowV -> out.add(
                         ActiveAlert(
-                            key = "voltage_low", title = "Charging voltage low",
-                            message = "Battery/charging voltage ${f(v)} V while running (below ${f(thresholds.voltageLowV)} V). Check belt, terminals and alternator.",
-                            level = AlertLevel.WARNING,
+                            key = "voltage_low", title = "Battery voltage critical",
+                            message = "Battery/charging voltage ${f(v)} V while running (below ${f(thresholds.voltageLowV)} V). Stop safely where possible and check belt, terminals and alternator.",
+                            level = AlertLevel.CRITICAL,
                         )
                     )
                     v > thresholds.voltageHighV -> out.add(
@@ -136,6 +136,7 @@ object DisplayFormat {
         FuelProvenance.ECU_MEASURED -> "ECU MEASURED"
         FuelProvenance.CALCULATED -> "CALCULATED"
         FuelProvenance.ESTIMATED -> "ESTIMATED"
+        FuelProvenance.MANUAL -> "MANUAL"
         FuelProvenance.UNAVAILABLE -> "UNAVAILABLE"
     }
 

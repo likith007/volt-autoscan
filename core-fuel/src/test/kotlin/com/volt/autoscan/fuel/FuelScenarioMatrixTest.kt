@@ -69,7 +69,7 @@ class FuelScenarioMatrixTest {
                 rpm = 2000.0, fuelRateLph = 2.5, measuredLambda = 0.85, stftPercent = 20.0, ltftPercent = 10.0,
                 coolantC = 5.0, loopStatus = LoopStatus.OPEN_LOOP,
             ),
-            FuelAssumptions(calibrationFactor = 1.3, fuelBlend = FuelBlend.E0),
+            FuelAssumptions(calibrationFactor = 1.2, fuelBlend = FuelBlend.E0),
         )
         assertClose(2.5, r.litresPerHour, 0.0)
         assertEquals(FuelMethod.ECU_FUEL_RATE, r.method)
@@ -168,17 +168,17 @@ class FuelScenarioMatrixTest {
         assertEquals(1, r.assumptionsUsed.count { it.contains("trim correction", ignoreCase = true) })
     }
 
-    @Test fun scenario15_speedDensityClampsTrimsTo25Percent() {
+    @Test fun scenario15_speedDensityClampsCombinedTrimsTo50Percent() {
         val positive = FuelCalculator.calculate(
             warmClosed.copy(stftPercent = 60.0, ltftPercent = 60.0),
             FuelAssumptions(fuelBlend = FuelBlend.E0),
         )
-        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 25.0), positive.litresPerHour)
+        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 50.0), positive.litresPerHour)
         val negative = FuelCalculator.calculate(
             warmClosed.copy(stftPercent = -60.0, ltftPercent = -60.0),
             FuelAssumptions(fuelBlend = FuelBlend.E0),
         )
-        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = -25.0), negative.litresPerHour)
+        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = -50.0), negative.litresPerHour)
     }
 
     @Test fun scenario16_speedDensityMissingTrimsDefaultToNoCorrection() {
@@ -191,25 +191,25 @@ class FuelScenarioMatrixTest {
         assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 7.0), onlyLtft.litresPerHour)
     }
 
-    @Test fun scenario17_speedDensityLambdaOverridesTrims() {
+    @Test fun scenario17_speedDensityLambdaAndValidTrimsBothApplyOnce() {
         val withLambda = FuelCalculator.calculate(
             warmClosed.copy(measuredLambda = 0.98, stftPercent = 15.0, ltftPercent = 10.0),
             FuelAssumptions(fuelBlend = FuelBlend.E10),
         )
         assertClose(
-            sdExpected(60.0, 25.0, 2500.0, afr = 0.98 * 14.1, density = 0.7494, trimPct = 0.0),
+            sdExpected(60.0, 25.0, 2500.0, afr = 0.98 * 14.1, density = 0.7494, trimPct = 25.0),
             withLambda.litresPerHour,
         )
         assertClose(0.98 * 14.1, withLambda.effectiveAfr, 1e-6)
-        assertFalse(withLambda.assumptionsUsed.any { it.contains("trim correction", ignoreCase = true) })
+        assertEquals(1, withLambda.assumptionsUsed.count { it.contains("trim correction", ignoreCase = true) })
     }
 
-    @Test fun scenario18_speedDensityOpenLoopIgnoresTrims() {
+    @Test fun scenario18_speedDensityAppliesValidPid0106TrimsEvenWhenOpenLoopReported() {
         val r = FuelCalculator.calculate(
             warmClosed.copy(loopStatus = LoopStatus.OPEN_LOOP, stftPercent = 20.0, ltftPercent = 10.0),
             FuelAssumptions(fuelBlend = FuelBlend.E0),
         )
-        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 0.0), r.litresPerHour)
+        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 30.0), r.litresPerHour)
         assertTrue(r.notes.any { it.contains("Open-loop") })
     }
 

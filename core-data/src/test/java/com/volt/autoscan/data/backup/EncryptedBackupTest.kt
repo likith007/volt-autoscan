@@ -156,6 +156,35 @@ class EncryptedBackupTest {
         assertTrue(EncryptedBackup.DEFAULT_ITERATIONS in EncryptedBackup.MIN_ITERATIONS..EncryptedBackup.MAX_ITERATIONS)
     }
 
+    @Test fun backupBase64MatchesRfcVectorsAndRejectsMalformedInput() {
+        val vectors = mapOf(
+            "" to "",
+            "f" to "Zg==",
+            "fo" to "Zm8=",
+            "foo" to "Zm9v",
+            "foob" to "Zm9vYg==",
+            "fooba" to "Zm9vYmE=",
+            "foobar" to "Zm9vYmFy",
+        )
+        for ((plain, encoded) in vectors) {
+            assertEquals(encoded, BackupBase64.encodeToString(plain.toByteArray(Charsets.UTF_8)))
+            assertEquals(plain, String(BackupBase64.decode(encoded), Charsets.UTF_8))
+        }
+        val random = kotlin.random.Random(42)
+        for (size in 0..130) {
+            val bytes = random.nextBytes(size)
+            assertEquals(size, BackupBase64.decode(BackupBase64.encodeToString(bytes)).size)
+            assertTrue(bytes.contentEquals(BackupBase64.decode(BackupBase64.encodeToString(bytes))))
+        }
+        for (bad in listOf("A", "AA", "AAAAA", "A===", "====", "TQ=A", "TQ==AAAA", "TQ=", "T===", "!!!!", "TQ==\n")) {
+            try {
+                BackupBase64.decode(bad)
+                org.junit.Assert.fail("Expected malformed base64 to be rejected: $bad")
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+    }
+
     @Test fun defaultIterationsRoundTripWorks() {
         val doc = sampleDocument()
         val envelope = EncryptedBackup.encode(doc, "a-strong-passphrase")

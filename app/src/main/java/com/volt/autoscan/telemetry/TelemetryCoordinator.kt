@@ -1,5 +1,6 @@
 package com.volt.autoscan.telemetry
 
+import com.volt.autoscan.AppSettings
 import com.volt.autoscan.VehicleFuelKind
 import com.volt.autoscan.data.AlertEventEntity
 import com.volt.autoscan.data.DtcRecordEntity
@@ -55,6 +56,9 @@ data class FuelUiState(
     val telemetryFresh: Boolean = false,
     val updatedAtMs: Long = 0L,
     val staleKeys: Set<String> = emptySet(),
+    val fuelLevelPercent: Double? = null,
+    /** True while the isolated DEMO MODE simulation is active; no Room writes occur. */
+    val demoMode: Boolean = false,
 )
 
 data class ScanUiState(
@@ -136,6 +140,11 @@ class TelemetryCoordinator(
 
     private val _lastActionMessage = MutableStateFlow<String?>(null)
     val lastActionMessage: StateFlow<String?> = _lastActionMessage.asStateFlow()
+
+    /** Completed trip emitted only after it was durably written to Room; consumed by the summary overlay. */
+    private val _tripSummary = MutableStateFlow<CompletedTrip?>(null)
+    val tripSummary: StateFlow<CompletedTrip?> = _tripSummary.asStateFlow()
+    fun clearTripSummary() { _tripSummary.value = null }
 
     fun clearActionMessage() { _lastActionMessage.value = null }
 
@@ -237,6 +246,7 @@ class TelemetryCoordinator(
         _health.value = null
         _alerts.value = emptyList()
         _activeTrip.value = null
+        _tripSummary.value = null
         // Clears any active-alert notification from the previous vehicle.
         stayNotified(emptySet())
         restoreVehicleStateLocked(newVehicleId)
@@ -325,6 +335,7 @@ class TelemetryCoordinator(
                 return false
             }
             pendingCompletions.removeFirst()
+            if (pending.vehicleId == currentVehicleId) _tripSummary.value = pending.trip
         }
         return true
     }
@@ -340,14 +351,18 @@ class TelemetryCoordinator(
 
     private suspend fun tickLocked(now: Long) {
         val vehicleId = currentVehicleId
-        val settings = settingsStore.settings.value
-        val monitoring = sessionManager.state.value is SessionState.Monitoring
-        val measurements = sessionManager.measurements.value
-        val sensors = sessionManager.sensors.value
+        val storedSettings = settingsStore.settings.value
+        val demo = storedSettings.demoMode
+        // DEMO MODE is fully isolated: default demo assumptions and simulated readings are used,
+        // the active vehicle profile is ignored and every Room write below is skipped.
+        val settings = if (demo) AppSettings() else storedSettings
+        val monitoring = demo || sessionManager.state.value is SessionState.Monitoring
+        val measurements = if (demo) DemoTelemetry.measurements(now) else sessionManager.measurements.value
+        val sensors = if (demo) emptyList() else sessionManager.sensors.value
         val usable = TelemetryMapper.usable(measurements, now)
         val fuelInputs = TelemetryMapper.toFuelInputs(usable)
         val result = if (settings.fuelKind == VehicleFuelKind.PETROL) {
-            FuelCalculator.calculate(fuelInputs, settings.fuelAssumptions())
+            FuelCalculator.calculate(fuelInputs, if (demo) com.volt.autoscan.fuel.FuelAssumptions() else settings.fuelAssumptions())
         } else {
             // Identity is known, but no validated type-specific fuel model exists yet. Never apply
             // petrol AFR/density assumptions to diesel, LPG, CNG, hybrid or electric entries.
@@ -384,48 +399,54 @@ class TelemetryCoordinator(
             fuel = result, smoothedLph = smoothed, trend = trend, kmPerL = kmPerL, lPer100Km = lPer100,
             driveLock = driveLock, speedKph = speed, telemetryFresh = result.available,
             updatedAtMs = now, staleKeys = usable.staleKeys,
+            fuelLevelPercent = usable.value(TelemetryMapper.PID_FUEL_LEVEL),
+            demoMode = demo,
         )
 
         // --- Trip state machine ------------------------------------------------------------------
-        val tripTelemetry = TripTelemetry(
-            connected = monitoring,
-            sampleFresh = monitoring && usable.values.containsKey(TelemetryMapper.PID_RPM),
-            rpm = usable.value(TelemetryMapper.PID_RPM),
-            speedKph = speed,
-            fuel = result,
-            fuelPricePerLitre = settings.fuelPricePerLitre,
-            engineRuntimeSec = usable.value(TelemetryMapper.PID_RUNTIME),
-        )
-        val signal: TripSignal = tracker.onTelemetry(now, tripTelemetry)
-        val tripSnapshot = tracker.snapshot()
-        _activeTrip.value = tripSnapshot
-        signal.ended?.let { completed ->
-            if (pendingCompletions.size >= MAX_PENDING_COMPLETIONS) {
-                // Storage has been unwritable for a long stretch; keep the most recent trips and
-                // drop the oldest queued item rather than growing memory without bound.
-                pendingCompletions.removeFirst()
-            }
-            pendingCompletions.addLast(PendingCompletion(vehicleId, now, completed))
-            lastTripPersistAt = 0L
-        }
-        flushPendingCompletedLocked()
-        // A failed save blocks active-trip writes for that same vehicle only: completeActiveTrip
-        // clears the vehicle's active_trip row, so writing a newer snapshot before it commits
-        // would let the delayed completion erase the new Current Session. Other vehicles may
-        // still persist their own active session while an earlier vehicle's completion retries.
-        val pendingForCurrentVehicle = hasPendingCompletionFor(vehicleId)
-        if (signal.ended != null && !pendingForCurrentVehicle) {
+        if (demo) {
             _activeTrip.value = null
-        }
-        if (!pendingForCurrentVehicle) {
-            if (signal.started) {
-                if (tripSnapshot != null) persistActiveTrip(vehicleId, tripSnapshot)
-                lastTripPersistAt = now
-            } else if (signal.ended == null && tripSnapshot != null) {
-                val interruptionsChanged = signal.connectionLost
-                if (interruptionsChanged || now - lastTripPersistAt >= 2_000L) {
-                    persistActiveTrip(vehicleId, tripSnapshot)
+        } else {
+            val tripTelemetry = TripTelemetry(
+                connected = monitoring,
+                sampleFresh = monitoring && usable.values.containsKey(TelemetryMapper.PID_RPM),
+                rpm = usable.value(TelemetryMapper.PID_RPM),
+                speedKph = speed,
+                fuel = result,
+                fuelPricePerLitre = settings.fuelPricePerLitre,
+                engineRuntimeSec = usable.value(TelemetryMapper.PID_RUNTIME),
+            )
+            val signal: TripSignal = tracker.onTelemetry(now, tripTelemetry)
+            val tripSnapshot = tracker.snapshot()
+            _activeTrip.value = tripSnapshot
+            signal.ended?.let { completed ->
+                if (pendingCompletions.size >= MAX_PENDING_COMPLETIONS) {
+                    // Storage has been unwritable for a long stretch; keep the most recent trips and
+                    // drop the oldest queued item rather than growing memory without bound.
+                    pendingCompletions.removeFirst()
+                }
+                pendingCompletions.addLast(PendingCompletion(vehicleId, now, completed))
+                lastTripPersistAt = 0L
+            }
+            flushPendingCompletedLocked()
+            // A failed save blocks active-trip writes for that same vehicle only: completeActiveTrip
+            // clears the vehicle's active_trip row, so writing a newer snapshot before it commits
+            // would let the delayed completion erase the new Current Session. Other vehicles may
+            // still persist their own active session while an earlier vehicle's completion retries.
+            val pendingForCurrentVehicle = hasPendingCompletionFor(vehicleId)
+            if (signal.ended != null && !pendingForCurrentVehicle) {
+                _activeTrip.value = null
+            }
+            if (!pendingForCurrentVehicle) {
+                if (signal.started) {
+                    if (tripSnapshot != null) persistActiveTrip(vehicleId, tripSnapshot)
                     lastTripPersistAt = now
+                } else if (signal.ended == null && tripSnapshot != null) {
+                    val interruptionsChanged = signal.connectionLost
+                    if (interruptionsChanged || now - lastTripPersistAt >= 2_000L) {
+                        persistActiveTrip(vehicleId, tripSnapshot)
+                        lastTripPersistAt = now
+                    }
                 }
             }
         }
@@ -439,7 +460,7 @@ class TelemetryCoordinator(
             HealthMapper.compute(usable, sensors, scanState.records, scanState.latestScanAvailable, result.available)
         } else null
         _health.value = assessment
-        if (assessment != null) persistHealthIfNeeded(assessment, now, vehicleId)
+        if (assessment != null && !demo) persistHealthIfNeeded(assessment, now, vehicleId)
 
         // --- Passive alerts (live only; stale values are excluded by `usable`) ------------------
         val thresholds = AlertThresholds(
@@ -452,25 +473,29 @@ class TelemetryCoordinator(
             latestScanRecords = if (monitoring) scanState.records else emptyList(),
         ).distinctBy { it.key }
         _alerts.value = alerts
-        stayNotified(alerts.mapTo(LinkedHashSet()) { it.key })
-        val newlyActive = alertTracker.update(alerts, now)
-        for (alert in newlyActive) {
-            try {
-                repository.addAlertEvent(
-                    vehicleId,
-                    AlertEventEntity(
-                        timestampMs = now, key = alert.key, title = alert.title,
-                        message = alert.message, severity = alert.level.name,
-                    ),
-                )
-            } catch (_: Exception) {
+        if (demo) {
+            alertTracker.update(alerts, now)
+        } else {
+            stayNotified(alerts.mapTo(LinkedHashSet()) { it.key })
+            val newlyActive = alertTracker.update(alerts, now)
+            for (alert in newlyActive) {
+                try {
+                    repository.addAlertEvent(
+                        vehicleId,
+                        AlertEventEntity(
+                            timestampMs = now, key = alert.key, title = alert.title,
+                            message = alert.message, severity = alert.level.name,
+                        ),
+                    )
+                } catch (_: Exception) {
+                }
+                try {
+                    onAlertEvent(alert, now)
+                } catch (_: Exception) {
+                }
             }
-            try {
-                onAlertEvent(alert, now)
-            } catch (_: Exception) {
-            }
+            if (alerts.isNotEmpty()) themeController.wake()
         }
-        if (alerts.isNotEmpty()) themeController.wake()
     }
 
     private suspend fun persistActiveTrip(vehicleId: Long, state: com.volt.autoscan.fuel.TripState) {
@@ -481,10 +506,15 @@ class TelemetryCoordinator(
     }
 
     private suspend fun persistHealthIfNeeded(a: HealthAssessment, now: Long, vehicleId: Long) {
-        val signature = "${a.overall}|${a.confidencePercent}|${a.criticalFaults.size}|${a.categories.joinToString { "${it.score}" }}"
-        if (a.confidence == Confidence.NONE) return
-        val due = signature != lastHealthSavedSignature || now - lastHealthSavedAt >= 60_000L
-        if (!due) return
+        // Never store an unverified score: a snapshot is a durable record and must not imply evidence
+        // that was not available. Identical signatures are deduplicated, and distinct signatures are
+        // rate-limited so a noisy sensor cannot flood history.
+        if (!a.verified) return
+        val signature = "${a.evidence}|${a.overall}|${a.confidence}|${a.confidencePercent}|" +
+            "${a.criticalFaults.joinToString(";")}|${a.categories.joinToString(";") { "${it.area}:${it.score}" }}"
+        if (signature == lastHealthSavedSignature) return
+        val withinRateLimit = lastHealthSavedSignature != null && now - lastHealthSavedAt < HEALTH_SNAPSHOT_MIN_INTERVAL_MS
+        if (withinRateLimit) return
         try {
             repository.addHealthSnapshot(vehicleId, HealthSnapshots.from(a, now))
             // Only remember the signature after a successful durable write so a failed save retries.
@@ -501,6 +531,11 @@ class TelemetryCoordinator(
         }
         _scanning.value = true
         try {
+            if (settingsStore.settings.value.demoMode) {
+                val msg = "DEMO MODE is active. Turn Demo Mode off in Settings to scan a real vehicle."
+                _lastActionMessage.value = msg
+                return@withLock DiagnosticOutcome.Failure(msg)
+            }
             val vehicleId = activeVehicleIdLocked()
             if (vehicleId <= 0L) {
                 val msg = "No active vehicle is available for a diagnostic scan."
@@ -552,6 +587,11 @@ class TelemetryCoordinator(
         }
         _scanning.value = true
         try {
+            if (settingsStore.settings.value.demoMode) {
+                val msg = "DEMO MODE is active. Turn Demo Mode off in Settings to clear real trouble codes."
+                _lastActionMessage.value = msg
+                return@withLock DiagnosticOutcome.Failure(msg)
+            }
             val vehicleId = activeVehicleIdLocked()
             if (vehicleId <= 0L) {
                 val msg = "No active vehicle is available for DTC clearing."
@@ -715,5 +755,8 @@ class TelemetryCoordinator(
 
     private companion object {
         const val MAX_PENDING_COMPLETIONS = 16
+
+        /** Distinct health signatures are written at most once per minute; identical ones never repeat. */
+        const val HEALTH_SNAPSHOT_MIN_INTERVAL_MS = 60_000L
     }
 }

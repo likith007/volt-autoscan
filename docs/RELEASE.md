@@ -1,4 +1,61 @@
-# Release 2.0.0 — VOLT AutoScan
+# Release 3.0.0 — VOLT AutoScan “Royal Obsidian”
+
+Released: 2026-12-20
+`versionCode`: **4** · `versionName`: **3.0.0** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17
+Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **`v3.0.0`**
+GitHub Release: `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.0`
+
+**Status:** built, tested, linted, **release-key signed** with the same existing keystore as 2.0.0,
+tagged `v3.0.0` and published to GitHub Releases. Signed APK copy:
+`~/storage/downloads/VOLT-AutoScan-v3.0.0-release.apk`. **Physical adapter/ECU/vehicle validation
+remains NOT VERIFIED; final on-device 3.0.0 UI validation is pending user testing.**
+
+## What is in this release
+
+- Royal Obsidian native Views/Canvas redesign with Obsidian Night + Champagne Gold default/Sapphire
+  accent, Day/Stealth modes, Micro-Meters/Minimal Numbers toggle, critical alert chime + banner,
+  ~8 s post-persistence Trip Summary and isolated DEMO mode.
+- Drive centerpiece OEM horizontal fuel-economy cluster, four dynamic micro-meter tiles, Advanced
+  cockpit with vector icons, status badges and centre-zero STFT/LTFT gauges.
+- Tiered polling + `ATAT1`, Adapter & PID Health screen with sanitised diagnostic log.
+- Fuel-trim-corrected MAP/IAT/RPM speed-density, `dt`-integrated average km/L, Range `012F`/trip
+  fallback, ±20% calibration slider, non-petrol honest unavailability.
+- Evidence-gated health (`-- / NOT VERIFIED` offline), crash-safe `INTERRUPTED` trips (Room schema
+  v4), `.volt` JSON backup/restore, clean PDF/CSV reports.
+- Android API 24–37 compatibility fixes: pinned dialog footers (~85% max height), offline speed lock
+  removed (only manual Mode 04 keeps the fresh parked gate), RHD rail clipping fixed, 2-col Quick
+  Actions, compact Adapter dialog, adaptive portrait/landscape, `minSdk 24`, `resizeableActivity`,
+  `connectedDevice` FGS, API 37 `ACCESS_LOCAL_NETWORK` declaration/helper, clean Bluetooth EOF.
+- Includes 2.1.0 Checkpoint 1 (`0aae277`): offline vehicle catalogue and simplified garage.
+
+Full itemised list: [../CHANGELOG.md](../CHANGELOG.md) · Product doc: [../DOCUMENT.md](../DOCUMENT.md).
+
+## Build verification (this environment, 2026-12-20)
+
+- `./gradlew :app:assembleRelease --console=plain --offline` — **BUILD SUCCESSFUL**.
+- `./gradlew testDebugUnitTest --console=plain --offline` — **BUILD SUCCESSFUL**: **291 tests,
+  0 failures, 0 errors, 0 skipped** (`:app` 52, `:core-obd` 119, `:core-fuel` 78, `:core-data` 42).
+- `./gradlew lintDebug --console=plain --offline` — **BUILD SUCCESSFUL**, **0 errors**, 32 warnings.
+
+| Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
+| --- | --- | ---: | --- | --- |
+| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `3.0.0` | 6,021,374 | `12b8c941189a2f084a6397dc693bb68c860f0daf5040d98fc5d38d6f92001a1c` | Release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
+
+- APK metadata: `minSdk 24`, `compileSdk`/`targetSdk` 36, no native `.so` libraries
+  (ABI-independent; `armeabi-v7a` + `arm64-v8a` supported and configured in `abiFilters`).
+- Signed with the existing external keystore via gitignored `keystore.properties`; see
+  [SIGNING.md](SIGNING.md).
+
+## Distribution
+
+- GitHub Release **v3.0.0** with `VOLT-AutoScan-v3.0.0-release.apk`.
+- Local copy: `~/storage/downloads/VOLT-AutoScan-v3.0.0-release.apk` (also works via
+  `~/volt-releases/`).
+- Physical adapter/ECU/vehicle communication remains **NOT VERIFIED**.
+
+---
+
+# Release 2.0.0 — VOLT AutoScan (historical)
 
 Released: 2026-12-18
 `versionCode`: **3** · `versionName`: **2.0.0** · `minSdk`: 29 (Android 10) · `compileSdk`/`targetSdk`: 35 · JVM target: 17

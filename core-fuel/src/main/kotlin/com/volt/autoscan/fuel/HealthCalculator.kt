@@ -40,6 +40,13 @@ data class HealthInputs(
 
 data class HealthCategory(val area: HealthArea, val score: Int, val weight: Int, val factors: List<String>, val missing: List<String>)
 
+/** How much evidence backs an assessment. Only SUFFICIENT may be presented as a numeric score. */
+enum class HealthEvidence(val label: String) {
+    INSUFFICIENT("NOT VERIFIED"),
+    PARTIAL("PARTIAL"),
+    SUFFICIENT("VERIFIED")
+}
+
 data class HealthAssessment(
     val overall: Int,
     val confidence: Confidence,
@@ -48,9 +55,18 @@ data class HealthAssessment(
     val criticalFaults: List<String>,
     val missingInformation: List<String>,
     val notes: List<String>,
-    val informationalOnly: Boolean = true
+    val informationalOnly: Boolean = true,
+    val evidence: HealthEvidence = HealthEvidence.INSUFFICIENT
 ) {
     val disclaimer: String get() = "Informational assessment only — not a certified mechanical inspection."
+
+    /** A numeric 0–100 score is only meaningful with a completed DTC scan and live evidence. */
+    val verified: Boolean get() = evidence == HealthEvidence.SUFFICIENT
+
+    /** Never show a fabricated number: unverified assessments display as "--". */
+    val displayOverall: String get() = if (verified) overall.toString() else "--"
+
+    val evidenceLabel: String get() = if (verified) evidence.label else "NOT VERIFIED"
 }
 
 /**
@@ -106,8 +122,7 @@ object HealthCalculator {
         if (inputs.coolantC != null) {
             val c = inputs.coolantC
             when {
-                c >= 115.0 -> { scores[HealthArea.COOLING] = (scores.getValue(HealthArea.COOLING) - 65).coerceAtLeast(0); factors.getValue(HealthArea.COOLING) += "Coolant temperature ${fmt(c)} °C is in the overheating range"; critical += "Engine coolant temperature ${fmt(c)} °C (overheating threshold ≥ 115 °C)" }
-                c >= 105.0 -> { scores[HealthArea.COOLING] = (scores.getValue(HealthArea.COOLING) - 30).coerceAtLeast(0); factors.getValue(HealthArea.COOLING) += "Coolant temperature ${fmt(c)} °C is unusually high" }
+                c >= 105.0 -> { scores[HealthArea.COOLING] = (scores.getValue(HealthArea.COOLING) - 65).coerceAtLeast(0); factors.getValue(HealthArea.COOLING) += "Coolant temperature ${fmt(c)} °C is in the overheating range"; critical += "Engine coolant temperature ${fmt(c)} °C (critical threshold ≥ 105 °C)" }
                 c >= 100.0 -> { scores[HealthArea.COOLING] = (scores.getValue(HealthArea.COOLING) - 10).coerceAtLeast(0); factors.getValue(HealthArea.COOLING) += "Coolant temperature ${fmt(c)} °C is elevated" }
                 c < -20.0 -> factors.getValue(HealthArea.COOLING) += "Coolant sensor reading ${fmt(c)} °C is implausible or extremely cold"
                 else -> factors.getValue(HealthArea.COOLING) += "Coolant temperature ${fmt(c)} °C is within the normal operating range"
@@ -122,7 +137,7 @@ object HealthCalculator {
         if (v != null) {
             if (engineOn) {
                 when {
-                    v < 11.5 -> { scores[HealthArea.CHARGING] = (scores.getValue(HealthArea.CHARGING) - 55).coerceAtLeast(0); factors.getValue(HealthArea.CHARGING) += "Control module voltage ${fmt(v)} V is critically low while the engine is running"; critical += "Charging voltage ${fmt(v)} V with engine running (below 11.5 V)" }
+                    v < 11.8 -> { scores[HealthArea.CHARGING] = (scores.getValue(HealthArea.CHARGING) - 55).coerceAtLeast(0); factors.getValue(HealthArea.CHARGING) += "Control module voltage ${fmt(v)} V is critically low while the engine is running"; critical += "Charging voltage ${fmt(v)} V with engine running (below 11.8 V)" }
                     v < 12.2 -> { scores[HealthArea.CHARGING] = (scores.getValue(HealthArea.CHARGING) - 30).coerceAtLeast(0); factors.getValue(HealthArea.CHARGING) += "Control module voltage ${fmt(v)} V is low with the engine running" }
                     v < 12.9 -> { scores[HealthArea.CHARGING] = (scores.getValue(HealthArea.CHARGING) - 12).coerceAtLeast(0); factors.getValue(HealthArea.CHARGING) += "Control module voltage ${fmt(v)} V is below typical charging range" }
                     v < 13.2 -> { scores[HealthArea.CHARGING] = (scores.getValue(HealthArea.CHARGING) - 3).coerceAtLeast(0); factors.getValue(HealthArea.CHARGING) += "Control module voltage ${fmt(v)} V is slightly low (some vehicles use smart charging)" }
@@ -211,6 +226,30 @@ object HealthCalculator {
             else -> Confidence.LOW
         }
 
+        // Evidence gate: a score is only defensible with a completed DTC scan plus at least
+        // three of four independent live evidence categories (coolant, charging voltage with a
+        // confirmed running engine, fuel trims, validated sensor inventory). Anything less is
+        // presented as NOT VERIFIED rather than a misleading 100/100.
+        val liveSignals = listOf(
+            inputs.coolantC != null,
+            inputs.voltageV != null && engineOn,
+            inputs.stftPercent != null || inputs.ltftPercent != null,
+            tested > 0,
+        ).count { it }
+        val evidence = when {
+            !inputs.dtcScanAvailable -> HealthEvidence.INSUFFICIENT
+            liveSignals >= 3 && confidence >= 45 -> HealthEvidence.SUFFICIENT
+            liveSignals >= 2 -> HealthEvidence.PARTIAL
+            else -> HealthEvidence.INSUFFICIENT
+        }
+        if (evidence != HealthEvidence.SUFFICIENT) {
+            notes += "Health score is not verified: " + when {
+                !inputs.dtcScanAvailable -> "run a diagnostic trouble code scan first."
+                liveSignals < 2 -> "not enough independent live signals were available."
+                else -> "confidence is too low to present a score."
+            }
+        }
+
         // --- Overall ----------------------------------------------------------------------------
         var weighted = 0.0
         var totalWeight = 0
@@ -226,7 +265,7 @@ object HealthCalculator {
 
         if (critical.isNotEmpty()) notes += "One or more critical findings are present. The overall score is capped so these are never hidden."
         if (missing.isNotEmpty()) notes += "Missing information reduces confidence, not the score."
-        return HealthAssessment(overall, conf, confidence, categories, critical.toList(), missing.toList(), notes.toList())
+        return HealthAssessment(overall, conf, confidence, categories, critical.toList(), missing.toList(), notes.toList(), evidence = evidence)
     }
 
     private fun fmt(v: Double): String = java.lang.String.format(java.util.Locale.US, "%.1f", v)

@@ -6,9 +6,9 @@ plugins {
 
 android {
     namespace = "com.volt.autoscan.data"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
-        minSdk = 29
+        minSdk = 24
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments += mapOf("room.schemaLocation" to "$projectDir/schemas", "room.incremental" to "true")

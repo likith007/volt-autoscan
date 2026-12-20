@@ -4,7 +4,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -74,8 +73,8 @@ object EncryptedBackup {
         if (json.isBlank()) throw BackupException("Cannot encrypt an empty backup")
         val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
         val iv = ByteArray(IV_BYTES).also(random::nextBytes)
-        val saltText = Base64.getEncoder().encodeToString(salt)
-        val ivText = Base64.getEncoder().encodeToString(iv)
+        val saltText = BackupBase64.encodeToString(salt)
+        val ivText = BackupBase64.encodeToString(iv)
         val aad = additionalData(VERSION, iterations, saltText, ivText)
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -90,7 +89,7 @@ object EncryptedBackup {
             envelope.put("cipher", CIPHER)
             envelope.put("salt", saltText)
             envelope.put("iv", ivText)
-            envelope.put("ciphertext", Base64.getEncoder().encodeToString(sealed))
+            envelope.put("ciphertext", BackupBase64.encodeToString(sealed))
             return envelope.toString(2)
         } catch (e: GeneralSecurityException) {
             throw BackupException("Could not encrypt the backup on this device", e)
@@ -136,9 +135,9 @@ object EncryptedBackup {
         val iv: ByteArray
         val sealed: ByteArray
         try {
-            salt = Base64.getDecoder().decode(saltText)
-            iv = Base64.getDecoder().decode(ivText)
-            sealed = Base64.getDecoder().decode(cipherText)
+            salt = BackupBase64.decode(saltText)
+            iv = BackupBase64.decode(ivText)
+            sealed = BackupBase64.decode(cipherText)
         } catch (e: IllegalArgumentException) {
             throw BackupException("Encrypted backup header is malformed", e)
         }

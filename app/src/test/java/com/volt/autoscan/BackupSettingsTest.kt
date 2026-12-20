@@ -12,13 +12,15 @@ class BackupSettingsTest {
         assertEquals(
             setOf(
                 "vehicle_name", "displacement_cc", "cylinders", "fuel_blend", "volumetric_efficiency",
-                "calibration_factor", "fuel_price_per_litre", "currency_symbol", "theme", "rail_side",
-                "gauge_max_lph", "alert_coolant_warn_c", "alert_coolant_critical_c",
+                "calibration_factor", "fuel_price_per_litre", "currency_symbol", "theme", "accent_choice",
+                "rail_side", "gauge_max_lph", "alert_coolant_warn_c", "alert_coolant_critical_c",
                 "alert_voltage_low_v", "alert_voltage_high_v", "alert_rpm_high",
+                "dashboard_style", "demo_mode", "alert_chime", "alert_muted", "tank_capacity_l",
             ),
             map.keys,
         )
         assertEquals("NIGHT", map["theme"])
+        assertEquals("GOLD", map["accent_choice"])
         assertEquals("RIGHT", map["rail_side"])
         assertEquals("E10", map["fuel_blend"])
     }

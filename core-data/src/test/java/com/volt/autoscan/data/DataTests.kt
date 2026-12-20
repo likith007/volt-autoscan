@@ -81,6 +81,7 @@ class BackupCodecTest {
         assertEquals("1.0.0", decoded.appVersion)
         assertEquals(doc.vehicleLabel, decoded.vehicleLabel)
         assertEquals(doc.trips.size, decoded.trips.size)
+        assertEquals("COMPLETED", decoded.trips[0].tripStatus)
         // IDs are deliberately zeroed on decode so restore assigns fresh keys.
         assertTrue(decoded.trips.all { it.id == 0L })
         assertEquals(doc.trips[1].copy(id = 0), decoded.trips[1])
@@ -99,6 +100,18 @@ class BackupCodecTest {
         assertEquals(mapOf("fuel_blend" to "E20", "rail_side" to "right", "theme" to "night"), decoded.settings)
         // Re-encoding the decoded doc is stable and yields an identical document.
         assertEquals(decoded.exportedAtMs, BackupCodec.decode(BackupCodec.encode(decoded)).exportedAtMs)
+    }
+
+    @Test fun interruptedTripStatusRoundTripsAndLegacyTripsDefaultCompleted() {
+        val interrupted = trip().copy(tripStatus = "INTERRUPTED", dataQualityNote = "recovered after interruption")
+        val doc = BackupDocument(exportedAtMs = 1, trips = listOf(interrupted), settings = mapOf("tripStatus" to "ignored"))
+        val decoded = BackupCodec.decode(BackupCodec.encode(doc))
+        assertEquals("INTERRUPTED", decoded.trips.single().tripStatus)
+        assertEquals("recovered after interruption", decoded.trips.single().dataQualityNote)
+        assertEquals("COMPLETED", BackupCodec.decode(BackupCodec.encode(document())).trips[0].tripStatus)
+        // Unknown status values are never trusted from a backup; they restore as COMPLETED.
+        val weird = BackupCodec.encode(doc).replace("\"INTERRUPTED\"", "\"CORRUPTED\"")
+        assertEquals("COMPLETED", BackupCodec.decode(weird).trips.single().tripStatus)
     }
 
     @Test fun nullFieldsRoundTripAsNull() {
@@ -545,6 +558,9 @@ class ReportExporterTest {
         assertTrue(text.startsWith("%PDF-1.4\n"))
         assertTrue(text.contains("/Count 1"))
         assertTrue(text.contains("VOLT AutoScan Vehicle Report"))
+        // Recovered trips are visibly flagged in the report.
+        val interrupted = data.copy(trips = listOf(data.trips.first().copy(tripStatus = "INTERRUPTED")))
+        assertTrue(ReportPdf.buildLines(interrupted).any { it.contains("[INTERRUPTED]") })
 
         // Force pagination with many maintenance items.
         val many = data.copy(maintenance = (1..150).map { MaintenanceItemEntity(id = it.toLong(), title = "Item $it", createdAtMs = it.toLong()) })

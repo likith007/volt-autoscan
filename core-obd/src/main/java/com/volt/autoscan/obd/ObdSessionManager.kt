@@ -394,10 +394,15 @@ class ObdSessionManager(
                 }
                 attempt = 0
                 lastError = null
+                val fastSuffix = initialization.info.fastResponseSuffix
                 val engine = monitorEngineFactory(
                     { pid ->
                         diagnosticGate.withLock {
-                            client.queryPid(pid, timeoutMs = pollTimeoutMs, retries = 1)
+                            // Fast-response suffix only for verified standard Mode 01 PIDs on a single-ECU CAN bus.
+                            client.queryPid(
+                                pid, timeoutMs = pollTimeoutMs, retries = 1,
+                                fastSuffix = fastSuffix && PidCatalog.contains(pid),
+                            )
                         }
                     },
                     {

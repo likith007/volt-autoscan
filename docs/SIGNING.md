@@ -1,11 +1,13 @@
 # Signing the release APK
 
-For 2.0.0, the release APK was signed with the user-confirmed external keystore
-(`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, certificate `CN=VOLT Launcher`) supplied via
-environment variables at build time; the keystore and passwords are not in this repository. No
-keystore was generated or guessed. The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is
-signed with the standard Android debug key. Without signing environment variables the release
-build remains unsigned (`app/build/outputs/apk/release/app-release-unsigned.apk`).
+Release 2.0.0 and 3.0.0 APKs were signed with the user-confirmed existing external keystore
+(`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, certificate `CN=VOLT Launcher`, cert SHA-256
+`65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). For 3.0.0 the existing local
+keystore is wired through the gitignored root `keystore.properties` (or environment variables);
+the keystore and passwords are not in this repository. No keystore was generated or guessed. The
+debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is signed with the standard Android debug
+key. Without signing configuration the release build remains unsigned
+(`app/build/outputs/apk/release/app-release-unsigned.apk`).
 
 ## 1. Create the keystore (once, keep it safe)
 
@@ -25,9 +27,10 @@ keytool -genkeypair -v \
 
 `app/build.gradle.kts` reads signing material only from real, user-supplied inputs. No keystore is auto-generated. Supported configuration, in precedence order:
 
-1. **`VOLT_KEYSTORE_BASE64`** — base64-encoded `.jks` (MIME decoder; whitespace tolerated). Requires `VOLT_KEYSTORE_PASSWORD`. Gradle decodes it to `app/build/signing/volt-autoscan-release.jks` (build output, never committed) and uses that file. Invalid base64 or missing password fails configuration with a clear error.
-2. **`VOLT_KEYSTORE_PATH`** — path to an existing `.jks` file. Requires `VOLT_KEYSTORE_PASSWORD`.
-3. **Default path** — if only `VOLT_KEYSTORE_PASSWORD` is set, uses `~/keystores/volt-autoscan.jks` when that file exists.
+1. **Environment variables** — `VOLT_KEYSTORE_BASE64` (base64-encoded `.jks`, MIME decoder; requires `VOLT_KEYSTORE_PASSWORD`, written to `app/build/signing/` only), or `VOLT_KEYSTORE_PATH` (existing `.jks`, requires `VOLT_KEYSTORE_PASSWORD`), or `VOLT_KEYSTORE_PASSWORD` alone with the default `~/keystores/volt-autoscan.jks` when present.
+2. **Gitignored `keystore.properties`** at the repository root — standard keys `storeFile`, `storePassword`, `keyAlias`, `keyPassword`; a relative `storeFile` is resolved against the properties file directory. `.gitignore` excludes it. Never commit it.
+
+Environment variables take precedence over `keystore.properties`. Without any complete configuration the release build remains unsigned.
 
 Optional variables:
 - `VOLT_KEY_ALIAS` — defaults to `volt-autoscan`.

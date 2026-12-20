@@ -153,9 +153,10 @@ class AdapterTargetSettingsTest {
             BackupSettings.KEY_VEHICLE_NAME, BackupSettings.KEY_DISPLACEMENT, BackupSettings.KEY_CYLINDERS,
             BackupSettings.KEY_FUEL_BLEND, BackupSettings.KEY_VE, BackupSettings.KEY_CALIBRATION,
             BackupSettings.KEY_FUEL_PRICE, BackupSettings.KEY_CURRENCY, BackupSettings.KEY_THEME,
-            BackupSettings.KEY_RAIL_SIDE, BackupSettings.KEY_GAUGE_MAX, BackupSettings.KEY_COOLANT_WARN,
+            BackupSettings.KEY_ACCENT, BackupSettings.KEY_RAIL_SIDE, BackupSettings.KEY_GAUGE_MAX, BackupSettings.KEY_COOLANT_WARN,
             BackupSettings.KEY_COOLANT_CRIT, BackupSettings.KEY_VOLTAGE_LOW, BackupSettings.KEY_VOLTAGE_HIGH,
-            BackupSettings.KEY_RPM_HIGH,
+            BackupSettings.KEY_RPM_HIGH, BackupSettings.KEY_DASHBOARD_STYLE, BackupSettings.KEY_DEMO_MODE,
+            BackupSettings.KEY_ALERT_CHIME, BackupSettings.KEY_ALERT_MUTED, BackupSettings.KEY_TANK_CAPACITY,
         )
         assertEquals(expectedKeys, backup.keys)
         val joined = backup.values.joinToString("|")

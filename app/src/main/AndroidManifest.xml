@@ -25,6 +25,10 @@
     <!-- Local Wi-Fi TCP adapter sockets and manual GitHub release check. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 14+ connectedDevice foreground service prerequisite for Wi-Fi TCP sessions. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- Android 17 (API 37) local-network socket access; requested at runtime when applicable. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:targetApi="37" />
 
     <application
         android:name=".VoltApp"
@@ -51,7 +55,9 @@
         <activity
             android:name=".MainActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density"
             android:launchMode="singleTop"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize" />
 
         <service

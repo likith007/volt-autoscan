@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.provider.Settings
 import android.util.AttributeSet
 import android.view.View
@@ -17,7 +18,7 @@ import com.volt.autoscan.theme.VoltPalette
 /** Respects the system animator scale / remove-animations accessibility choice. */
 object Motion {
     fun animationsEnabled(context: Context): Boolean {
-        if (!ValueAnimator.areAnimatorsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) return false
         return runCatching {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         }.getOrDefault(true)

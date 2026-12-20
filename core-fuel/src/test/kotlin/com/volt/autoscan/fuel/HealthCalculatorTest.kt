@@ -94,12 +94,14 @@ class HealthCalculatorTest {
         assertTrue(a.overall > 40 && a.overall < 100)
     }
 
-    @Test fun elevatedCoolantReducesCoolingBySeverityTier() {
+    @Test fun elevatedCoolantReducesCoolingAnd105IsCritical() {
         val warm = HealthCalculator.assess(healthyInputs().copy(coolantC = 101.0))
         assertEquals(90, warm.categories.first { it.area == HealthArea.COOLING }.score)
+        assertTrue(warm.criticalFaults.isEmpty())
         val hot = HealthCalculator.assess(healthyInputs().copy(coolantC = 106.0))
-        assertEquals(70, hot.categories.first { it.area == HealthArea.COOLING }.score)
-        assertTrue(hot.criticalFaults.isEmpty())
+        assertTrue(hot.categories.first { it.area == HealthArea.COOLING }.score <= 35)
+        assertTrue(hot.criticalFaults.any { it.contains("105") || it.contains("coolant", ignoreCase = true) })
+        assertTrue(hot.overall <= 40)
     }
 
     @Test fun chargingIsOnlyPenalisedWhenEngineRunning() {
@@ -123,6 +125,10 @@ class HealthCalculatorTest {
         assertEquals(90, HealthCalculator.assess(healthyInputs().copy(voltageV = 15.0)).categories.first { it.area == HealthArea.CHARGING }.score)
         assertEquals(97, HealthCalculator.assess(healthyInputs().copy(voltageV = 13.0)).categories.first { it.area == HealthArea.CHARGING }.score)
         assertEquals(70, HealthCalculator.assess(healthyInputs().copy(voltageV = 12.0)).categories.first { it.area == HealthArea.CHARGING }.score)
+        val criticalLow = HealthCalculator.assess(healthyInputs().copy(voltageV = 11.7))
+        assertEquals(45, criticalLow.categories.first { it.area == HealthArea.CHARGING }.score)
+        assertTrue(criticalLow.criticalFaults.any { it.contains("11.7") })
+        assertTrue(criticalLow.overall <= 40)
     }
 
     @Test fun fuelTrimSeverityTiersAndCombinedValue() {
@@ -177,5 +183,37 @@ class HealthCalculatorTest {
         val a = HealthCalculator.assess(healthyInputs().copy(engineRunning = null, voltageV = 10.5))
         assertTrue(a.criticalFaults.none { it.contains("Charging") })
         assertEquals(100, a.categories.first { it.area == HealthArea.CHARGING }.score)
+    }
+
+    @Test fun healthyEvidenceIsVerifiedAndShowsNumericScore() {
+        val a = HealthCalculator.assess(healthyInputs())
+        assertEquals(HealthEvidence.SUFFICIENT, a.evidence)
+        assertTrue(a.verified)
+        assertEquals("100", a.displayOverall)
+    }
+
+    @Test fun noDtcScanIsNeverPresentedAsAVerifiedScore() {
+        val a = HealthCalculator.assess(healthyInputs().copy(dtcScanAvailable = false))
+        assertEquals(HealthEvidence.INSUFFICIENT, a.evidence)
+        assertFalse(a.verified)
+        assertEquals("--", a.displayOverall)
+        assertEquals("NOT VERIFIED", a.evidenceLabel)
+        assertTrue(a.notes.any { it.contains("not verified", ignoreCase = true) })
+    }
+
+    @Test fun coolantOnlyEvidenceIsNotVerifiedEvenThoughCoolingLooksPerfect() {
+        val inputs = HealthInputs(coolantC = 85.0, sensorsWorking = 1, dtcScanAvailable = true, coolantSensorAdvertised = true)
+        val a = HealthCalculator.assess(inputs)
+        assertEquals(HealthEvidence.PARTIAL, a.evidence)
+        assertFalse(a.verified)
+        assertEquals("--", a.displayOverall)
+        assertEquals(100, a.categories.first { it.area == HealthArea.COOLING }.score)
+    }
+
+    @Test fun noEvidenceAtAllIsInsufficient() {
+        val a = HealthCalculator.assess(HealthInputs())
+        assertEquals(HealthEvidence.INSUFFICIENT, a.evidence)
+        assertFalse(a.verified)
+        assertEquals("--", a.displayOverall)
     }
 }

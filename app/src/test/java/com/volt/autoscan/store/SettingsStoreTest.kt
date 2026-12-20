@@ -1,8 +1,10 @@
 package com.volt.autoscan.store
 
 import android.content.SharedPreferences
+import com.volt.autoscan.AccentChoice
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.BackupSettings
+import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.RailSide
 import com.volt.autoscan.ThemeMode
 import com.volt.autoscan.data.VehicleEntity
@@ -159,7 +161,7 @@ class SettingsStoreTest {
         val desired = AppSettings(
             vehicleName = "Restored car", displacementCc = 2000.0, cylinders = 6, fuelBlend = FuelBlend.E20,
             volumetricEfficiency = 0.90, calibrationFactor = 1.20, fuelPricePerLitre = 100.0,
-            currencySymbol = "€", themeMode = ThemeMode.DAY, railSide = RailSide.LEFT,
+            currencySymbol = "€", themeMode = ThemeMode.DAY, accentChoice = AccentChoice.SAPPHIRE, railSide = RailSide.LEFT,
             gaugeMaxLph = 40.0, coolantWarnC = 90.0, coolantCriticalC = 105.0,
             voltageLowV = 11.0, voltageHighV = 16.0, rpmHigh = 6500.0,
         )
@@ -168,8 +170,9 @@ class SettingsStoreTest {
         val map = BackupSettings.toMap(desired)
 
         val changed = store.applyBackupMap(map, applyVehicleFields = false)
-        assertEquals(setOf(BackupSettings.KEY_THEME, BackupSettings.KEY_RAIL_SIDE), changed.keys)
+        assertEquals(setOf(BackupSettings.KEY_THEME, BackupSettings.KEY_ACCENT, BackupSettings.KEY_RAIL_SIDE), changed.keys)
         assertEquals(ThemeMode.DAY, store.settings.value.themeMode)
+        assertEquals(AccentChoice.SAPPHIRE, store.settings.value.accentChoice)
         assertEquals(RailSide.LEFT, store.settings.value.railSide)
         // Vehicle profile, fuel assumptions and thresholds are never overwritten by a v2 restore.
         assertEquals(AppSettings().vehicleName, store.settings.value.vehicleName)
@@ -189,9 +192,11 @@ class SettingsStoreTest {
         val desired = AppSettings(
             vehicleName = "Restored car", displacementCc = 2000.0, cylinders = 6, fuelBlend = FuelBlend.E20,
             volumetricEfficiency = 0.90, calibrationFactor = 1.20, fuelPricePerLitre = 100.0,
-            currencySymbol = "€", themeMode = ThemeMode.DAY, railSide = RailSide.LEFT,
-            gaugeMaxLph = 40.0, coolantWarnC = 90.0, coolantCriticalC = 105.0,
+            currencySymbol = "€", themeMode = ThemeMode.DAY, accentChoice = AccentChoice.SAPPHIRE, railSide = RailSide.LEFT,
+            gaugeMaxLph = 40.0, coolantWarnC = 90.0, coolantCriticalC = 108.0,
             voltageLowV = 11.0, voltageHighV = 16.0, rpmHigh = 6500.0,
+            dashboardStyle = DashboardStyle.MINIMAL_NUMBERS, demoMode = true, alertChime = false,
+            alertMuted = true, tankCapacityL = 52.0,
         )
         val prefs = FakeSharedPreferences()
         val store = SettingsStore(prefs)
@@ -207,6 +212,7 @@ class SettingsStoreTest {
         assertEquals(desired.fuelPricePerLitre, s.fuelPricePerLitre, 0.0)
         assertEquals(desired.currencySymbol, s.currencySymbol)
         assertEquals(desired.themeMode, s.themeMode)
+        assertEquals(desired.accentChoice, s.accentChoice)
         assertEquals(desired.railSide, s.railSide)
         assertEquals(desired.gaugeMaxLph, s.gaugeMaxLph, 0.0)
         assertEquals(desired.coolantWarnC, s.coolantWarnC, 0.0)
@@ -214,6 +220,11 @@ class SettingsStoreTest {
         assertEquals(desired.voltageLowV, s.voltageLowV, 0.0)
         assertEquals(desired.voltageHighV, s.voltageHighV, 0.0)
         assertEquals(desired.rpmHigh, s.rpmHigh, 0.0)
+        assertEquals(desired.dashboardStyle, s.dashboardStyle)
+        assertEquals(desired.demoMode, s.demoMode)
+        assertEquals(desired.alertChime, s.alertChime)
+        assertEquals(desired.alertMuted, s.alertMuted)
+        assertEquals(desired.tankCapacityL, s.tankCapacityL, 0.0)
         // Invalid values in a map are ignored rather than corrupting stored settings.
         val ignored = store.applyBackupMap(mapOf(
             BackupSettings.KEY_DISPLACEMENT to "1",

@@ -1,9 +1,51 @@
+# Gradle / Kotlin / IDE
 .gradle/
 .kotlin/
 .idea/
-local.properties
-**/build/
 *.iml
-.DS_Store
+.kotlin/
+local.properties
+
+# Build outputs
+build/
+**/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Signing and secrets — never commit keys, passwords or env dumps
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+keystore.properties
+signing.properties
+release.properties
+
+# Local backups and scratch material
+backup/
+*.bak
+*.orig
+*.rej
+*~
+*.swp
+scratch/
+*.tmp
+*.log
+*.hprof
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.sublime-*
+.vscode/

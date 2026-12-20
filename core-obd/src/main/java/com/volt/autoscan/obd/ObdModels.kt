@@ -107,6 +107,10 @@ data class PidDefinition(
     val supported: Boolean = true,
 )
 
+enum class DtcUrgency(val label: String) {
+    IMMEDIATE("Immediate — stop safely"), SOON("Inspect soon"), MONITOR("Monitor / emissions"), UNKNOWN("Unknown — consult service data")
+}
+
 data class DiagnosticCode(
     val code: String,
     val description: String,
@@ -117,6 +121,8 @@ data class DiagnosticCode(
     val likelyCauses: String = "",
     val nextChecks: String = "",
     val freezeFrame: Map<Int, String> = emptyMap(),
+    val urgency: DtcUrgency = DtcUrgency.UNKNOWN,
+    val plainLanguage: String = "",
 )
 
 enum class DtcMode(val mode: Int, val responseService: Int, val label: String) {

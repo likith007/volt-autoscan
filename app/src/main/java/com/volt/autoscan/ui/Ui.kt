@@ -284,9 +284,10 @@ class DialogHost(private val activity: Activity) {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dpInt(20), ctx.dpInt(4), ctx.dpInt(20), ctx.dpInt(14))
         }
-        val surface = LinearLayout(ctx).apply {
+        val surface = CappedDialogPanel(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.rounded(palette.surface, ctx.dp(18f), palette.outline, ctx.dpInt(1))
+            maxHeightPx = (dm.heightPixels * 0.85f).toInt()
         }
         val titleView = Ui.text(ctx, palette, title, 18f, palette.textPrimary, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -297,15 +298,19 @@ class DialogHost(private val activity: Activity) {
             setPadding(ctx.dpInt(20), ctx.dpInt(18), ctx.dpInt(20), ctx.dpInt(8))
         }
         header.addView(titleView)
-        surface.addView(header)
+        surface.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        // Header -> scrollable body with weight 1 -> pinned footer outside the ScrollView.
         build(content)
-        val scroll = MaxHeightScrollView(ctx).apply {
+        val scroll = ScrollView(ctx).apply {
             isFillViewport = false
-            maxHeightPx = (dm.heightPixels * 0.86f).toInt()
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        surface.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        surface.addView(
+            scroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
 
         val dialogRef = arrayOfNulls<AlertDialog>(1)
         val footer: LinearLayout? = if (actions.isNotEmpty()) {
@@ -356,31 +361,25 @@ class DialogHost(private val activity: Activity) {
                 rowUsed += needed
             }
             footer.addView(actionArea)
-            surface.addView(footer)
+            surface.addView(footer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-        // The outer layer handles system-bar/cutout/IME insets while the rounded surface stays
-        // centered in the remaining visible area. Actions live outside the scroll view (sticky).
+        // Outer layer handles system-bar/cutout/IME insets. The panel height is capped (~85% of
+        // the screen) by CappedDialogPanel while the footer stays pinned below the weighted scroll.
         val outer = FrameLayout(ctx).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            addView(surface, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         }
-        val updateScrollCap = {
-            val available = (dm.heightPixels - outer.paddingTop - outer.paddingBottom).coerceAtLeast(ctx.dpInt(200))
-            val chrome = (header.measuredHeight.takeIf { it > 0 } ?: ctx.dpInt(56)) +
-                ((footer?.measuredHeight ?: 0).takeIf { it > 0 } ?: if (footer == null) 0 else ctx.dpInt(64)) +
-                ctx.dpInt(16)
-            scroll.maxHeightPx = minOf((dm.heightPixels * 0.86f).toInt(), (available - chrome).coerceAtLeast(ctx.dpInt(140)))
-        }
+        val baseCap = (dm.heightPixels * 0.85f).toInt()
         ViewCompat.setOnApplyWindowInsetsListener(outer) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottom = maxOf(bars.bottom, ime.bottom)
             v.setPadding(bars.left, bars.top, bars.right, bottom)
-            updateScrollCap()
+            val available = (dm.heightPixels - bars.top - bottom - ctx.dpInt(8)).coerceAtLeast(ctx.dpInt(160))
+            surface.maxHeightPx = minOf(baseCap, available)
             insets
         }
-        surface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateScrollCap() }
         val dialog = AlertDialog.Builder(ctx).setView(outer).setCancelable(cancelable).create()
         dialogRef[0] = dialog
         dialog.setOnDismissListener { onDismiss?.invoke() }
@@ -395,7 +394,6 @@ class DialogHost(private val activity: Activity) {
             Ui.applyImmersiveBars(w, palette)
         }
         ViewCompat.requestApplyInsets(outer)
-        updateScrollCap()
         return dialog
     }
 
@@ -411,8 +409,12 @@ class DialogHost(private val activity: Activity) {
     fun closeDialogs() { /* dialogs are owned by callers; placeholder for symmetry */ }
 }
 
-/** Caps a dialog's scrollable content to a fraction of the screen and shrinks further when the IME resizes the window. */
-private class MaxHeightScrollView(context: Context) : ScrollView(context) {
+/**
+ * Dialog panel with a vertical LinearLayout body: header (wrap), weighted ScrollView (height 0,
+ * weight 1) and pinned footer (wrap). It is measured at most at [maxHeightPx] (~85% screen) and
+ * shrinks to natural content height when the content is shorter.
+ */
+private class CappedDialogPanel(context: Context) : LinearLayout(context) {
     var maxHeightPx: Int = Int.MAX_VALUE
         set(value) {
             if (field != value) {
@@ -422,11 +424,27 @@ private class MaxHeightScrollView(context: Context) : ScrollView(context) {
         }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (maxHeightPx == Int.MAX_VALUE) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
         val mode = MeasureSpec.getMode(heightMeasureSpec)
-        val cap = if (mode == MeasureSpec.UNSPECIFIED) maxHeightPx else minOf(maxHeightPx, MeasureSpec.getSize(heightMeasureSpec))
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        if (measuredHeight > cap) {
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.EXACTLY))
+        val cap = if (mode == MeasureSpec.UNSPECIFIED) maxHeightPx else minOf(MeasureSpec.getSize(heightMeasureSpec), maxHeightPx)
+        val cappedSpec = MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST)
+        super.onMeasure(widthMeasureSpec, cappedSpec)
+        // Find the weighted scroll child; shrink the panel to chrome + natural content if shorter.
+        var weighted: View? = null
+        for (i in 0 until childCount) {
+            val lp = getChildAt(i).layoutParams as? LayoutParams
+            if (lp != null && lp.weight > 0f) { weighted = getChildAt(i); break }
+        }
+        val content = (weighted as? ScrollView)?.getChildAt(0)
+        if (weighted != null && content != null) {
+            val chrome = measuredHeight - weighted.measuredHeight
+            val desired = (chrome + content.measuredHeight).coerceIn(0, cap)
+            if (desired < measuredHeight) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(desired, MeasureSpec.EXACTLY))
+            }
         }
     }
 }

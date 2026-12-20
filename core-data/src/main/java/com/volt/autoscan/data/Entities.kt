@@ -86,6 +86,8 @@ data class TripEntity(
     /** False means this trip stays in History but is excluded from Totals after a deliberate reset. */
     val includedInTotals: Boolean = true,
     @ColumnInfo(defaultValue = "1") val vehicleId: Long = 1L,
+    /** COMPLETED or INTERRUPTED (recovered from incremental active-session state after app/service death). */
+    @ColumnInfo(defaultValue = "COMPLETED") val tripStatus: String = "COMPLETED",
 )
 
 /** Durable state of the unfinished Current Session, one row per vehicle. */

@@ -74,7 +74,9 @@ object ReportPdf {
         val eco = ReportFormat.num(t.avgKmPerL, 1).padStart(5)
         val top = ReportFormat.num(t.maxSpeedKph, 0).padStart(3)
         val ints = t.connectionInterruptions.toString().padStart(2)
-        val flag = if (t.includedInTotals) "" else " [excluded from totals]"
+        val totalsFlag = if (t.includedInTotals) "" else " [excluded from totals]"
+        val statusFlag = if (t.tripStatus == "INTERRUPTED") " [INTERRUPTED]" else ""
+        val flag = "$statusFlag$totalsFlag"
         return "  $period  ${dur.padStart(3)}m ${dist.padStart(6)} ${fuel.padStart(6)} $eco  $top  $ints  " +
             "${t.fuelProvenance.take(11).padEnd(13)} ${t.fuelMethod.take(12).padEnd(14)} ${t.confidence}$flag"
     }

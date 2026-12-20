@@ -120,12 +120,12 @@ class FuelCalculatorTest {
         assertTrue(r.notes.any { it.contains("never combined with MAF or ECU", ignoreCase = true) })
         assertEquals(Confidence.LOW, r.confidence) // trims > 0 is conservative
 
-        // Huge trims are clamped to +/-25%.
+        // Combined trims are clamped to -50%..+50%.
         val huge = FuelCalculator.calculate(inputs.copy(stftPercent = 60.0, ltftPercent = 60.0), a)
-        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 25.0), huge.litresPerHour, 1e-5)
+        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 50.0), huge.litresPerHour, 1e-5)
     }
 
-    @Test fun speedDensityUsesLambdaAndSkipsTrimsWhenLambdaReliable() {
+    @Test fun speedDensityUsesLambdaAndAppliesValidTrimsOnce() {
         val a = FuelAssumptions(fuelBlend = FuelBlend.E0)
         val base = FuelInputs(
             rpm = 2500.0, speedKph = 70.0, mapKpa = 60.0, intakeTempC = 25.0, coolantC = 85.0,
@@ -134,17 +134,18 @@ class FuelCalculatorTest {
         val r1 = FuelCalculator.calculate(base, a)
         val r2 = FuelCalculator.calculate(base.copy(stftPercent = 15.0, ltftPercent = 10.0), a)
         assertClose(sdExpected(60.0, 25.0, 2500.0, afr = 0.98 * 14.7, trimPct = 0.0), r1.litresPerHour, 1e-5)
-        assertClose(r1.litresPerHour!!, r2.litresPerHour)
+        assertClose(sdExpected(60.0, 25.0, 2500.0, afr = 0.98 * 14.7, trimPct = 25.0), r2.litresPerHour, 1e-5)
+        assertEquals(1, r2.assumptionsUsed.count { it.contains("trim correction", ignoreCase = true) })
     }
 
-    @Test fun openLoopSpeedDensityDoesNotApplyClosedLoopTrims() {
+    @Test fun speedDensityAppliesValidTrimsEvenWhenOpenLoopReported() {
         val a = FuelAssumptions(fuelBlend = FuelBlend.E0)
         val inputs = FuelInputs(
             rpm = 2500.0, speedKph = 70.0, mapKpa = 60.0, intakeTempC = 25.0, coolantC = 85.0,
             loopStatus = LoopStatus.OPEN_LOOP, stftPercent = 20.0, ltftPercent = 10.0,
         )
         val r = FuelCalculator.calculate(inputs, a)
-        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 0.0), r.litresPerHour, 1e-5)
+        assertClose(sdExpected(60.0, 25.0, 2500.0, trimPct = 30.0), r.litresPerHour, 1e-5)
         assertTrue(r.notes.any { it.contains("Open-loop") })
     }
 
@@ -280,6 +281,31 @@ class FuelCalculatorTest {
         assertTrue(r.available)
         assertEquals("0.70", r.displayValue)
         assertNull(FuelCalculator.kmPerLitre(idle.speedKph, r.litresPerHour))
+    }
+
+    @Test fun rangeUsesFuelLevelAndTripCostFallbackWithoutFabricatingMissingData() {
+        assertEquals(310.0, FuelCalculator.remainingRangeKm(50.0, 45.0, 13.7777777778)!!, 1e-5)
+        assertNull(FuelCalculator.remainingRangeKm(null, 45.0, 15.0))
+        assertNull(FuelCalculator.remainingRangeKm(50.0, 45.0, null))
+        // Trip average fallback: 60 km / 4 L = 15 km/L.
+        assertEquals(337.5, FuelCalculator.remainingRangeKm(50.0, 45.0, null, 60.0, 4.0)!!, 1e-5)
+        // Fuel-used derivation from trip cost / price when direct litres are missing.
+        assertEquals(337.5, FuelCalculator.remainingRangeKm(50.0, 45.0, null, 60.0, null, 400.0, 100.0)!!, 1e-5)
+        // Invalid tank capacity falls back to 45 L; negative/NaN level is rejected.
+        assertEquals(337.5, FuelCalculator.remainingRangeKm(50.0, -5.0, 15.0)!!, 1e-5)
+        assertNull(FuelCalculator.remainingRangeKm(Double.NaN, 45.0, 15.0))
+    }
+
+    @Test fun idleRecognisesSpeedUpToTwoKphAndEconomyIsClampedToFifty() {
+        val ecu = FuelCalculator.calculate(FuelInputs(rpm = 800.0, speedKph = 2.0, fuelRateLph = 0.8), FuelAssumptions())
+        assertTrue(ecu.idle)
+        val maf = FuelCalculator.calculate(
+            FuelInputs(rpm = 800.0, speedKph = 2.0, mafGps = 3.0, coolantC = 85.0, loopStatus = LoopStatus.CLOSED_LOOP),
+            FuelAssumptions(),
+        )
+        assertTrue(maf.idle)
+        assertNull(FuelCalculator.kmPerLitre(60.0, 0.8)) // 75 km/L clamped out
+        assertEquals(50.0, FuelCalculator.kmPerLitre(50.0, 1.0)!!, 0.0)
     }
 
     @Test fun displaySmootherResetsOnNullAndGaps() {

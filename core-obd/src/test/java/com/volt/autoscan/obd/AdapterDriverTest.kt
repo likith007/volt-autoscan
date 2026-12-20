@@ -22,7 +22,7 @@ class AdapterDriverTest {
         val handler: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" ->
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" ->
                     if (includeAt) FakeObdTransport.FakeResponse("OK") else FakeObdTransport.FakeResponse("?")
                 "ATI" -> FakeObdTransport.FakeResponse(ati)
                 "STI" -> FakeObdTransport.FakeResponse(sti)
@@ -58,7 +58,7 @@ class AdapterDriverTest {
         assertEquals(AdapterRegistry.ELM327_DRIVER_ID, init.info.driverId)
         assertTrue(init.info.ecuVerified)
         assertEquals("41 00 BE 3F A8 13", init.info.initialPidBitmapResponse)
-        assertTrue(init.info.supportedInitCommands.containsAll(listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0", "ATI", "ATDPN")))
+        assertTrue(init.info.supportedInitCommands.containsAll(listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0", "ATI", "ATDPN")))
         assertTrue(init.info.unsupportedInitCommands.contains("STI"))
 
         val caps = init.capabilities
@@ -118,7 +118,7 @@ class AdapterDriverTest {
         val handler: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("?")
                 "STI" -> FakeObdTransport.FakeResponse("STN2120 v5.6.0")
                 "STDI" -> FakeObdTransport.FakeResponse("STN2120")

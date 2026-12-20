@@ -17,6 +17,16 @@ enum class RailSide(val label: String) {
     RIGHT("Right (default, RHD)"), LEFT("Left")
 }
 
+/** Royal Obsidian accent choice. Royal Champagne Gold is the default; Electric Sapphire is the alternative. */
+enum class AccentChoice(val label: String) {
+    GOLD("Royal Champagne Gold"), SAPPHIRE("Electric Sapphire")
+}
+
+/** DRIVE dashboard presentation. Royal micro-meters is the default; Minimal shows tabular numbers only. */
+enum class DashboardStyle(val label: String) {
+    ROYAL_MICRO_METERS("Royal Micro-Meters"), MINIMAL_NUMBERS("Minimal Numbers")
+}
+
 /**
  * Immutable user settings. Verified automotive defaults target the default vehicle:
  * 2011 Hyundai i20 PB 1.2 Kappa MPI, 1197 cc, 4 cylinders, petrol, VE 80–85%.
@@ -42,12 +52,19 @@ data class AppSettings(
     val calibrationFactor: Double = VehicleProfiles.default.defaultCalibrationFactor,
     val fuelPricePerLitre: Double = 0.0,
     val currencySymbol: String = "₹",
+    val tankCapacityL: Double = 45.0,
     val themeMode: ThemeMode = ThemeMode.NIGHT,
+    val accentChoice: AccentChoice = AccentChoice.GOLD,
     val railSide: RailSide = RailSide.RIGHT,
+    val dashboardStyle: DashboardStyle = DashboardStyle.ROYAL_MICRO_METERS,
+    /** Isolated demonstration state: no Room writes and no vehicle data are used while active. */
+    val demoMode: Boolean = false,
+    val alertChime: Boolean = true,
+    val alertMuted: Boolean = false,
     val gaugeMaxLph: Double = 30.0,
     val coolantWarnC: Double = 100.0,
-    val coolantCriticalC: Double = 115.0,
-    val voltageLowV: Double = 12.2,
+    val coolantCriticalC: Double = 105.0,
+    val voltageLowV: Double = 11.8,
     val voltageHighV: Double = 15.2,
     val rpmHigh: Double = 5500.0,
     val lastAdapterAddress: String? = null,
@@ -69,11 +86,13 @@ data class AppSettings(
     fun fuelAssumptions(): FuelAssumptions = FuelAssumptions(
         displacementCc = displacementCc,
         cylinders = cylinders,
+        fuelKind = fuelKind.toCoreFuelKind(),
         fuelBlend = fuelBlend,
         volumetricEfficiency = volumetricEfficiency,
         calibrationFactor = calibrationFactor,
         fuelPricePerLitre = fuelPricePerLitre,
         currencySymbol = currencySymbol,
+        tankCapacityL = tankCapacityL,
     )
 
     fun withVehicleEdits(
@@ -128,6 +147,7 @@ object BackupSettings {
     const val KEY_FUEL_PRICE = "fuel_price_per_litre"
     const val KEY_CURRENCY = "currency_symbol"
     const val KEY_THEME = "theme"
+    const val KEY_ACCENT = "accent_choice"
     const val KEY_RAIL_SIDE = "rail_side"
     const val KEY_GAUGE_MAX = "gauge_max_lph"
     const val KEY_COOLANT_WARN = "alert_coolant_warn_c"
@@ -135,6 +155,16 @@ object BackupSettings {
     const val KEY_VOLTAGE_LOW = "alert_voltage_low_v"
     const val KEY_VOLTAGE_HIGH = "alert_voltage_high_v"
     const val KEY_RPM_HIGH = "alert_rpm_high"
+    const val KEY_DASHBOARD_STYLE = "dashboard_style"
+    const val KEY_DEMO_MODE = "demo_mode"
+    const val KEY_ALERT_CHIME = "alert_chime"
+    const val KEY_ALERT_MUTED = "alert_muted"
+    const val KEY_TANK_CAPACITY = "tank_capacity_l"
+
+    val globalKeys: Set<String> = setOf(
+        KEY_THEME, KEY_ACCENT, KEY_RAIL_SIDE, KEY_DASHBOARD_STYLE, KEY_DEMO_MODE,
+        KEY_ALERT_CHIME, KEY_ALERT_MUTED, KEY_TANK_CAPACITY,
+    )
 
     fun toMap(s: AppSettings): Map<String, String> = mapOf(
         KEY_VEHICLE_NAME to s.vehicleName,
@@ -146,6 +176,7 @@ object BackupSettings {
         KEY_FUEL_PRICE to s.fuelPricePerLitre.toString(),
         KEY_CURRENCY to s.currencySymbol,
         KEY_THEME to s.themeMode.name,
+        KEY_ACCENT to s.accentChoice.name,
         KEY_RAIL_SIDE to s.railSide.name,
         KEY_GAUGE_MAX to s.gaugeMaxLph.toString(),
         KEY_COOLANT_WARN to s.coolantWarnC.toString(),
@@ -153,6 +184,11 @@ object BackupSettings {
         KEY_VOLTAGE_LOW to s.voltageLowV.toString(),
         KEY_VOLTAGE_HIGH to s.voltageHighV.toString(),
         KEY_RPM_HIGH to s.rpmHigh.toString(),
+        KEY_DASHBOARD_STYLE to s.dashboardStyle.name,
+        KEY_DEMO_MODE to s.demoMode.toString(),
+        KEY_ALERT_CHIME to s.alertChime.toString(),
+        KEY_ALERT_MUTED to s.alertMuted.toString(),
+        KEY_TANK_CAPACITY to s.tankCapacityL.toString(),
     )
 
     /** Applies only valid, in-range values; malformed entries are ignored rather than corrupting settings. */
@@ -167,6 +203,7 @@ object BackupSettings {
         map[KEY_FUEL_PRICE]?.toDoubleOrNull()?.let { if (SettingsValidator.validPrice(it)) s = s.copy(fuelPricePerLitre = it) }
         map[KEY_CURRENCY]?.trim()?.takeIf { it.isNotEmpty() }?.let { s = s.copy(currencySymbol = it.take(4)) }
         map[KEY_THEME]?.let { raw -> ThemeMode.entries.firstOrNull { it.name == raw }?.let { s = s.copy(themeMode = it) } }
+        map[KEY_ACCENT]?.let { raw -> AccentChoice.entries.firstOrNull { it.name == raw }?.let { s = s.copy(accentChoice = it) } }
         map[KEY_RAIL_SIDE]?.let { raw -> RailSide.entries.firstOrNull { it.name == raw }?.let { s = s.copy(railSide = it) } }
         map[KEY_GAUGE_MAX]?.toDoubleOrNull()?.let { if (SettingsValidator.validGaugeMax(it)) s = s.copy(gaugeMaxLph = it) }
         map[KEY_COOLANT_WARN]?.toDoubleOrNull()?.let { if (SettingsValidator.validCoolantWarn(it)) s = s.copy(coolantWarnC = it) }
@@ -174,6 +211,11 @@ object BackupSettings {
         map[KEY_VOLTAGE_LOW]?.toDoubleOrNull()?.let { if (SettingsValidator.validVoltage(it)) s = s.copy(voltageLowV = it) }
         map[KEY_VOLTAGE_HIGH]?.toDoubleOrNull()?.let { if (SettingsValidator.validVoltage(it)) s = s.copy(voltageHighV = it) }
         map[KEY_RPM_HIGH]?.toDoubleOrNull()?.let { if (SettingsValidator.validRpmHigh(it)) s = s.copy(rpmHigh = it) }
+        map[KEY_DASHBOARD_STYLE]?.let { raw -> DashboardStyle.entries.firstOrNull { it.name == raw }?.let { s = s.copy(dashboardStyle = it) } }
+        map[KEY_DEMO_MODE]?.trim()?.lowercase()?.let { if (it == "true" || it == "false") s = s.copy(demoMode = it == "true") }
+        map[KEY_ALERT_CHIME]?.trim()?.lowercase()?.let { if (it == "true" || it == "false") s = s.copy(alertChime = it == "true") }
+        map[KEY_ALERT_MUTED]?.trim()?.lowercase()?.let { if (it == "true" || it == "false") s = s.copy(alertMuted = it == "true") }
+        map[KEY_TANK_CAPACITY]?.toDoubleOrNull()?.let { if (SettingsValidator.validTankCapacity(it)) s = s.copy(tankCapacityL = it) }
         // Keep alert thresholds logically ordered without pushing repaired values out of range.
         if (s.coolantCriticalC <= s.coolantWarnC) {
             val repairedCritical = (s.coolantWarnC + 5.0).coerceAtMost(150.0)

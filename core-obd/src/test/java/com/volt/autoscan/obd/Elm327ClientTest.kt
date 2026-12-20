@@ -20,7 +20,7 @@ class Elm327ClientTest {
     ): (String) -> FakeObdTransport.FakeResponse = { cmd ->
         val r = when (cmd) {
             "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-            "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+            "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
             "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
             "0100" -> FakeObdTransport.FakeResponse(bitmap)
             "ATDPN" -> FakeObdTransport.FakeResponse("A6")
@@ -89,12 +89,13 @@ class Elm327ClientTest {
         assertEquals("ELM327 v2.1", info.identity)
         assertEquals("6", info.protocolCode)
         assertTrue(info.protocolDescription.contains("ISO 15765-4"))
-        assertTrue(info.supportedInitCommands.contains("ATE0"))
+        assertTrue(info.supportedInitCommands.containsAll(listOf("ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0")))
         assertEquals(ElmStatus.OK, ElmParser.classify("0100", info.initialPidBitmapResponse))
         assertTrue(transport.sentCommands.contains("ATZ"))
+        assertTrue(transport.sentCommands.contains("ATAT1"))
     }
 
-    @Test fun cloneAdapterWithoutOptionalAtCommandsStillInitialises() = runTest {
+    @Test fun adapterMissingRequiredAtCommandIsRejectedAsUnsupportedAdapter() = runTest {
         val transport = FakeObdTransport { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
@@ -104,11 +105,29 @@ class Elm327ClientTest {
             }
         }
         transport.open()
-        val info = Elm327Client(transport).initialize()
-        assertTrue(info.ecuVerified)
-        assertTrue(info.unsupportedInitCommands.contains("ATE0"))
-        assertTrue(info.unsupportedInitCommands.contains("ATDPN"))
-        assertEquals("ELM327 v1.5", info.identity)
+        val error = runCatching { Elm327Client(transport).initialize() }.exceptionOrNull() as ObdException
+        assertEquals(ObdErrorType.UNSUPPORTED_ADAPTER, error.error.type)
+        assertEquals(ConnectionStage.ADAPTER_INITIALIZING, error.error.stage)
+        assertTrue(error.error.message.contains("ATE0"))
+    }
+
+    @Test fun fastResponseSuffixIsOnlyAppliedOnRequestAndOnlyAcceptedWhenEchoed() = runTest {
+        val transport = FakeObdTransport { cmd ->
+            when (cmd) {
+                "010C" -> FakeObdTransport.FakeResponse("41 0C 1A F8")
+                "010C1" -> FakeObdTransport.FakeResponse("41 0C 1A F8")
+                else -> FakeObdTransport.FakeResponse("NO DATA")
+            }
+        }
+        transport.open()
+        val client = Elm327Client(transport)
+        val plain = client.queryPid(0x0C, retries = 0)
+        val fast = client.queryPid(0x0C, retries = 0, fastSuffix = true)
+        assertEquals(ElmStatus.OK, plain.outcome.status)
+        assertEquals(ElmStatus.OK, fast.outcome.status)
+        assertEquals(1726.0, fast.measurement!!.value!!, 0.001)
+        assertEquals("010C", transport.sentCommands[0])
+        assertEquals("010C1", transport.sentCommands[1])
     }
 
     @Test fun initializationFailuresAreClassified() = runTest {
@@ -120,7 +139,7 @@ class Elm327ClientTest {
         val unable = FakeObdTransport { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
                 "ATDPN" -> FakeObdTransport.FakeResponse("?")
                 else -> FakeObdTransport.FakeResponse("UNABLE TO CONNECT")

@@ -21,7 +21,7 @@ class TripTrackerTest {
             FuelProvenance.ECU_MEASURED -> Confidence.HIGH
             FuelProvenance.CALCULATED -> Confidence.MEDIUM
             FuelProvenance.ESTIMATED -> Confidence.LOW
-            FuelProvenance.UNAVAILABLE -> Confidence.NONE
+            FuelProvenance.MANUAL, FuelProvenance.UNAVAILABLE -> Confidence.NONE
         },
         method = method, fuelCut = cut, idle = idle,
     )
@@ -269,6 +269,8 @@ class TripTrackerTest {
         assertNotNull(done)
         assertEquals(saved.updatedAtMs, done!!.endedAtMs)
         assertEquals(saved.startedAtMs, done.startedAtMs)
+        assertEquals(TripStatus.INTERRUPTED, done.status)
+        assertTrue(done.dataQualityNote.contains("recovered", ignoreCase = true))
         assertNull(nextDay.snapshot())
     }
 
@@ -288,6 +290,7 @@ class TripTrackerTest {
         val finished = signal.ended
         assertNotNull(finished)
         assertEquals(saved.updatedAtMs, finished!!.endedAtMs)
+        assertEquals(TripStatus.INTERRUPTED, finished.status)
         assertTrue(signal.started)
         val fresh = signal.state!!
         assertEquals(now - 120_000L, fresh.startedAtMs)
@@ -333,5 +336,16 @@ class TripTrackerTest {
         assertTrue(done.dataQualityNote.contains("%"))
         // Estimated-provenance cut counts as valid fuel time with LOW base confidence.
         assertEquals(Confidence.LOW, done.confidence)
+    }
+
+    @Test fun normalCompletedTripIsNotMarkedInterrupted() {
+        val t = TripTracker()
+        t.onTelemetry(1_000, sample(800.0, 0.0))
+        t.onTelemetry(1_800, sample(800.0, 0.0))
+        t.onTelemetry(2_800, sample(1800.0, 25.0, lph = 2.0))
+        val done = t.finishParked(3_800)
+        assertNotNull(done)
+        assertEquals(TripStatus.COMPLETED, done!!.status)
+        assertFalse(done.dataQualityNote.contains("recovered", ignoreCase = true))
     }
 }

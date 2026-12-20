@@ -1,5 +1,6 @@
 package com.volt.autoscan.theme
 
+import com.volt.autoscan.AccentChoice
 import com.volt.autoscan.ThemeMode
 import com.volt.autoscan.store.SettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +23,9 @@ class ThemeController(
     private val wakeDurationMs: Long = 15_000L,
 ) {
     private val lock = Any()
-    private val _palette = MutableStateFlow(paletteFor(store.settings.value.themeMode, awake = false))
+    private val _palette = MutableStateFlow(
+        paletteFor(store.settings.value.themeMode, store.settings.value.accentChoice, awake = false)
+    )
     val palette: StateFlow<VoltPalette> = _palette.asStateFlow()
 
     private val _stealthAwake = MutableStateFlow(false)
@@ -32,18 +35,20 @@ class ThemeController(
     private var lastWakeAtMs: Long = 0L
     private var generation: Long = 0L
     private var lastMode: ThemeMode? = null
+    private var lastAccent: AccentChoice? = null
 
     init {
         scope.launch {
             store.settings.collect { s ->
                 synchronized(lock) {
-                    if (s.themeMode == lastMode) return@synchronized
+                    if (s.themeMode == lastMode && s.accentChoice == lastAccent) return@synchronized
                     lastMode = s.themeMode
+                    lastAccent = s.accentChoice
                     generation++
                     wakeJob?.cancel()
                     wakeJob = null
                     _stealthAwake.value = false
-                    _palette.value = paletteFor(s.themeMode, awake = false)
+                    _palette.value = paletteFor(s.themeMode, s.accentChoice, awake = false)
                 }
             }
         }
@@ -73,7 +78,8 @@ class ThemeController(
             if (_stealthAwake.value && now - lastWakeAtMs < 5_000L) return
             lastWakeAtMs = now
             _stealthAwake.value = true
-            _palette.value = VoltPalette.Night
+            val accent = store.settings.value.accentChoice
+            _palette.value = VoltPalette.baseFor(ThemeMode.NIGHT, accent)
             wakeJob?.cancel()
             val token = ++generation
             wakeJob = scope.launch {
@@ -81,15 +87,15 @@ class ThemeController(
                 synchronized(lock) {
                     if (token == generation && store.settings.value.themeMode == ThemeMode.STEALTH) {
                         _stealthAwake.value = false
-                        _palette.value = VoltPalette.StealthDimmed
+                        _palette.value = paletteFor(ThemeMode.STEALTH, store.settings.value.accentChoice, awake = false)
                     }
                 }
             }
         }
     }
 
-    private fun paletteFor(mode: ThemeMode, awake: Boolean): VoltPalette = when (mode) {
-        ThemeMode.STEALTH -> if (awake) VoltPalette.Night else VoltPalette.StealthDimmed
-        else -> VoltPalette.baseFor(mode)
+    private fun paletteFor(mode: ThemeMode, accent: AccentChoice, awake: Boolean): VoltPalette = when (mode) {
+        ThemeMode.STEALTH -> if (awake) VoltPalette.baseFor(ThemeMode.NIGHT, accent) else VoltPalette.baseFor(mode, accent)
+        else -> VoltPalette.baseFor(mode, accent)
     }
 }

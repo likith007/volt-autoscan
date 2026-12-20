@@ -239,7 +239,7 @@ class FuelGaugeView @JvmOverloads constructor(
             FuelProvenance.ECU_MEASURED -> palette.accentSoft
             FuelProvenance.CALCULATED -> blend(palette.surfaceAlt, palette.ok, 0.28f)
             FuelProvenance.ESTIMATED -> blend(palette.surfaceAlt, palette.warning, 0.28f)
-            FuelProvenance.UNAVAILABLE -> palette.surfaceAlt
+            FuelProvenance.MANUAL, FuelProvenance.UNAVAILABLE -> palette.surfaceAlt
         }
         pillPaint.color = pillColor
         canvas.drawRoundRect(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH, pillH / 2f, pillH / 2f, pillPaint)
@@ -247,7 +247,7 @@ class FuelGaugeView @JvmOverloads constructor(
             FuelProvenance.ECU_MEASURED -> palette.accent
             FuelProvenance.CALCULATED -> palette.ok
             FuelProvenance.ESTIMATED -> palette.warning
-            FuelProvenance.UNAVAILABLE -> palette.textSecondary
+            FuelProvenance.MANUAL, FuelProvenance.UNAVAILABLE -> palette.textSecondary
         }
         pillTextPaint.textSize = pillTextSize
         val pillBaseline = pillCy - (pillFm.ascent + pillFm.descent) / 2f

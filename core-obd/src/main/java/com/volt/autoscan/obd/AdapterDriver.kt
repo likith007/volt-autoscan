@@ -51,6 +51,18 @@ interface AdapterDriver {
  * are implemented beyond the common ELM327 init/OBD command path.
  */
 class Elm327AdapterDriver : AdapterDriver {
+    private fun singlePositiveEcuResponse(raw: String): Boolean {
+        // Count positive 41 00 service headers in the raw 0100 reply. The fast-response suffix is
+        // only safe when exactly one ECU answered; multi-ECU or ambiguous replies keep plain requests.
+        val tokens = PidDecoder.hexTokens(raw)
+        var positive = 0
+        var i = 0
+        while (i + 1 < tokens.size) {
+            if (tokens[i] == 0x41 && tokens[i + 1] == 0x00) { positive++; i += 2 } else i++
+        }
+        return positive == 1
+    }
+
     override val descriptor: AdapterDriverDescriptor = AdapterDriverDescriptor(
         id = AdapterRegistry.ELM327_DRIVER_ID,
         displayName = "ELM327-compatible adapter driver (STN/STN-based probe)",
@@ -68,11 +80,37 @@ class Elm327AdapterDriver : AdapterDriver {
         val supported = mutableListOf<String>()
         val unsupported = mutableListOf<String>()
 
+        // Strict deterministic ELM327 initialisation sequence. Every required command must be
+        // acknowledged; a clone that rejects one is reported as an adapter-init failure instead
+        // of silently continuing with unknown echo/linefeed/header/adaptive-timing state.
         val atz = client.execute("ATZ", timeoutMs = 3500, retries = 0, adaptive = false)
         if (atz.status == ElmStatus.OK) supported.add("ATZ") else unsupported.add("ATZ")
-        for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATSP0")) {
+        var requiredFailure: Pair<String, ElmStatus>? = if (atz.status == ElmStatus.OK) null else "ATZ" to atz.status
+        for (cmd in REQUIRED_INIT_COMMANDS) {
             val result = client.execute(cmd, timeoutMs = 1500, retries = 0, adaptive = false)
-            if (result.status == ElmStatus.OK) supported.add(cmd) else unsupported.add(cmd)
+            if (result.status == ElmStatus.OK) {
+                supported.add(cmd)
+            } else {
+                unsupported.add(cmd)
+                if (requiredFailure == null) requiredFailure = cmd to result.status
+            }
+        }
+        if (requiredFailure != null) {
+            val (failedCmd, failedStatus) = requiredFailure
+            val timedOut = atz.status == ElmStatus.TIMEOUT && failedCmd == "ATZ"
+            throw ObdException(
+                ObdError(
+                    if (timedOut) ObdErrorType.ADAPTER_INIT_FAILED else ObdErrorType.UNSUPPORTED_ADAPTER,
+                    "Required adapter initialisation command $failedCmd failed ($failedStatus). " +
+                        "This adapter does not complete the standard ELM327 AT init sequence " +
+                        "(ATZ, ATE0, ATL0, ATS0, ATH0, ATAT1, ATSP0).",
+                    stage = ConnectionStage.ADAPTER_INITIALIZING,
+                    recovery = RecoveryHints.forError(
+                        if (timedOut) ObdErrorType.ADAPTER_INIT_FAILED else ObdErrorType.UNSUPPORTED_ADAPTER,
+                        ConnectionStage.ADAPTER_INITIALIZING,
+                    ),
+                )
+            )
         }
 
         val identityOutcome = client.execute("ATI", timeoutMs = 1500, retries = 0, adaptive = false)
@@ -199,6 +237,7 @@ class Elm327AdapterDriver : AdapterDriver {
                 add("Hardware not verified on a physical adapter/vehicle.")
             },
         )
+        val fastSuffixSafe = protocolCode in CAN_PROTOCOL_CODES && singlePositiveEcuResponse(ecu.raw)
         val info = AdapterInfo(
             identity = identity,
             protocolCode = protocolCode,
@@ -210,8 +249,14 @@ class Elm327AdapterDriver : AdapterDriver {
             driverId = descriptor.id,
             adapterCapabilities = capabilities,
             vehicleProtocol = vehicleProtocol,
+            fastResponseSuffix = fastSuffixSafe,
         )
         return AdapterInitialization(info = info, vehicleProtocol = vehicleProtocol, capabilities = capabilities)
+    }
+
+    companion object {
+        val REQUIRED_INIT_COMMANDS = listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0")
+        val CAN_PROTOCOL_CODES = setOf("6", "7", "8", "9")
     }
 }
 

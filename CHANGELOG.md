@@ -1,5 +1,105 @@
 # Changelog
 
+## 3.0.0 — 2026-12-20 (Royal Obsidian — released)
+
+Major UI/diagnostics/fuel/health upgrade on `feature/vehicle-catalog-smart-diagnostics` (released on
+top of 2.1.0 Checkpoint 1 `0aae277`). `versionCode` 4, `versionName` 3.0.0; `minSdk` lowered to 24;
+`compileSdk`/`targetSdk` 36 (AGP 8.7.3, Gradle 8.9, Kotlin 2.0.21). **All physical
+adapter/ECU/vehicle paths remain NOT VERIFIED.** Tagged `v3.0.0`, signed with the existing release
+keystore and published as a GitHub Release with the signed APK.
+
+### Verified bug fixes
+- **Vehicle management no longer speed-locked**: offline/unknown/stale speed does not block
+  switching/adding/editing/deleting vehicles, settings, maintenance, reports or backup/restore.
+  Only the explicit manual Mode 04 DTC clear retains the fresh-parked (0–5 km/h) safety gate and
+  re-checks it at confirm time.
+- **Health snapshots**: unverified assessments are never persisted; verified snapshots are
+  deduplicated by signature and rate-limited to one per 60 s. Health UI shows `--` / `NOT VERIFIED`
+  with missing-evidence explanation instead of a misleading unearned 100/100; HISTORY labels older
+  snapshots as predating the gate.
+- **Rail text clipping fixed**: slot labels/badges are single-line and shrink-to-fit; 11sp minimum.
+- **Phone orientation**: forced landscape on phones removed; `MainActivity` is resizeable, with
+  bottom navigation on portrait phones and side rail on landscape/tablet/K2501.
+- **minSdk 24 guards**: display cutout mode (API 28/30 split), contrast-enforcement APIs (API 29+),
+  `ValueAnimator.areAnimatorsEnabled` (API 26+). Replaced `java.util.Base64` (API 26) with pure-Kotlin
+  strict `BackupBase64` in encrypted backups.
+
+### Royal Obsidian UI
+- Native Views/Canvas redesign: near-black obsidian surfaces (`#07080B` / `#101218`), warm ivory
+  text (`#F1ECE1`), champagne-gold default accent (`#D8B26A`) and sapphire alternative (`#5AA9FF`),
+  available across NIGHT, DAY (`#EEF2F6`) and STEALTH (~35% emphasis, automatic alert wake).
+  `AccentChoice` persisted in settings and backup/restore; MODE dialog switches accent live.
+- Updated styles/colors/splash/platform-widget defaults; collision-free adaptive layouts and phone
+  bottom navigation; accessibility content descriptions and preserved status/text contrast.
+
+### Diagnostics and inspection
+- **Evidence-based health**: `HealthAssessment` gains `HealthEvidence` (`VERIFIED` /
+  `NOT VERIFIED`); numeric score only with completed DTC scan + at least 3 of 4 live evidence
+  categories + confidence ≥45. Critical faults, missing data and confidence remain explicit.
+- **DTC plain language + urgency**: offline catalogue entries include plain-language summaries and
+  `IMMEDIATE`/`SOON`/`ROUTINE`/`UNKNOWN` urgency labels; ADVANCED and HISTORY display them while
+  unknown codes stay raw.
+- **Used-car inspection checklist** (`UsedCarInspection`): evidence-labelled PASS/ATTENTION/
+  NOT VERIFIED items derived from stored scan, verified health categories, live sensor status and
+  fuel availability; physical items remain NOT VERIFIED with a non-certification disclaimer.
+- **Adapter benchmark** (`AdapterBenchmark`): ~10 s bounded real round-trip latency measurement
+  through the single-flight ELM327 client, reporting attempted/successful/failed/timeout counts,
+  average/max latency, commands/s and honest incomplete/interrupted notes.
+- **Safe read-only raw terminal** (`RawTerminalPolicy`): strict allowlist for OBD read modes
+  01/02/03/06/07/09/0A/21/22 and `ATI`/`ATRV`/`ATDP`/`ATDPN`; blocks adapter resets/settings,
+  clear/actuator/write/security modes and multi-command syntax. Manual only, on IO dispatcher.
+- **Custom manufacturer PIDs** (`CustomPidEngine`, Room `custom_pids` v3): Mode 21/22 only, 1–4
+  hex-byte identifier, default header only, arithmetic A–D formulas with `+ - * / ( )`, positive
+  response must echo `mode + 0x40` and identifier bytes. Per-vehicle saved definitions with
+  `USER_ENTERED` provenance; manual reads only (never background-polled), verified reply status,
+  add/edit/delete UI and result clearing on disconnect/non-monitoring states.
+- Diagnostics actions block concurrent mutation during scans/benchmark/custom read and run blocking
+  ELM I/O on `Dispatchers.IO` while preserving `withDiagnostic` single-flight scheduling.
+
+### Fuel, trips and sensors
+- **Fuel identity**: `FuelKind` separates petrol from diesel/CNG/LPG/hybrid/electric/other; non-
+  petrol never inherits petrol AFR/density and returns `UNAVAILABLE`, `Confidence.NONE`,
+  `FuelMethod.NONE` with an explicit reason. Petrol keeps priority `015E` → `0110` → MAP/IAT/RPM
+  speed-density → `UNAVAILABLE`, E0 14.70 / E10 14.13 / E20 13.56, provenance/method/confidence.
+- **60-second sparklines** in ENGINE: pure-Kotlin `SparklineBuffer` (timestamp order, 60 s window,
+  240-sample cap, 60 s pruning, duplicate-timestamp replacement, rejects non-finite/out-of-order)
+  and Canvas `SparklineView`. Fed only fresh numeric measurements; cleared/hidden on disconnect;
+  stale captures display `--`/`STALE`.
+
+### Catalogue, garage, storage and permissions
+- **Offline vehicle catalogue** (2.1.0 Checkpoint 1): `vehicle_catalog_v1.json` with 26 brands,
+  187 models, 471 variants, 6,519 entries, `THIRD_PARTY` provenance; four primary setup fields plus
+  manual entry fallback; no VIN decoding or invented specs.
+- **Room schema v4**: additive catalogue identity/fuel-kind columns, `custom_pids` table and
+  `tripStatus` (crash-recovered `INTERRUPTED` trips with incremental persisted samples);
+  `V3_TO_V4` migration plus the `V1_TO_V2`/`V2_TO_V3` chain; committed schemas `1.json`–`4.json`;
+  real-SQLite migration tests. Backup envelope schemaVersion remains 2 with additive optional v3+
+  fields; `accent_choice` is global-only on restore.
+- **Version-aware permissions/FGS**: API 24–28 legacy Bluetooth (no location); API 29–30 legacy
+  Bluetooth + location for BLE discovery; API 31+ `BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN`
+  (`neverForLocation`); API 33+ optional `POST_NOTIFICATIONS`; API 34+ connected-device foreground
+  service with fail-closed start; API 37 `ACCESS_LOCAL_NETWORK` permission helper/declaration
+  (runtime unverified). Foreground service notification/silent behavior handles missing
+  notification permission without crashing.
+
+### Verification (actual, 2026-12-20)
+- `./gradlew :app:assembleRelease --console=plain --offline` — **BUILD SUCCESSFUL**; signed release
+  APK 6,021,374 bytes, SHA-256 `12b8c941189a2f084a6397dc693bb68c860f0daf5040d98fc5d38d6f92001a1c`,
+  version `3.0.0` (`versionCode` 4), `minSdk` 24, `compileSdk`/`targetSdk` 36, no native `.so`
+  libraries (ABI-independent, `armeabi-v7a` + `arm64-v8a` supported); APK Signature Scheme v2
+  verified, signer cert SHA-256
+  `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893` (same key as 2.0.0).
+- `./gradlew testDebugUnitTest --console=plain --offline` — **BUILD SUCCESSFUL**; **291 tests,
+  0 failures, 0 errors, 0 skipped**: `:app` 52, `:core-obd` 119, `:core-fuel` 78, `:core-data` 42.
+  Added coverage for fuel kinds, evidence gate, DTC urgency, benchmark/terminal/custom-PID
+  validation, sparkline buffer, used-car inspection, catalogue, v3/v4 migrations, crash-safe trips,
+  backup Base64 and accent restore behavior.
+- `./gradlew lintDebug --console=plain --offline` — **BUILD SUCCESSFUL**, **0 errors**, 32 warnings
+  (app 23, core-obd 3, core-data 3; dependency/KAPT suggestions and minor layout/API advisories).
+- Signed release APK copied to `~/storage/downloads/VOLT-AutoScan-v3.0.0-release.apk`; debug APK in
+  `/storage/emulated/0/Apk/Volt/VOLT-AutoScan-3.0.0-debug.apk`. **Not device or hardware tested in
+  this environment**; Android API 36/37 runtime behaviour not verified.
+
 ## 2.0.0 — 2026-12-18
 
 Multi-vehicle garage, Room schema v2 with in-place v1 migration, backup schema v2, per-vehicle

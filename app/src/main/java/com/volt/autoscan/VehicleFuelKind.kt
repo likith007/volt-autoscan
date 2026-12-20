@@ -1,6 +1,7 @@
 package com.volt.autoscan
 
 import com.volt.autoscan.fuel.FuelBlend
+import com.volt.autoscan.fuel.FuelKind
 
 /**
  * Catalogue-level fuel identity. This is deliberately separate from the petrol [FuelBlend]
@@ -33,5 +34,16 @@ enum class VehicleFuelKind(val label: String) {
             "electric", "ev", "bev" -> ELECTRIC
             else -> OTHER
         }
+    }
+
+    /** Explicit bridge to the core fuel model; never inferred from the petrol blend name. */
+    fun toCoreFuelKind(): FuelKind = when (this) {
+        PETROL -> FuelKind.PETROL
+        DIESEL -> FuelKind.DIESEL
+        CNG -> FuelKind.CNG
+        LPG -> FuelKind.LPG
+        HYBRID -> FuelKind.HYBRID
+        ELECTRIC -> FuelKind.ELECTRIC
+        OTHER -> FuelKind.OTHER
     }
 }

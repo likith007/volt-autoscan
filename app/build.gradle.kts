@@ -1,4 +1,5 @@
 import java.util.Base64
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -7,29 +8,46 @@ plugins {
 
 android {
     namespace = "com.volt.autoscan"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.volt.autoscan"
-        minSdk = 29
-        targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.0"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 4
+        versionName = "3.0.0"
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
     }
 
     signingConfigs {
         // Release signing is configured only from real, user-supplied secrets. Never create or
         // guess a keystore here: without these variables the release APK stays unsigned.
         // Supported inputs:
+        //   keystore.properties   gitignored local file (storeFile/storePassword/keyAlias/keyPassword)
         //   VOLT_KEYSTORE_BASE64  base64-encoded .jks (written to build/signing/, never committed)
         //   VOLT_KEYSTORE_PATH    path to an existing .jks
         //   else ~/keystores/volt-autoscan.jks when present
         // plus VOLT_KEYSTORE_PASSWORD and optional VOLT_KEY_ALIAS / VOLT_KEY_PASSWORD.
+        // Environment variables take precedence over keystore.properties.
+        val propsFile = rootProject.file("keystore.properties").takeIf { it.isFile }
+        val props = Properties().apply {
+            if (propsFile != null) propsFile.inputStream().use { input -> load(input) }
+        }
+        fun propValue(name: String): String? = props.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
         val storePass = System.getenv("VOLT_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-        val aliasName = System.getenv("VOLT_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "volt-autoscan"
-        val keyPass = System.getenv("VOLT_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: storePass
+            ?: propValue("storePassword")
+        val aliasName = System.getenv("VOLT_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+            ?: propValue("keyAlias") ?: "volt-autoscan"
+        val keyPass = System.getenv("VOLT_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+            ?: propValue("keyPassword") ?: storePass
         val base64 = System.getenv("VOLT_KEYSTORE_BASE64")?.trim()?.takeIf { it.isNotEmpty() }
         val envPath = System.getenv("VOLT_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: propValue("storeFile")?.let { raw ->
+                val f = File(raw)
+                if (f.isAbsolute) raw else File(propsFile?.parentFile ?: rootProject.projectDir, raw).path
+            }
         val keystoreFile: File? = when {
             base64 != null -> {
                 require(storePass != null) { "VOLT_KEYSTORE_BASE64 is set but VOLT_KEYSTORE_PASSWORD is missing" }
@@ -43,10 +61,14 @@ android {
                 File(out, "volt-autoscan-release.jks").apply { writeBytes(decoded) }
             }
             envPath != null -> {
-                require(storePass != null) { "VOLT_KEYSTORE_PATH is set but VOLT_KEYSTORE_PASSWORD is missing" }
-                val file = File(envPath)
-                require(file.isFile) { "VOLT_KEYSTORE_PATH does not point to a file: $envPath" }
-                file
+                if (storePass == null) {
+                    // A keystore.properties file without a password is incomplete, not an error for debug builds.
+                    null
+                } else {
+                    val file = File(envPath)
+                    require(file.isFile) { "Keystore path does not point to a file: $envPath" }
+                    file
+                }
             }
             storePass != null -> File(System.getProperty("user.home"), "keystores/volt-autoscan.jks").takeIf { it.isFile }
             else -> null

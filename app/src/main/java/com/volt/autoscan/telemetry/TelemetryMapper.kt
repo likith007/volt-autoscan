@@ -28,7 +28,8 @@ object SettingsValidator {
     fun validDisplacement(v: Double) = v.isFinite() && v in 50.0..10_000.0
     fun validCylinders(v: Int) = v in 1..16
     fun validVe(v: Double) = v.isFinite() && v in 0.40..1.20
-    fun validCalibration(v: Double) = v.isFinite() && v in 0.50..1.50
+    fun validCalibration(v: Double) = v.isFinite() && v in 0.80..1.20
+    fun validTankCapacity(v: Double) = v.isFinite() && v in 20.0..150.0
     fun validPrice(v: Double) = v.isFinite() && v in 0.0..1000.0
     fun validGaugeMax(v: Double) = v.isFinite() && v in 5.0..100.0
     fun validCoolantWarn(v: Double) = v.isFinite() && v in 60.0..130.0

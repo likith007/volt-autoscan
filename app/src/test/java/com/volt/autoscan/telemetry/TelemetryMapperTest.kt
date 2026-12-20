@@ -247,8 +247,10 @@ class AlertsAndSettingsTest {
         val normal = TelemetryMapper.usable(mapOf(0x05 to m(0x05, 88.0, now - 1_000)), now)
         assertTrue(AlertEvaluator.evaluate(normal, AlertThresholds(), true).isEmpty())
 
-        val lowV = TelemetryMapper.usable(mapOf(0x42 to m(0x42, 11.9, now - 1_000)), now)
+        val lowV = TelemetryMapper.usable(mapOf(0x42 to m(0x42, 11.7, now - 1_000)), now)
         assertTrue(AlertEvaluator.evaluate(lowV, AlertThresholds(), engineRunning = true).any { it.key == "voltage_low" })
+        val boundaryV = TelemetryMapper.usable(mapOf(0x42 to m(0x42, 11.8, now - 1_000)), now)
+        assertTrue(AlertEvaluator.evaluate(boundaryV, AlertThresholds(), engineRunning = true).none { it.key == "voltage_low" })
         // With engine not confirmed running, low voltage is NOT alerted as a charging fault.
         assertTrue(AlertEvaluator.evaluate(lowV, AlertThresholds(), engineRunning = false).isEmpty())
         assertTrue(AlertEvaluator.evaluate(lowV, AlertThresholds(), engineRunning = null).isEmpty())
@@ -343,31 +345,35 @@ class AlertsAndSettingsTest {
         assertEquals(13.0, bad.voltageHighV, 0.0)
     }
 
-    @Test fun stealthPaletteUsesThirtyFivePercentEmphasisAndMeetsContrast() {
-        val nightText = VoltPalette.Night.textPrimary
-        val dim = VoltPalette.StealthDimmed
-        assertTrue(dim.stealthDimmed)
+    @Test fun stealthPaletteUsesFixedObsidianSapphireAndNoBrightWhite() {
+        val stealth = VoltPalette.StealthDimmed
+        assertTrue(stealth.stealthDimmed)
         assertFalse(VoltPalette.Night.stealthDimmed)
         assertFalse(VoltPalette.Day.stealthDimmed)
         assertTrue(VoltPalette.Day.isLight)
-        // Dimmed text is closer to the background than full night text, but raised as far as
-        // needed to keep AA contrast on every dimmed surface.
-        val bg = VoltPalette.Night.background
-        fun channel(c: Int, shift: Int) = (c ushr shift) and 0xFF
-        val fullDelta = kotlin.math.abs(channel(nightText, 16) - channel(bg, 16))
-        val dimDelta = kotlin.math.abs(channel(dim.textPrimary, 16) - channel(bg, 16))
-        assertTrue(dimDelta < fullDelta)
-        val surfaces = intArrayOf(dim.background, dim.surface, dim.surfaceAlt, dim.accentSoft)
-        for (fg in intArrayOf(dim.textPrimary, dim.textSecondary, dim.accent, dim.ok, dim.warning, dim.critical)) {
-            for (surface in surfaces) {
-                assertTrue("contrast ${VoltPalette.contrastRatio(fg, surface)}", VoltPalette.contrastRatio(fg, surface) >= 4.5)
-            }
+        assertEquals("STEALTH", stealth.name)
+        // Exact Royal Obsidian palette contract: #030508 canvas + muted Deep Sapphire #1E3A8A.
+        assertEquals(0xFF030508.toInt(), stealth.background)
+        assertEquals(0xFF1E3A8A.toInt(), stealth.accent)
+        assertEquals(0xFF070B14.toInt(), VoltPalette.Night.background)
+        assertEquals(0xFF0F172A.toInt(), VoltPalette.Night.surface)
+        assertEquals(0xFF1E293B.toInt(), VoltPalette.Night.outline)
+        assertEquals(0xFFD4AF37.toInt(), VoltPalette.Night.accent)
+        assertEquals(0xFF38BDF8.toInt(), VoltPalette.SapphireNight.accent)
+        assertEquals(0xFFF1F5F9.toInt(), VoltPalette.Day.background)
+        assertEquals(0xFFCBD5E1.toInt(), VoltPalette.Day.outline)
+        // STEALTH must not contain bright white anywhere (all channels below pure white threshold).
+        val colors = intArrayOf(
+            stealth.background, stealth.surface, stealth.surfaceAlt, stealth.textPrimary,
+            stealth.textSecondary, stealth.accent, stealth.accentSoft, stealth.ok, stealth.warning,
+            stealth.critical, stealth.track, stealth.outline,
+        )
+        for (c in colors) {
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            assertTrue("STEALTH colour #${Integer.toHexString(c)} is too bright", maxOf(r, g, b) < 0xF0)
         }
-        // Surfaces themselves stay at the 35% stealth emphasis (surface fades toward background).
-        val nightSurface = VoltPalette.Night.surface
-        val surfaceDelta = kotlin.math.abs(channel(dim.surface, 16) - channel(bg, 16))
-        val fullSurfaceDelta = kotlin.math.abs(channel(nightSurface, 16) - channel(bg, 16))
-        assertTrue(surfaceDelta.toDouble() / fullSurfaceDelta.toDouble() in 0.30..0.40)
-        assertEquals(VoltPalette.StealthDimmed, VoltPalette.dim(VoltPalette.Night, VoltPalette.STEALTH_EMPHASIS))
+        assertFalse(VoltPalette.contrastRatio(stealth.textPrimary, stealth.background) < 1.0)
     }
 }

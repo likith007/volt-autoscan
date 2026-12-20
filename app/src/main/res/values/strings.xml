@@ -5,6 +5,8 @@
     <string name="nav_advanced">ADVANCED</string>
     <string name="nav_history">HISTORY</string>
     <string name="quick_title">Quick actions</string>
-    <string name="quick_subtitle">Parked-only actions need a fresh 0–5 km/h speed reading.</string>
+    <string name="quick_subtitle">Only manual Mode 04 trouble-code clearing needs a fresh parked 0–5 km/h reading. Vehicle management is never speed-locked.</string>
     <string name="close">Close</string>
+    <string name="vehicle_switch">Switch</string>
+    <string name="vehicle_garage">Garage</string>
 </resources>

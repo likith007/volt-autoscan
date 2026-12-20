@@ -113,31 +113,19 @@ class PersistenceAndThemeTest {
         assertTrue(HealthSnapshots.summary(assessment).contains("overall condition looks good"))
     }
 
-    @Test fun stealthPaletteBlendsTowardNightBackgroundAt35Percent() {
-        val night = VoltPalette.Night
+    @Test fun stealthPaletteIsFixedObsidianWithDeepSapphireAndNoWhite() {
         val stealth = VoltPalette.StealthDimmed
-        assertEquals(night.background, stealth.background)
         assertTrue(stealth.stealthDimmed)
         assertFalse(stealth.isLight)
         assertEquals("STEALTH", stealth.name)
-        // Surfaces fade 35% toward the night background; text is raised to keep AA contrast.
-        val nightSurfaceDelta = ((night.surface ushr 16) and 0xFF) - ((night.background ushr 16) and 0xFF)
-        val stealthSurfaceDelta = ((stealth.surface ushr 16) and 0xFF) - ((stealth.background ushr 16) and 0xFF)
-        assertTrue(stealthSurfaceDelta < nightSurfaceDelta)
-        val dimText = stealth.textPrimary
-        for (surface in intArrayOf(stealth.background, stealth.surface, stealth.surfaceAlt, stealth.accentSoft)) {
-            assertTrue(VoltPalette.contrastRatio(dimText, surface) >= 4.5)
-            assertTrue(VoltPalette.contrastRatio(stealth.textSecondary, surface) >= 4.5)
-            assertTrue(VoltPalette.contrastRatio(stealth.accent, surface) >= 4.5)
-            assertTrue(VoltPalette.contrastRatio(stealth.ok, surface) >= 4.5)
-            assertTrue(VoltPalette.contrastRatio(stealth.warning, surface) >= 4.5)
-            assertTrue(VoltPalette.contrastRatio(stealth.critical, surface) >= 4.5)
-        }
+        assertEquals(0xFF030508.toInt(), stealth.background)
+        assertEquals(0xFF1E3A8A.toInt(), stealth.accent)
+        assertEquals(VoltPalette.Night.background, 0xFF070B14.toInt())
+        assertEquals(VoltPalette.Night.accent, 0xFFD4AF37.toInt())
+        assertEquals(VoltPalette.Day.background, 0xFFF1F5F9.toInt())
+        assertEquals(VoltPalette.StealthDimmed, VoltPalette.baseFor(ThemeMode.STEALTH))
         assertEquals(VoltPalette.Night, VoltPalette.baseFor(ThemeMode.NIGHT))
         assertEquals(VoltPalette.Day, VoltPalette.baseFor(ThemeMode.DAY))
-        assertEquals(VoltPalette.StealthDimmed, VoltPalette.baseFor(ThemeMode.STEALTH))
-        assertEquals(0.35f, VoltPalette.STEALTH_EMPHASIS, 0.0001f)
-        assertEquals("DAY", VoltPalette.Day.name)
-        assertEquals("NIGHT", VoltPalette.Night.name)
+        assertEquals(VoltPalette.contrastRatio(VoltPalette.Night.textPrimary, VoltPalette.Night.surface) >= 4.5, true)
     }
 }

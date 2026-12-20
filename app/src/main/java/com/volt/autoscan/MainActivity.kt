@@ -1,6 +1,7 @@
 package com.volt.autoscan
 
 import android.Manifest
+import android.content.res.Configuration
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
@@ -101,7 +102,7 @@ class MainActivity : AppCompatActivity() {
 
     private var palette: VoltPalette = VoltPalette.Night
     private var selectedTab: Tab = Tab.DRIVE
-    private var railAttachedSide: RailSide? = null
+    private var railLayoutKey: String? = null
     private var sessionState: SessionState = SessionState.Disconnected
     private var fuelUi: FuelUiState = FuelUiState()
     private var scanState: ScanUiState = ScanUiState()
@@ -131,7 +132,7 @@ class MainActivity : AppCompatActivity() {
         else if (purpose != null) resumePermissionPurpose(purpose, granted)
     }
 
-    private val createBackupLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    private val createBackupLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
         val password = pendingBackupPassword
         val encryptedRequested = encryptedBackupRequested
         pendingBackupPassword = null
@@ -187,10 +188,10 @@ class MainActivity : AppCompatActivity() {
             width = minOf(dpInt(340), (screenWidth * 0.86f).toInt())
         }
         // DrawerLayout ignores padding on itself when laying out its children, so insets are
-        // applied to the content row and the quick drawer (on top of their base padding).
+        // applied to the main column (content row + bottom nav) and the quick drawer.
         val mainBase = intArrayOf(
-            binding.mainRow.paddingLeft, binding.mainRow.paddingTop,
-            binding.mainRow.paddingRight, binding.mainRow.paddingBottom,
+            binding.mainColumn.paddingLeft, binding.mainColumn.paddingTop,
+            binding.mainColumn.paddingRight, binding.mainColumn.paddingBottom,
         )
         val quickBase = intArrayOf(
             binding.quickDrawer.paddingLeft, binding.quickDrawer.paddingTop,
@@ -202,7 +203,7 @@ class MainActivity : AppCompatActivity() {
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottom = maxOf(bars.bottom, ime.bottom)
-            binding.mainRow.setPadding(
+            binding.mainColumn.setPadding(
                 mainBase[0] + bars.left, mainBase[1] + bars.top,
                 mainBase[2] + bars.right, mainBase[3] + bottom,
             )
@@ -273,17 +274,20 @@ class MainActivity : AppCompatActivity() {
     /** Edge-to-edge, full-screen window: bars are transient and content is laid out behind them. */
     private fun setupFullscreenWindow() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.attributes = window.attributes.apply {
-            @Suppress("DEPRECATION")
-            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else {
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                @Suppress("DEPRECATION")
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
         }
-        // minSdk is 29, so navigation/status bar contrast enforcement APIs are always available.
-        window.isNavigationBarContrastEnforced = false
-        window.isStatusBarContrastEnforced = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
     }
 
     private fun hideSystemBars() {
@@ -297,6 +301,28 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleOpenIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::binding.isInitialized) return
+        // Handle rotation / window resize / head-unit density changes in place: keep the active
+        // tab and live session, re-measure insets, re-anchor the rail and rebuild responsive grids.
+        ViewCompat.requestApplyInsets(binding.drawerLayout)
+        val screenWidth = resources.displayMetrics.widthPixels
+        binding.quickDrawer.layoutParams = binding.quickDrawer.layoutParams.apply {
+            width = minOf(dpInt(340), (screenWidth * 0.86f).toInt())
+        }
+        applyPalette(palette)
+        attachRailIfNeeded()
+        renderRail()
+        buildQuickActions()
+        for (f in supportFragmentManager.fragments) {
+            when (f) {
+                is DashboardFragment -> f.onHostConfigurationChanged()
+                is AdvancedFragment -> f.onHostConfigurationChanged()
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -334,17 +360,39 @@ class MainActivity : AppCompatActivity() {
         makeSlot("MODE", "MODE", NavIcon.MODE) { showModeDialog() }
     }
 
+    /** Phone portrait uses bottom navigation; landscape, tablets and K2501 use the side rail. */
+    private fun useBottomNav(): Boolean {
+        val config = resources.configuration
+        return config.orientation == Configuration.ORIENTATION_PORTRAIT && config.smallestScreenWidthDp < 600
+    }
+
     private fun attachRailIfNeeded() {
         val side = graph.settingsStore.settings.value.railSide
-        if (railAttachedSide == side) return
-        railAttachedSide = side
+        val bottom = useBottomNav()
+        val key = if (bottom) "BOTTOM" else side.name
+        if (railLayoutKey == key) return
+        railLayoutKey = key
         binding.railLeft.removeAllViews()
         binding.railRight.removeAllViews()
+        binding.bottomNav.removeAllViews()
+        if (bottom) {
+            binding.railLeft.visibility = ViewGroup.GONE
+            binding.railRight.visibility = ViewGroup.GONE
+            binding.bottomNav.visibility = ViewGroup.VISIBLE
+            for (slot in slots.values) {
+                (slot.parent as? ViewGroup)?.removeView(slot)
+                slot.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                binding.bottomNav.addView(slot)
+            }
+            return
+        }
+        binding.bottomNav.visibility = ViewGroup.GONE
         val target = if (side == RailSide.RIGHT) binding.railRight else binding.railLeft
         binding.railLeft.visibility = if (side == RailSide.LEFT) ViewGroup.VISIBLE else ViewGroup.GONE
         binding.railRight.visibility = if (side == RailSide.RIGHT) ViewGroup.VISIBLE else ViewGroup.GONE
         for (slot in slots.values) {
             (slot.parent as? ViewGroup)?.removeView(slot)
+            slot.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             target.addView(slot)
         }
     }
@@ -354,6 +402,7 @@ class MainActivity : AppCompatActivity() {
         val p = palette
         binding.railLeft.background = ColorDrawable(p.surface)
         binding.railRight.background = ColorDrawable(p.surface)
+        binding.bottomNav.background = ColorDrawable(p.surface)
         val working = sessionState.let { if (it is SessionState.Monitoring) "LIVE" else "OFF" }
         val fuelBadge = if (sessionState is SessionState.Monitoring) DisplayFormat.fuelValue(fuelUi.fuel, fuelUi.smoothedLph) + " L/h" else "Not connected"
         val dtcCount = scanState.records.size
@@ -363,7 +412,7 @@ class MainActivity : AppCompatActivity() {
             "ADVANCED" to if (dtcCount > 0) "$dtcCount codes" else if (alertCount > 0) "$alertCount alerts" else "",
             "HISTORY" to "",
             "QUICK" to "",
-            "MODE" to p.name + if (graph.themeController.stealthAwake.value) " · AWAKE" else "",
+            "MODE" to p.name + if (graph.settingsStore.settings.value.demoMode) " · DEMO" else if (graph.themeController.stealthAwake.value) " · AWAKE" else "",
         )
         for ((id, slot) in slots) {
             val tab = Tab.entries.firstOrNull { it.name == id }
@@ -426,6 +475,7 @@ class MainActivity : AppCompatActivity() {
         binding.quickSubtitle.setTextColor(p.textSecondary)
         binding.quickClose.setTextColor(p.accent)
         binding.quickActions.removeAllViews()
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val actions: List<Pair<String, () -> Unit>> = listOf(
             "Refuel" to { openRefuel() },
             "Garage / vehicles" to { openGarage() },
@@ -436,25 +486,50 @@ class MainActivity : AppCompatActivity() {
             "Reset Current Session" to { openResetCurrentSession() },
             "About VOLT AutoScan" to { openAbout() },
         )
-        for ((label, action) in actions) {
-            val b = Button(this).apply {
-                text = label
-                isAllCaps = false
-                setTextColor(p.textPrimary)
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-                background = Ui.ripple(Ui.rounded(p.surfaceAlt, dp(12f), p.outline, dpInt(1)), p.accent, 0.22f)
-                stateListAnimator = null
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                setPadding(dpInt(16), 0, dpInt(16), 0)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpInt(48)).apply {
+        fun makeButton(label: String, action: () -> Unit): Button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(p.textPrimary)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (landscape) 13f else 15f)
+            background = Ui.ripple(Ui.rounded(p.surfaceAlt, dp(if (landscape) 10f else 12f), p.outline, dpInt(1)), p.accent, 0.22f)
+            stateListAnimator = null
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setPadding(dpInt(if (landscape) 10 else 16), 0, dpInt(if (landscape) 10 else 16), 0)
+            minHeight = dpInt(if (landscape) 44 else 48)
+            minimumHeight = dpInt(if (landscape) 44 else 48)
+            setOnClickListener {
+                closeQuickDrawer()
+                action()
+            }
+        }
+        if (landscape) {
+            // Compact 2-column grid keeps every quick action reachable on 600dp-tall landscape screens.
+            for (pair in actions.chunked(2)) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dpInt(6)
+                    }
+                }
+                for ((index, item) in pair.withIndex()) {
+                    val b = makeButton(item.first, item.second)
+                    b.layoutParams = LinearLayout.LayoutParams(0, dpInt(44), 1f).apply {
+                        marginStart = if (index == 0) 0 else dpInt(4)
+                        marginEnd = if (index == 0 && pair.size > 1) dpInt(4) else 0
+                        topMargin = 0
+                    }
+                    row.addView(b)
+                }
+                binding.quickActions.addView(row)
+            }
+        } else {
+            for ((label, action) in actions) {
+                val b = makeButton(label, action)
+                b.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpInt(48)).apply {
                     topMargin = dpInt(8)
                 }
-                setOnClickListener {
-                    closeQuickDrawer()
-                    action()
-                }
+                binding.quickActions.addView(b)
             }
-            binding.quickActions.addView(b)
         }
     }
 
@@ -511,6 +586,7 @@ class MainActivity : AppCompatActivity() {
         hideSystemBars()
         binding.root.setBackgroundColor(p.background)
         binding.mainRow.setBackgroundColor(p.background)
+        binding.mainColumn.setBackgroundColor(p.background)
         buildQuickActions()
         renderRail()
     }
@@ -518,6 +594,7 @@ class MainActivity : AppCompatActivity() {
     private fun showModeDialog() {
         val p = palette
         val modeButtons = LinkedHashMap<ThemeMode, Button>()
+        val accentButtons = LinkedHashMap<AccentChoice, Button>()
         val railButtons = LinkedHashMap<RailSide, Button>()
         fun refresh() {
             val pNow = palette
@@ -527,6 +604,14 @@ class MainActivity : AppCompatActivity() {
                 button.background = Ui.buttonBackground(this, pNow, current)
                 button.setTextColor(if (current) pNow.onAccent else pNow.accent)
                 button.contentDescription = if (current) "${mode.label} display mode, selected" else "${mode.label} display mode"
+            }
+            val currentAccent = graph.settingsStore.settings.value.accentChoice
+            for ((accent, button) in accentButtons) {
+                val current = currentAccent == accent
+                button.text = (if (current) "✓ " else "") + accent.label
+                button.background = Ui.buttonBackground(this, pNow, current)
+                button.setTextColor(if (current) pNow.onAccent else pNow.accent)
+                button.contentDescription = if (current) "${accent.label} accent, selected" else "${accent.label} accent"
             }
             val currentRail = graph.settingsStore.settings.value.railSide
             for ((side, button) in railButtons) {
@@ -538,12 +623,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val content: (LinearLayout) -> Unit = { c ->
-            c.addView(Ui.body(this, p, "Display modes are always switchable, even while driving. STEALTH blends colours to about 35% emphasis against the night background and automatically wakes to the full NIGHT palette for about 15 seconds on Warning or Critical alerts (and stays awake while the alert persists).", 12f, p.textSecondary))
+            c.addView(Ui.body(this, p, "Royal Obsidian NIGHT: #070B14 canvas, #0F172A cards, #1E293B borders, champagne-gold #D4AF37 or Electric Sapphire #38BDF8. DAY: #F1F5F9 canvas with white cards. STEALTH: fixed #030508 with muted Deep Sapphire #1E3A8A and zero bright white; wakes briefly on Warning/Critical alerts. Display modes are always switchable, even while driving.", 12f, p.textSecondary))
             for (mode in ThemeMode.entries) {
                 val desc = when (mode) {
-                    ThemeMode.NIGHT -> "Deep night background #0A0D12, surface #131820, light text #DCE4EE."
-                    ThemeMode.DAY -> "Light background #EEF2F6, white surfaces, dark text #0F172A."
-                    ThemeMode.STEALTH -> "Low-emphasis night display with automatic alert wake."
+                    ThemeMode.NIGHT -> "Royal Obsidian: #070B14 canvas, #0F172A cards, #1E293B borders."
+                    ThemeMode.DAY -> "DAY: #F1F5F9 canvas, white cards, #CBD5E1 borders, #0F172A text."
+                    ThemeMode.STEALTH -> "STEALTH: fixed #030508 + muted Deep Sapphire #1E3A8A, no bright white."
                 }
                 val button = Ui.wideButton(this, p, mode.label, primary = graph.themeController.mode == mode) {
                     graph.themeController.setMode(mode)
@@ -554,6 +639,19 @@ class MainActivity : AppCompatActivity() {
                 c.addView(button)
                 c.addView(Ui.body(this, p, desc, 11f, p.textSecondary))
             }
+            c.addView(Ui.sectionTitle(this, p, "Accent"))
+            c.addView(Ui.body(this, p, "Champagne gold is the default Royal Obsidian accent; sapphire is the alternative.", 12f, p.textSecondary))
+            val accentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (accent in AccentChoice.entries) {
+                val button = Ui.button(this, p, accent.label, primary = graph.settingsStore.settings.value.accentChoice == accent) {
+                    graph.settingsStore.setAccentChoice(accent)
+                    refresh()
+                    Toast.makeText(applicationContext, "Accent: ${accent.label}", Toast.LENGTH_SHORT).show()
+                }
+                accentButtons[accent] = button
+                accentRow.addView(button)
+            }
+            c.addView(accentRow)
             c.addView(Ui.sectionTitle(this, p, "Navigation rail"))
             c.addView(Ui.body(this, p, "Right rail is the default for right-hand-drive vehicles such as the K2501 head unit; switch to left if preferred.", 12f, p.textSecondary))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -711,7 +809,8 @@ class MainActivity : AppCompatActivity() {
     private fun connectTargetWithPermissions(target: AdapterTarget) {
         val needed = when (target) {
             is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> BluetoothPermissions.connectPermissions()
-            is AdapterTarget.WifiTcp, is AdapterTarget.UsbSerial -> emptyArray()
+            is AdapterTarget.WifiTcp -> BluetoothPermissions.localNetworkPermissions()
+            is AdapterTarget.UsbSerial -> emptyArray()
         }
         requestPermissions(needed, "connect:" + encodeTarget(target)) { granted ->
             if (!granted) {
@@ -832,7 +931,7 @@ class MainActivity : AppCompatActivity() {
                 dialogRef?.dismiss()
                 showConnectionDialog()
             }
-            c.addView(Ui.body(this, p, "All transports feed the same ELM327-compatible adapter protocol driver and diagnostic engine. Compatibility labels are interface-level only: no transport or adapter is labelled TESTED without physical hardware validation, which has not been performed.", 11f, p.textSecondary))
+            c.addView(Ui.body(this, p, "All transports use the same ELM327 driver. No transport is labelled hardware-tested — physical validation has not been performed.", 11f, p.textSecondary))
 
             when (connectionTab) {
                 TransportKind.BLUETOOTH_CLASSIC -> {
@@ -856,15 +955,12 @@ class MainActivity : AppCompatActivity() {
                         c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = true) { openBluetoothSettings() })
                     } else {
                         val transitioning = graph.bluetooth.isTransitioning()
-                        if (transitioning) {
-                            c.addView(Ui.body(this, p, "Bluetooth is still starting or stopping on this device, so paired adapters may not be listed yet. Wait for Bluetooth to finish starting; if it stays in this state, restart the head unit or check Bluetooth in system settings.", 12f, p.warning))
-                        }
                         val devices = graph.bluetooth.bondedDevices().filter { it.second.isNotBlank() }
                         if (devices.isEmpty()) {
                             val emptyText = if (transitioning) {
-                                "No paired Bluetooth devices are listed yet because Bluetooth has not finished starting. Wait for Bluetooth to start, then reopen this dialog. Pair your ELM327 adapter in Android Bluetooth settings (PIN usually 1234 or 0000)."
+                                "Bluetooth is still starting — paired adapters are not listed yet. Wait a moment and reopen."
                             } else {
-                                "No paired Bluetooth devices found. Pair your ELM327 adapter in Android Bluetooth settings first (PIN usually 1234 or 0000), then return here. Bluetooth Classic may be unavailable on some head-unit ROMs; BLE, Wi-Fi TCP and USB are also supported."
+                                "No paired adapters found. Pair your ELM327 in Android Bluetooth settings (PIN usually 1234/0000) and return."
                             }
                             c.addView(Ui.body(this, p, emptyText, 12f, p.warning))
                             c.addView(Ui.wideButton(this, p, "Open Bluetooth settings", primary = false) { openBluetoothSettings() })
@@ -881,7 +977,7 @@ class MainActivity : AppCompatActivity() {
 
                 TransportKind.BLUETOOTH_LE -> {
                     c.addView(Ui.sectionTitle(this, p, "Bluetooth LE (GATT)"))
-                    c.addView(Ui.body(this, p, "BLE adapters use vendor-specific GATT services; there is no single universal OBD-II BLE UUID. The selected profile is an interface profile, not a brand guarantee, and BLE hardware is not verified. Device names/manufacturer strings are never used to infer adapter identity; scanning only lists devices for explicit selection.", 11f, p.textSecondary))
+                    c.addView(Ui.body(this, p, "BLE uses vendor-specific GATT services (no universal UUID). Profiles are interface hints only; device names are never used to infer identity.", 11f, p.textSecondary))
                     if (!graph.ble.isSupported()) {
                         c.addView(Ui.body(this, p, "BLE is not supported on this device (no Bluetooth LE feature/adapter).", 12f, p.warning))
                     } else {
@@ -1030,7 +1126,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            c.addView(Ui.body(this, p, "Honest compatibility: TESTED requires real adapter/ECU hardware validation. For every transport in this build the hardware status is NOT VERIFIED or COMPATIBLE BY INTERFACE/PARTIALLY SUPPORTED as documented in docs/ADAPTER_COMPATIBILITY.md. Pairing/socket success is never treated as ECU success. While connected, monitoring runs in a foreground service with an ongoing notification and Disconnect action. Android and OEM battery policies may still stop background services — background operation is never guaranteed; reconnecting restores monitoring without discarding the Current Session.", 11f, p.textSecondary).apply {
+            c.addView(Ui.body(this, p, "Hardware status: NOT VERIFIED (no physical adapter/ECU validation). Pairing or socket success is never treated as ECU success. Monitoring runs in a foreground service; OEM battery policies may still stop it, and reconnecting resumes without discarding the Current Session.", 11f, p.textSecondary).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpInt(12) }
             })
         }
@@ -1203,7 +1299,7 @@ class MainActivity : AppCompatActivity() {
             ),
         ) { c ->
             c.addView(Ui.body(this, p, "Backups contain every vehicle in your garage plus all trips, refuels, diagnostic scans, health snapshots, maintenance items, alert events and app settings. The file is saved wherever you choose in the system document picker.", 12f, p.textSecondary))
-            c.addView(Ui.body(this, p, "Encrypted backup wraps the same versioned document in AES-256-GCM with a fresh random salt and IV, using a key derived from your password (PBKDF2-HMAC-SHA256). The password is not stored: if you forget it the backup cannot be recovered. Plain JSON backups remain supported for backward compatibility but are not confidential.", 12f, p.textSecondary))
+            c.addView(Ui.body(this, p, "Backups are saved as local .volt files (UTF-8 JSON inside) through Android's document picker. Encrypted .volt backups wrap the same versioned document in AES-256-GCM with a fresh random salt and IV, using a key derived from your password (PBKDF2-HMAC-SHA256). The password is not stored and cannot be recovered. Older .json backups remain restorable for compatibility, but plain backups are not confidential.", 12f, p.textSecondary))
         }
     }
 
@@ -1213,7 +1309,7 @@ class MainActivity : AppCompatActivity() {
         backupPickerPending = true
         val suffix = if (password != null) "-encrypted" else ""
         try {
-            createBackupLauncher.launch("volt-autoscan-backup-$stamp$suffix.json")
+            createBackupLauncher.launch("volt-autoscan-backup-$stamp$suffix.volt")
         } catch (e: Exception) {
             pendingBackupPassword = null
             encryptedBackupRequested = false
@@ -1306,7 +1402,7 @@ class MainActivity : AppCompatActivity() {
                     val security = if (encrypted) {
                         "The file is password-encrypted (AES-256-GCM). The password is not stored — keep both the backup and password safe."
                     } else {
-                        "Keep the .json file safe; it is plain JSON and is not encrypted."
+                        "Keep the .volt file safe; it contains unencrypted JSON and is not confidential."
                     }
                     val message = "Backup written with ${doc.vehicles.size} vehicle(s), ${doc.trips.size} trip(s), ${doc.refuels.size} refuel(s), ${doc.scans.size} DTC scan(s), ${doc.healthSnapshots.size} health snapshot(s), ${doc.maintenance.size} maintenance item(s), ${doc.alertEvents.size} alert event(s) and settings. $security"
                     if (isDestroyed || isFinishing) Toast.makeText(applicationContext, "Backup saved", Toast.LENGTH_LONG).show()
@@ -1323,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
     fun startRestore() {
         closeQuickDrawer()
         try {
-            openBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*"))
+            openBackupLauncher.launch(arrayOf(BACKUP_MIME, "application/json", "application/octet-stream", "text/plain", "*/*"))
         } catch (e: Exception) {
             showMessage("Restore unavailable", "No document picker is available on this device: ${e.message ?: "unknown error"}")
         }
@@ -1592,6 +1688,7 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OPEN_NOTIFICATIONS = "notifications"
         private const val KEY_TAB = "selected_tab"
         private const val KEY_PERMISSION_PURPOSE = "pending_permission_purpose"
+        const val BACKUP_MIME = "application/x-volt-backup"
         private const val KEY_BACKUP_PENDING = "backup_picker_pending"
         private const val KEY_BACKUP_ENCRYPTED = "backup_encrypted_requested"
         private const val UPDATE_API_URL = "https://api.github.com/repos/likith007/volt-autoscan/releases/latest"

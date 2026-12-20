@@ -33,6 +33,8 @@ data class AdapterInfo(
     val driverId: String = AdapterRegistry.ELM327_DRIVER_ID,
     val adapterCapabilities: AdapterCapabilities? = null,
     val vehicleProtocol: VehicleProtocol? = null,
+    /** True only for a CAN single-ECU 0100 reply where appending ELM327's fast-response suffix is safe. */
+    val fastResponseSuffix: Boolean = false,
 )
 
 data class PidQuery(val outcome: CommandOutcome, val measurement: Measurement?)
@@ -214,8 +216,10 @@ class Elm327Client(
         if (!transport.isOpen) transport.open()
     }
 
-    suspend fun queryPid(pid: Int, timeoutMs: Long = 2200, retries: Int = 1): PidQuery {
-        val cmd = String.format(Locale.US, "01%02X", pid)
+    suspend fun queryPid(pid: Int, timeoutMs: Long = 2200, retries: Int = 1, fastSuffix: Boolean = false): PidQuery {
+        // ELM327 fast-response suffix "1" asks for the first/only ECU response. Callers only enable
+        // it for CAN after 0100 proved a single ECU reply; multiple-ECU buses keep the plain request.
+        val cmd = String.format(Locale.US, "01%02X", pid) + if (fastSuffix) "1" else ""
         val outcome = execute(cmd, timeoutMs = timeoutMs, retries = retries)
         if (outcome.status == ElmStatus.OK) {
             val measurement = PidDecoder.toMeasurement(pid, outcome.raw, clock())

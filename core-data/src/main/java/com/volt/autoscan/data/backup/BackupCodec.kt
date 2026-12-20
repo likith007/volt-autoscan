@@ -203,6 +203,8 @@ object BackupCodec {
         put("fuelProvenance", t.fuelProvenance); put("fuelMethod", t.fuelMethod); put("confidence", t.confidence)
         put("fuelValidFraction", t.fuelValidFraction); put("dataQualityNote", t.dataQualityNote)
         put("createdAtMs", t.createdAtMs); put("includedInTotals", t.includedInTotals)
+        // Additive recovery status. Old v2 readers ignore this key; missing values restore as COMPLETED.
+        put("tripStatus", t.tripStatus)
     }
 
     private fun refuelToJson(r: RefuelEntity): JSONObject = JSONObject().apply {
@@ -378,6 +380,7 @@ object BackupCodec {
         dataQualityNote = o.reqString("dataQualityNote"), createdAtMs = o.reqLong("createdAtMs"),
         includedInTotals = o.optBool("includedInTotals", true),
         vehicleId = o.reqVehicleId(version, fallbackVehicleId),
+        tripStatus = o.optString("tripStatus", "COMPLETED").takeIf { it == "COMPLETED" || it == "INTERRUPTED" } ?: "COMPLETED",
     ).also {
         if (it.startedAtMs < 0 || it.endedAtMs < it.startedAtMs) throw BackupException("Backup contains a trip with invalid timestamps")
         if (it.distanceKm < 0 || it.fuelUsedL < 0 || it.durationSec < 0) throw BackupException("Backup contains a trip with negative totals")

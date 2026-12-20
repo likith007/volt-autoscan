@@ -1,4 +1,14 @@
-# Branding — VOLT AutoScan 2.0.0
+# Branding — VOLT AutoScan
+
+## 3.0.0 “Royal Obsidian” runtime palette
+
+The splash/launcher identity and original vector artwork are unchanged. The 3.0.0 in-app runtime
+palette is **Royal Obsidian**: near-black obsidian surfaces (`#07080B` background, `#101218`
+surface, `#181B24` surface-alt), warm ivory text (`#F1ECE1`), semantic status colours and a
+**champagne-gold** default accent (`#D8B26A`) with a **sapphire** alternative (`#5AA9FF`), across
+NIGHT, DAY and STEALTH modes. `AccentChoice` is user-selectable in the MODE/settings dialog and
+included in backup/restore. Splash artwork and platform styles were left compatible with the new
+palette. The 3.0.0 UI has not yet been visually validated on a device.
 
 ## Concept
 

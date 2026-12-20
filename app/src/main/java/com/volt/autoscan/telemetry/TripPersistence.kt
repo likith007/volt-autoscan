@@ -37,7 +37,7 @@ object TripPersistence {
         estimatedCost = estimatedCost, connectionInterruptions = connectionInterruptions,
         fuelProvenance = fuelProvenance.name, fuelMethod = fuelMethod.name, confidence = confidence.name,
         fuelValidFraction = fuelValidFraction, dataQualityNote = dataQualityNote,
-        createdAtMs = createdAtMs, includedInTotals = true,
+        createdAtMs = createdAtMs, includedInTotals = true, tripStatus = status.name,
     )
 }
 

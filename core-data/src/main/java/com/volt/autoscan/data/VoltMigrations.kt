@@ -84,4 +84,9 @@ internal object VoltMigrations {
             "`notes` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL)",
         "CREATE INDEX IF NOT EXISTS `index_custom_pids_vehicleId` ON `custom_pids` (`vehicleId`)",
     )
+
+    /** Schema v3 -> v4: record whether a trip completed normally or was recovered as INTERRUPTED. */
+    val V3_TO_V4: List<String> = listOf(
+        "ALTER TABLE `trips` ADD COLUMN `tripStatus` TEXT NOT NULL DEFAULT 'COMPLETED'",
+    )
 }

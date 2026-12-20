@@ -154,4 +154,34 @@ class MonitorEngineTest {
         job.cancel()
         assertTrue(beats >= 2)
     }
+
+    @Test fun slowSensorsStayOnThreeToFiveSecondCadenceWhileCoreLoadsPollFaster() = runTest {
+        val clock = { testScheduler.currentTime }
+        val counts = mutableMapOf<Int, Int>()
+        val slowPids = listOf(0x05, 0x0F, 0x2F, 0x42)
+        val fastPids = listOf(0x0B, 0x0C, 0x0D, 0x10, 0x5E)
+        for (pid in slowPids) assertEquals("catalog priority for 0x${pid.toString(16)}", SensorPriority.SLOW, PidCatalog.priority(pid))
+        for (pid in fastPids) assertEquals("catalog priority for 0x${pid.toString(16)}", SensorPriority.FAST, PidCatalog.priority(pid))
+        val engine = MonitorEngine(
+            queryPid = { pid ->
+                counts[pid] = (counts[pid] ?: 0) + 1
+                PidQuery(CommandOutcome("", "", "", ElmStatus.OK, 1, 1), measurement(pid, 50.0, clock()))
+            },
+            clock = clock,
+        )
+        val records = (slowPids + fastPids).map { pid ->
+            record(pid, priority = PidCatalog.priority(pid))
+        }
+        val job = launch { engine.run(records, onSensor = {}, onMeasurement = {}) }
+        advanceTimeBy(3200)
+        runCurrent()
+        assertTrue("slow sensors must not poll before the 3–5 s tier", slowPids.sumOf { counts[it] ?: 0 } == 0)
+        assertTrue("fast sensors should poll repeatedly", (counts[0x0C] ?: 0) >= 10)
+        advanceTimeBy(2100)
+        runCurrent()
+        job.cancel()
+        // By 5.3 s each slow PID has been polled exactly once (5 s default slow tier).
+        for (pid in slowPids) assertEquals("slow PID 0x${pid.toString(16)}", 1, counts[pid] ?: 0)
+        assertTrue((counts[0x0C] ?: 0) > 20)
+    }
 }

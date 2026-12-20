@@ -18,12 +18,12 @@ class ObdSessionManagerTest {
         val handler: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
                 "0100" -> FakeObdTransport.FakeResponse("41 00 00 18 00 00")
                 "ATDPN" -> FakeObdTransport.FakeResponse("A6")
-                "010C" -> if (failPolling) FakeObdTransport.FakeResponse("", eof = true) else FakeObdTransport.FakeResponse("41 0C 1A F8")
-                "010D" -> if (failPolling) FakeObdTransport.FakeResponse("", eof = true) else FakeObdTransport.FakeResponse("41 0D 32")
+                "010C", "010C1" -> if (failPolling) FakeObdTransport.FakeResponse("", eof = true) else FakeObdTransport.FakeResponse("41 0C 1A F8")
+                "010D", "010D1" -> if (failPolling) FakeObdTransport.FakeResponse("", eof = true) else FakeObdTransport.FakeResponse("41 0D 32")
                 else -> FakeObdTransport.FakeResponse("NO DATA")
             }
         }
@@ -172,12 +172,12 @@ class ObdSessionManagerTest {
         fun validHandler(delayAtz: Long = 0): (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5", delayMs = delayAtz)
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
                 "0100" -> FakeObdTransport.FakeResponse("41 00 00 18 00 00")
                 "ATDPN" -> FakeObdTransport.FakeResponse("A6")
-                "010C" -> FakeObdTransport.FakeResponse("41 0C 1A F8")
-                "010D" -> FakeObdTransport.FakeResponse("41 0D 32")
+                "010C", "010C1" -> FakeObdTransport.FakeResponse("41 0C 1A F8")
+                "010D", "010D1" -> FakeObdTransport.FakeResponse("41 0D 32")
                 else -> FakeObdTransport.FakeResponse("NO DATA")
             }
         }
@@ -230,13 +230,13 @@ class ObdSessionManagerTest {
     private fun timedChip(delayMs: Long = 1L, dpn: String = "A6"): (String) -> FakeObdTransport.FakeResponse = { cmd ->
         val raw = when (cmd) {
             "ATZ" -> "ELM327 v1.5"
-            "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> "OK"
+            "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> "OK"
             "ATI" -> "ELM327 v2.1"
             "STI" -> "?"
             "0100" -> "41 00 00 18 00 00"
             "ATDPN" -> dpn
-            "010C" -> "41 0C 1A F8"
-            "010D" -> "41 0D 32"
+            "010C", "010C1" -> "41 0C 1A F8"
+            "010D", "010D1" -> "41 0D 32"
             else -> "NO DATA"
         }
         FakeObdTransport.FakeResponse(raw, delayMs = delayMs)
@@ -393,7 +393,7 @@ class ObdSessionManagerTest {
         val failing: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
                 "STI" -> FakeObdTransport.FakeResponse("?")
                 "0100" -> FakeObdTransport.FakeResponse("NO DATA")
@@ -444,7 +444,7 @@ class ObdSessionManagerTest {
         val handler: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
                 "STI" -> FakeObdTransport.FakeResponse("?")
                 "0100" -> FakeObdTransport.FakeResponse("?")
@@ -540,7 +540,7 @@ class ObdSessionManagerTest {
         val handler: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
                 "STI" -> FakeObdTransport.FakeResponse("?")
                 "0100" -> FakeObdTransport.FakeResponse("41 00 00")
@@ -603,7 +603,7 @@ class ObdSessionManagerTest {
         val failing: (String) -> FakeObdTransport.FakeResponse = { cmd ->
             when (cmd) {
                 "ATZ" -> FakeObdTransport.FakeResponse("ELM327 v1.5")
-                "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
+                "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSP0" -> FakeObdTransport.FakeResponse("OK")
                 "ATI" -> FakeObdTransport.FakeResponse("ELM327 v2.1")
                 "STI" -> FakeObdTransport.FakeResponse("?")
                 "0100" -> FakeObdTransport.FakeResponse("NO DATA")

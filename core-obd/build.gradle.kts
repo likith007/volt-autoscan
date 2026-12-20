@@ -5,8 +5,8 @@ plugins {
 
 android {
     namespace = "com.volt.autoscan.obd"
-    compileSdk = 35
-    defaultConfig { minSdk = 29 }
+    compileSdk = 36
+    defaultConfig { minSdk = 24 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

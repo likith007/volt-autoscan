@@ -336,4 +336,45 @@ class RoomMigrationTest {
             assertEquals("95.0", conn.scalarString("SELECT fuelPricePerLitre FROM vehicles"))
         }
     }
+
+    @Test fun chainedMigrationToV4AddsTripStatusWithoutTouchingExistingTrips() {
+        Class.forName("org.sqlite.JDBC")
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { it.execute("PRAGMA foreign_keys = ON") }
+            createSchema(conn, 1)
+            seedLegacyRows(conn)
+            conn.createStatement().use { st ->
+                for (sql in VoltMigrations.V1_TO_V2 + VoltMigrations.V2_TO_V3 + VoltMigrations.V3_TO_V4) st.execute(sql)
+            }
+            assertV3IdentityAndRows(conn)
+            assertTrue("tripStatus column missing", "tripStatus" in conn.columnNames("trips"))
+            assertEquals("COMPLETED", conn.scalarString("SELECT tripStatus FROM trips WHERE id = 7"))
+            assertEquals("3.5", conn.scalarString("SELECT distanceKm FROM trips WHERE id = 7"))
+            // New explicit interrupted status round-trips and other tables remain intact.
+            conn.createStatement().use { st ->
+                st.executeUpdate(
+                    "INSERT INTO trips (startedAtMs, endedAtMs, durationSec, drivingSec, idleSec, unclassifiedSec, " +
+                        "distanceKm, avgSpeedKph, maxSpeedKph, fuelUsedL, idleFuelL, avgKmPerL, estimatedCost, " +
+                        "connectionInterruptions, fuelProvenance, fuelMethod, confidence, fuelValidFraction, " +
+                        "dataQualityNote, createdAtMs, includedInTotals, vehicleId, tripStatus) VALUES " +
+                        "(2000, 32000, 30.0, 20.0, 5.0, 5.0, 1.25, 22.5, 40.0, 0.11, 0.01, 11.36, 12.1, 1, " +
+                        "'CALCULATED', 'MAF', 'MEDIUM', 0.9, 'recovered', 32000, 1, 1, 'INTERRUPTED')"
+                )
+            }
+            assertEquals("INTERRUPTED", conn.scalarString("SELECT tripStatus FROM trips WHERE id = 8"))
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM refuels"))
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM dtc_scans"))
+
+            val schema4 = JSONObject(schemaFile(4).readText()).getJSONObject("database")
+            assertEquals(4, schema4.getInt("version"))
+            val entities4 = (0 until schema4.getJSONArray("entities").length())
+                .map { schema4.getJSONArray("entities").getJSONObject(it) }
+            val trips4 = entities4.first { it.getString("tableName") == "trips" }
+            val fieldNames4 = (0 until trips4.getJSONArray("fields").length())
+                .map { trips4.getJSONArray("fields").getJSONObject(it).getString("columnName") }
+            assertTrue("tripStatus missing from schema v4 trips", "tripStatus" in fieldNames4)
+            assertTrue(entities4.any { it.getString("tableName") == "custom_pids" })
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='index_trips_vehicleId_startedAtMs'"))
+        }
+    }
 }

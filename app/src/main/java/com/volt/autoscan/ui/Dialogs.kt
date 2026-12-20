@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -21,6 +22,7 @@ import com.volt.autoscan.catalog.VehicleCatalogueLoader
 import com.volt.autoscan.catalog.CatalogueEntry
 import com.volt.autoscan.lastAdapterTarget
 import com.volt.autoscan.AppSettings
+import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.RailSide
 import com.volt.autoscan.ThemeMode
 import com.volt.autoscan.applyToVehicle
@@ -310,12 +312,14 @@ object Dialogs {
                 container.addView(Ui.body(activity, p, "No health assessment is available yet. Connect an adapter with the ignition on, and optionally run a DTC scan. The score uses only validated live data and stored trouble codes; categories without information are marked as missing instead of being guessed.", 13f, p.textSecondary))
                 return
             }
-            container.addView(Ui.text(activity, p, "${h.overall} / 100", 40f, when {
+            val verified = h.verified
+            container.addView(Ui.text(activity, p, if (verified) "${h.overall} / 100" else "-- / 100", 40f, when {
+                !verified -> p.textSecondary
                 h.criticalFaults.isNotEmpty() || h.overall < 50 -> p.critical
                 h.overall < 75 -> p.warning
                 else -> p.ok
             }, bold = true))
-            container.addView(Ui.body(activity, p, "${h.confidence.label} confidence (${h.confidencePercent}%) · informational only, not a certified mechanical inspection", 12f, p.textSecondary))
+            container.addView(Ui.body(activity, p, "${h.evidenceLabel} · ${h.confidence.label} confidence (${h.confidencePercent}%) · informational only, not a certified mechanical inspection", 12f, p.textSecondary))
             if (h.criticalFaults.isNotEmpty()) {
                 val crit = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -340,7 +344,7 @@ object Dialogs {
                     background = Ui.rounded(p.surfaceAlt, activity.dp(12f), p.outline, activity.dpInt(1))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(6) }
                 }
-                card.addView(Ui.text(activity, p, "${c.area.label} · ${c.score}/100", 14f, scoreColor, bold = true))
+                card.addView(Ui.text(activity, p, "${c.area.label} · ${if (h.verified) "${c.score}/100" else "not verified"}", 14f, scoreColor, bold = true))
                 card.addView(Ui.body(activity, p, "Weight ${c.weight}% of overall score", 11f, p.textSecondary))
                 for (f in c.factors) card.addView(Ui.body(activity, p, "• $f", 12f, p.textPrimary))
                 for (m in c.missing) card.addView(Ui.body(activity, p, "? Missing: $m", 11f, p.warning))
@@ -622,20 +626,23 @@ object Dialogs {
         val p = palette
         val now = System.currentTimeMillis()
         val initial = existing ?: VehicleEntity(name = "", profileId = "custom", createdAtMs = now, updatedAtMs = now)
-        val brandField = Ui.editText(activity, p, initial.brand.ifBlank { "Hyundai" }, "Brand (catalogue or manual)")
-        val modelField = Ui.editText(activity, p, initial.model.ifBlank { "i20 (PB)" }, "Model")
-        val yearField = Ui.editText(activity, p, if (initial.modelYear > 0) initial.modelYear.toString() else "", "Model year", numeric = true)
-        val nameField = Ui.editText(activity, p, initial.name, "Vehicle name (e.g. 2019 Maruti Swift)")
-        val dispField = Ui.editText(activity, p, trimNum(initial.displacementCc), "Displacement (cc)", decimal = true)
-        val cylField = Ui.editText(activity, p, initial.cylinders.toString(), "Cylinders", numeric = true)
+        // Only four primary fields (brand, model + year, fuel type, displacement) are shown by
+        // default; the legacy calculation assumptions live in the collapsible advanced section.
+        val brandField = Ui.editText(activity, p, initial.brand, "Brand (e.g. Maruti Suzuki)")
+        val modelField = Ui.editText(activity, p, initial.model, "Model (e.g. Swift)")
+        val yearField = Ui.editText(activity, p, if (initial.modelYear > 0) initial.modelYear.toString() else "", "Model year (e.g. 2019)", numeric = true)
+        val dispField = Ui.editText(activity, p, if (existing != null) trimNum(initial.displacementCc) else "", "Engine displacement (cc)", decimal = true)
         val initialKind = VehicleFuelKind.from(initial.fuelKind)
         val initialBlend = FuelBlend.entries.firstOrNull { it.name == initial.fuelBlend } ?: FuelBlend.E10
         val fuelSpinner = Ui.spinner(
             activity, p, FuelTypeOption.ALL.map { it.label },
             FuelTypeOption.indexOf(initialKind, initialBlend),
         )
+
+        val nameField = Ui.editText(activity, p, initial.name, "Vehicle name (optional — generated from year, brand, model)")
+        val cylField = Ui.editText(activity, p, initial.cylinders.toString(), "Cylinders (1–16)", numeric = true)
         val veField = Ui.editText(activity, p, trimNum(Math.round(initial.volumetricEfficiency * 1000.0) / 10.0), "Volumetric efficiency % (40–120)", decimal = true)
-        val calField = Ui.editText(activity, p, trimNum(initial.calibrationFactor), "Calibration factor (0.5–1.5, 1.0 = none)", decimal = true)
+        val calField = Ui.editText(activity, p, trimNum(initial.calibrationFactor), "Consumption calibration (0.80–1.20, 1.00 = none)", decimal = true)
         val priceField = Ui.editText(activity, p, if (initial.fuelPricePerLitre > 0) trimNum(initial.fuelPricePerLitre) else "", "Fuel price per litre (0 = not estimated)", decimal = true)
         val currencyField = Ui.editText(activity, p, initial.currencySymbol, "Currency symbol (up to 4 chars)")
         val gaugeField = Ui.editText(activity, p, trimNum(initial.gaugeMaxLph), "Gauge maximum L/h (5–100)", decimal = true)
@@ -659,10 +666,13 @@ object Dialogs {
                 DialogAction("Cancel"),
                 DialogAction(if (existing == null) "Add vehicle" else "Save vehicle", primary = true, dismissFirst = false) {
 
-                    val name = nameField.text.toString().trim()
                     val brand = brandField.text.toString().trim().ifBlank { "Other" }.take(40)
                     val model = modelField.text.toString().trim().ifBlank { "Other" }.take(40)
                     val year = yearField.text.toString().trim().toIntOrNull() ?: 0
+                    val nameInput = nameField.text.toString().trim()
+                    val name = nameInput.ifBlank {
+                        (listOf(year.takeIf { it > 0 }?.toString(), brand, model).filterNotNull().joinToString(" ")).take(80)
+                    }
                     val disp = parse(dispField)
                     val cyl = cylField.text.toString().trim().toIntOrNull()
                     val ve = parse(veField)?.let { it / 100.0 }
@@ -676,16 +686,16 @@ object Dialogs {
                     val vHigh = parse(voltageHighField)
                     val rpmHigh = parse(rpmField)
                     val fuelOption = FuelTypeOption.at(fuelSpinner.selectedItemPosition)
-                    val electricWithoutDisplacement = fuelOption.kind == VehicleFuelKind.ELECTRIC && disp == 0.0
+                    val electricWithoutDisplacement = fuelOption.kind == VehicleFuelKind.ELECTRIC && (disp == 0.0 || disp == null)
                     val problem = when {
-                        name.isEmpty() -> "Vehicle name cannot be empty."
+                        name.isEmpty() -> "Vehicle name could not be generated — enter brand/model or a name."
                         name.length > 80 -> "Vehicle name must be 80 characters or fewer."
                         year != 0 && year !in 1900..2100 -> "Model year must be between 1900 and 2100 (or blank)."
                         disp == null || (!SettingsValidator.validDisplacement(disp) && !electricWithoutDisplacement) ->
                             "Displacement must be between 50 and 10000 cc (0 is allowed for Electric vehicles)."
                         cyl == null || !SettingsValidator.validCylinders(cyl) -> "Cylinders must be a whole number from 1 to 16."
                         ve == null || !SettingsValidator.validVe(ve) -> "Volumetric efficiency must be between 40 and 120%."
-                        cal == null || !SettingsValidator.validCalibration(cal) -> "Calibration factor must be between 0.5 and 1.5."
+                        cal == null || !SettingsValidator.validCalibration(cal) -> "Consumption calibration must be between 0.80 and 1.20 (−20% to +20%)."
                         price == null || !SettingsValidator.validPrice(price) -> "Fuel price must be between 0 and 1000 (or blank for 0)."
                         gauge == null || !SettingsValidator.validGaugeMax(gauge) -> "Gauge maximum must be between 5 and 100 L/h."
                         cWarn == null || !SettingsValidator.validCoolantWarn(cWarn) -> "Coolant warning must be between 60 and 130 °C."
@@ -701,13 +711,14 @@ object Dialogs {
                         revealError(activity, error, problem, p.critical)
                         return@DialogAction
                     }
+                    val finalDisp = disp ?: 0.0
                     val blend = fuelOption.blend ?: FuelBlend.E10
                     activity.lifecycleScope.launch {
                         try {
                             val stamp = System.currentTimeMillis()
                             val base = existing ?: VehicleEntity(name = name, profileId = "custom", createdAtMs = stamp)
                             val vehicle = base.copy(
-                                name = name, displacementCc = disp!!, cylinders = cyl!!,
+                                name = name, displacementCc = finalDisp, cylinders = cyl!!,
                                 fuelBlend = blend.name, fuelKind = fuelOption.kind.name,
                                 brand = brand, model = model, modelYear = year,
                                 catalogueVehicleId = catalogueState.first,
@@ -736,11 +747,11 @@ object Dialogs {
                 },
             ),
         ) { c ->
-            c.addView(Ui.body(activity, p, if (existing == null) "Four primary setup fields are Brand, Model + Year, Fuel Type and Engine Displacement. Use the catalogue cascade below or enter them manually; specify Other/custom when a value is not listed. Advanced assumptions remain editable." else "Edit this vehicle's identity and assumptions. Existing history rows and stored settings for other vehicles are not changed.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, if (existing == null) "Four primary fields: Brand, Model + Year, Fuel Type and Engine Displacement. Pick from the offline catalogue or enter manually. Each vehicle's trips, scans and settings stay isolated." else "Edit this vehicle's identity. Existing history and other vehicles are not changed.", 12f, p.textSecondary))
             c.addView(Ui.wideButton(
                 activity, p,
-                if (initial.catalogueVehicleId.isNotBlank()) "Restore from offline catalogue (4-step)…"
-                else "Choose from offline catalogue (4-step)…",
+                if (initial.catalogueVehicleId.isNotBlank()) "Restore from offline catalogue (searchable)…"
+                else "Choose from offline catalogue (searchable)…",
                 primary = false,
             ) {
                 pickCatalogueEntry(activity, p, host, initial) { pick ->
@@ -756,7 +767,6 @@ object Dialogs {
                         )
                         catalogueState = Triple(entry.id, entry.variant.provenance, entry.variant.source)
                         if (pick.customDisplacement) {
-                            // Keep the user's displacement; the catalogue value is not silently copied.
                             catalogueCcState = 0.0
                             dispSourceState = "USER_ENTERED"
                             customState = true
@@ -773,28 +783,35 @@ object Dialogs {
                         dispSourceState = "USER_ENTERED"
                         catalogueState = Triple("", "USER_ENTERED", "")
                         catalogueCcState = 0.0
-                        toast(activity, "Manual entry: fill the four setup fields.")
+                        toast(activity, "Manual entry: fill the four primary fields.")
                     }
                 }
             })
             c.addView(fieldLabel(activity, p, "1. Brand")); c.addView(brandField)
             c.addView(fieldLabel(activity, p, "2. Model")); c.addView(modelField)
             c.addView(fieldLabel(activity, p, "2. Model year")); c.addView(yearField)
-            c.addView(fieldLabel(activity, p, "3. Fuel type (petrol blends / other kinds)")); c.addView(fuelSpinner)
-            c.addView(Ui.body(activity, p, "Non-petrol kinds are stored as vehicle identity. Fuel-rate calculation is petrol-only until type-specific 2.1 logic is available; no petrol estimate is shown for them.", 11f, p.textSecondary))
+            c.addView(fieldLabel(activity, p, "3. Fuel type")); c.addView(fuelSpinner)
+            c.addView(Ui.body(activity, p, "Non-petrol kinds are stored as vehicle identity; fuel-rate calculation is petrol-only until validated type-specific models exist.", 11f, p.textSecondary))
             c.addView(fieldLabel(activity, p, "4. Engine displacement (cc)")); c.addView(dispField)
-            c.addView(fieldLabel(activity, p, "Vehicle name *")); c.addView(nameField)
-            c.addView(fieldLabel(activity, p, "Cylinders")); c.addView(cylField)
-            c.addView(fieldLabel(activity, p, "Volumetric efficiency (%)")); c.addView(veField)
-            c.addView(fieldLabel(activity, p, "Consumption calibration factor (MAF/speed-density only, never PID 5E)")); c.addView(calField)
-            c.addView(fieldLabel(activity, p, "Price per litre (0 or blank = cost not estimated)")); c.addView(priceField)
-            c.addView(fieldLabel(activity, p, "Currency symbol")); c.addView(currencyField)
-            c.addView(fieldLabel(activity, p, "Gauge maximum (L/h)")); c.addView(gaugeField)
-            c.addView(fieldLabel(activity, p, "Coolant warning (°C)")); c.addView(coolantWarnField)
-            c.addView(fieldLabel(activity, p, "Coolant critical (°C)")); c.addView(coolantCritField)
-            c.addView(fieldLabel(activity, p, "Charging voltage low (V)")); c.addView(voltageLowField)
-            c.addView(fieldLabel(activity, p, "Charging voltage high (V)")); c.addView(voltageHighField)
-            c.addView(fieldLabel(activity, p, "Engine speed warning (rpm)")); c.addView(rpmField)
+
+            val advanced = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+            advanced.addView(fieldLabel(activity, p, "Vehicle name (optional)")); advanced.addView(nameField)
+            advanced.addView(fieldLabel(activity, p, "Cylinders")); advanced.addView(cylField)
+            advanced.addView(fieldLabel(activity, p, "Volumetric efficiency (%)")); advanced.addView(veField)
+            advanced.addView(fieldLabel(activity, p, "Consumption calibration (0.80–1.20; MAF/speed-density only, never PID 5E)")); advanced.addView(calField)
+            advanced.addView(fieldLabel(activity, p, "Price per litre (0 or blank = cost not estimated)")); advanced.addView(priceField)
+            advanced.addView(fieldLabel(activity, p, "Currency symbol")); advanced.addView(currencyField)
+            advanced.addView(fieldLabel(activity, p, "Gauge maximum (L/h)")); advanced.addView(gaugeField)
+            advanced.addView(fieldLabel(activity, p, "Coolant warning (°C)")); advanced.addView(coolantWarnField)
+            advanced.addView(fieldLabel(activity, p, "Coolant critical (°C)")); advanced.addView(coolantCritField)
+            advanced.addView(fieldLabel(activity, p, "Charging voltage low (V)")); advanced.addView(voltageLowField)
+            advanced.addView(fieldLabel(activity, p, "Charging voltage high (V)")); advanced.addView(voltageHighField)
+            advanced.addView(fieldLabel(activity, p, "Engine speed warning (rpm)")); advanced.addView(rpmField)
+            val advancedToggle = Ui.wideButton(activity, p, "Advanced assumptions (VE, calibration, thresholds) ▾", primary = false) {
+                advanced.visibility = if (advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+            c.addView(advancedToggle)
+            c.addView(advanced)
             c.addView(error)
         }
     }
@@ -814,7 +831,33 @@ object Dialogs {
         val blends = FuelBlend.entries
         val blendSpinner = Ui.spinner(activity, p, blends.map { it.label }, blends.indexOf(s.fuelBlend), fieldsEnabled)
         val veField = Ui.editText(activity, p, trimNum(Math.round(s.volumetricEfficiency * 1000.0) / 10.0), "Volumetric efficiency % (40–120)", decimal = true).apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
-        val calField = Ui.editText(activity, p, trimNum(s.calibrationFactor), "Calibration factor (0.5–1.5, 1.0 = none)", decimal = true).apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
+        val calLabel = Ui.text(activity, p, "", 12f, p.textPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(6) }
+            fontFeatureSettings = "tnum"
+        }
+        val calSlider = SeekBar(activity).apply {
+            max = 40
+            progress = ((s.calibrationFactor - 0.80) * 100.0).toInt().coerceIn(0, 40)
+            progressTintList = android.content.res.ColorStateList.valueOf(p.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(p.accent)
+            contentDescription = "Consumption calibration from minus 20 to plus 20 percent"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = activity.dpInt(2)
+            }
+        }
+        fun sliderValue(): Double = 0.80 + calSlider.progress / 100.0
+        fun refreshCalLabel() {
+            val v = sliderValue()
+            val pct = Math.round((v - 1.0) * 100.0)
+            calLabel.text = "Fuel calibration: ${if (pct > 0) "+" else ""}$pct%  (${String.format(Locale.US, "%.2f", v)}×; applies to MAF/speed-density only, never PID 5E)"
+        }
+        calSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { refreshCalLabel() }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        refreshCalLabel()
+        val tankField = Ui.editText(activity, p, trimNum(s.tankCapacityL), "Tank capacity in litres (default 45, 20–150)", decimal = true)
         val priceField = Ui.editText(activity, p, if (s.fuelPricePerLitre > 0) trimNum(s.fuelPricePerLitre) else "", "Fuel price per litre (0 = cost not estimated)", decimal = true).apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
         val currencyField = Ui.editText(activity, p, s.currencySymbol, "Currency symbol (up to 4 chars)").apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
         val gaugeField = Ui.editText(activity, p, trimNum(s.gaugeMaxLph), "Gauge maximum L/h (5–100)", decimal = true).apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
@@ -829,6 +872,8 @@ object Dialogs {
         fun parse(field: EditText): Double? = field.text.toString().trim().replace(',', '.').toDoubleOrNull()
 
         val modeRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val accentRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val dashboardRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         lateinit var railButton: Button
         fun refreshAppearance() {
             val currentSettings = graph.settingsStore.settings.value
@@ -839,6 +884,24 @@ object Dialogs {
                     graph.themeController.setMode(mode)
                     refreshAppearance()
                     toast(activity, "Display mode: ${mode.label}")
+                })
+            }
+            accentRow.removeAllViews()
+            for (accent in com.volt.autoscan.AccentChoice.entries) {
+                val selected = currentSettings.accentChoice == accent
+                accentRow.addView(Ui.button(activity, p, if (selected) "${accent.label} ✓" else accent.label, primary = selected) {
+                    graph.settingsStore.setAccentChoice(accent)
+                    refreshAppearance()
+                    toast(activity, "Accent: ${accent.label}")
+                })
+            }
+            dashboardRow.removeAllViews()
+            for (style in DashboardStyle.entries) {
+                val selected = currentSettings.dashboardStyle == style
+                dashboardRow.addView(Ui.button(activity, p, if (selected) "${style.label} ✓" else style.label, primary = selected) {
+                    graph.settingsStore.setDashboardStyle(style)
+                    refreshAppearance()
+                    toast(activity, "Dashboard style: ${style.label}")
                 })
             }
             val currentSide = currentSettings.railSide
@@ -852,6 +915,22 @@ object Dialogs {
             toast(activity, "Rail moved to ${nextSide.label}")
         }
         refreshAppearance()
+        val demoCheck = Ui.checkBox(activity, p, "Demo Mode — isolated simulation, no vehicle data, never writes Room", graph.settingsStore.settings.value.demoMode).apply {
+            setOnCheckedChangeListener { _, checked ->
+                graph.settingsStore.setDemoMode(checked)
+                toast(activity, if (checked) "DEMO MODE on — simulated values only, nothing saved" else "DEMO MODE off")
+            }
+        }
+        val chimeCheck = Ui.checkBox(activity, p, "Alert chime on new critical/warning alert", graph.settingsStore.settings.value.alertChime).apply {
+            setOnCheckedChangeListener { _, checked ->
+                graph.settingsStore.setAlertSound(checked, graph.settingsStore.settings.value.alertMuted)
+            }
+        }
+        val muteCheck = Ui.checkBox(activity, p, "Mute alert chime (banner and notifications still appear)", graph.settingsStore.settings.value.alertMuted).apply {
+            setOnCheckedChangeListener { _, checked ->
+                graph.settingsStore.setAlertSound(graph.settingsStore.settings.value.alertChime, checked)
+            }
+        }
 
         val contentBuilder: (LinearLayout) -> Unit = { c ->
             c.addView(Ui.body(activity, p, "Vehicle and fuel fields are editable. Vehicle management is not blocked by speed; use care when editing while parked/stationary.", 12f, p.textSecondary))
@@ -869,10 +948,13 @@ object Dialogs {
             c.addView(cylField)
             c.addView(fieldLabel(activity, p, "Fuel blend"))
             c.addView(blendSpinner)
-            c.addView(fieldLabel(activity, p, "Volumetric efficiency (%) — default 2011 i20 1.2 Kappa: 82%"))
+            c.addView(fieldLabel(activity, p, "Volumetric efficiency (%) — internal assumption, stored separately from fuel blend AFR"))
             c.addView(veField)
-            c.addView(fieldLabel(activity, p, "Consumption calibration factor — applies to MAF and speed-density only, never to ECU PID 5E"))
-            c.addView(calField)
+            c.addView(fieldLabel(activity, p, "Fuel calibration — MAF and speed-density only, never ECU PID 5E"))
+            c.addView(calLabel)
+            c.addView(calSlider)
+            c.addView(fieldLabel(activity, p, "Tank capacity (L) — used for remaining range estimate"))
+            c.addView(tankField)
 
             c.addView(Ui.sectionTitle(activity, p, "Fuel price"))
             c.addView(fieldLabel(activity, p, "Price per litre"))
@@ -896,9 +978,20 @@ object Dialogs {
 
 
             c.addView(Ui.sectionTitle(activity, p, "Appearance (applies immediately, even while driving)"))
-            c.addView(Ui.body(activity, p, "NIGHT #0A0D12 · DAY #EEF2F6 · STEALTH uses about 35% emphasis and automatically wakes to full night contrast for ~15 s on Warning/Critical alerts.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, "Royal Obsidian NIGHT: canvas #070B14, cards #0F172A, borders #1E293B, champagne-gold #D4AF37 (default) or Electric Sapphire #38BDF8. DAY: canvas #F1F5F9, white cards, #CBD5E1 borders, #0F172A text. STEALTH: fixed #030508 with muted Deep Sapphire #1E3A8A and no bright white; wakes for alerts.", 12f, p.textSecondary))
             c.addView(modeRow)
+            c.addView(fieldLabel(activity, p, "Accent"))
+            c.addView(accentRow)
             c.addView(railButton)
+            c.addView(Ui.sectionTitle(activity, p, "Dashboard & Demo Mode"))
+            c.addView(fieldLabel(activity, p, "DRIVE dashboard style"))
+            c.addView(dashboardRow)
+            c.addView(Ui.body(activity, p, "Royal Micro-Meters shows arc gauges for RPM, Coolant, Voltage and Engine Load; Minimal Numbers shows the large tabular numeric fallback only.", 11f, p.textSecondary))
+            c.addView(demoCheck)
+            c.addView(Ui.body(activity, p, "DEMO MODE produces clearly badged simulated telemetry with default assumptions. It ignores the vehicle profile, never writes trips, alerts, health snapshots or scans to Room, and disables real diagnostic scans until switched off.", 11f, p.warning))
+            c.addView(Ui.sectionTitle(activity, p, "Alert sound"))
+            c.addView(chimeCheck)
+            c.addView(muteCheck)
             val remembered = s.lastAdapterTarget()
             val rememberedText = remembered?.let { "${it.displayName} — ${it.kind.label}" } ?: "none remembered"
             c.addView(Ui.body(activity, p, "Adapter: $rememberedText · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}. Background monitoring runs as a foreground service while connected; Android may still stop it under some OEM battery policies.", 11f, p.textSecondary))
@@ -917,7 +1010,8 @@ object Dialogs {
                     val disp = parse(dispField)
                     val cyl = cylField.text.toString().trim().toIntOrNull()
                     val ve = parse(veField)?.let { it / 100.0 }
-                    val cal = parse(calField)
+                    val cal = sliderValue()
+                    val tank = parse(tankField)
                     val price = priceField.text.toString().trim().let { if (it.isEmpty()) 0.0 else it.replace(',', '.').toDoubleOrNull() }
                     val currency = currencyField.text.toString().trim().ifBlank { "₹" }.take(4)
                     val gauge = parse(gaugeField)
@@ -931,7 +1025,8 @@ object Dialogs {
                         disp == null || !SettingsValidator.validDisplacement(disp) -> "Displacement must be between 50 and 10000 cc."
                         cyl == null || !SettingsValidator.validCylinders(cyl) -> "Cylinders must be a whole number from 1 to 16."
                         ve == null || !SettingsValidator.validVe(ve) -> "Volumetric efficiency must be between 40 and 120%."
-                        cal == null || !SettingsValidator.validCalibration(cal) -> "Calibration factor must be between 0.5 and 1.5."
+                        !SettingsValidator.validCalibration(cal) -> "Fuel calibration must be between 0.80 and 1.20 (−20% to +20%)."
+                        tank == null || !SettingsValidator.validTankCapacity(tank) -> "Tank capacity must be between 20 and 150 litres (default 45)."
                         price == null || !SettingsValidator.validPrice(price) -> "Fuel price must be between 0 and 1000 (or blank for 0)."
                         gauge == null || !SettingsValidator.validGaugeMax(gauge) -> "Gauge maximum must be between 5 and 100 L/h."
                         cWarn == null || !SettingsValidator.validCoolantWarn(cWarn) -> "Coolant warning must be between 60 and 130 °C."
@@ -973,6 +1068,7 @@ object Dialogs {
                                 rpmHigh = rpmHigh!!,
                             )
                             graph.repository.updateVehicle(updated)
+                            graph.settingsStore.setTankCapacity(tank!!)
                             graph.coordinator.reloadActiveVehicle()
                             dialogRef?.dismiss()
                             toast(activity, "Settings saved for ${updated.name}")
@@ -1153,7 +1249,7 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     fun showAbout(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val p = palette
-        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("2.0.0")
+        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("3.0.0")
         val profile = com.volt.autoscan.VehicleProfiles.default
         val active = graph.settingsStore.settings.value
         host.show(

@@ -182,14 +182,34 @@ object DtcCatalog {
                 known = false,
                 likelyCauses = "This code is not in the verified local catalogue (many manufacturer-specific codes are not). No fault meaning is guessed.",
                 nextChecks = "Record the raw code and consult manufacturer service information before replacing parts.",
+                urgency = DtcUrgency.UNKNOWN,
+                plainLanguage = "The app does not know this code's meaning. It is not guessed; record it and check manufacturer service information.",
             )
         }
         val (causes, checks) = guidance(entry.category, entry.severity)
+        val urgency = urgencyFor(entry.category, entry.severity)
         return DiagnosticCode(
             code = code, description = entry.description, category = entry.category,
             severity = entry.severity, status = status, known = true,
             likelyCauses = causes, nextChecks = checks,
+            urgency = urgency,
+            plainLanguage = plainLanguage(entry.description, urgency),
         )
+    }
+
+    fun urgencyFor(category: String, severity: String): DtcUrgency = when {
+        severity == "CRITICAL" -> DtcUrgency.IMMEDIATE
+        category == "Emissions" -> DtcUrgency.MONITOR
+        category in setOf("Cooling", "Engine / Ignition", "Charging / Electrical", "Transmission", "Network") -> DtcUrgency.SOON
+        category == "Fuel & Air" -> DtcUrgency.SOON
+        else -> DtcUrgency.UNKNOWN
+    }
+
+    private fun plainLanguage(description: String, urgency: DtcUrgency): String = when (urgency) {
+        DtcUrgency.IMMEDIATE -> "Safety first: $description. Stop in a safe place if the engine is overheating, misfiring hard or warning lights are red, then get professional diagnosis."
+        DtcUrgency.SOON -> "The ECU reports: $description. It is safe to drive gently to a workshop, but arrange diagnosis soon."
+        DtcUrgency.MONITOR -> "The ECU reports: $description. This is usually an emissions or efficiency issue; diagnose at the next convenient service."
+        DtcUrgency.UNKNOWN -> "The ECU reports: $description. Follow manufacturer service information."
     }
 
     fun normalize(rawCode: String): String {
