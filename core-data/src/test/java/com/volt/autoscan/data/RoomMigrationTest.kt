@@ -377,4 +377,46 @@ class RoomMigrationTest {
             assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='index_trips_vehicleId_startedAtMs'"))
         }
     }
+
+    @Test fun migrationV4ToV5AddsCatalogueCacheWithoutTouchingExistingData() {
+        Class.forName("org.sqlite.JDBC")
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { it.execute("PRAGMA foreign_keys = ON") }
+            createSchema(conn, 4)
+            conn.createStatement().use { st ->
+                st.executeUpdate(
+                    "INSERT INTO vehicles (id, name, profileId, displacementCc, cylinders, fuelBlend, " +
+                        "volumetricEfficiency, calibrationFactor, fuelPricePerLitre, currencySymbol, gaugeMaxLph, " +
+                        "coolantWarnC, coolantCriticalC, voltageLowV, voltageHighV, rpmHigh, createdAtMs, updatedAtMs, " +
+                        "fuelKind, brand, model, modelYear, catalogueVehicleId, catalogueSource, catalogueProvenance, " +
+                        "isCustom, displacementSource, catalogueDisplacementCc) VALUES (1, 'My car', 'custom', 1197.0, 4, " +
+                        "'E10', 0.82, 1.0, 95.0, '₹', 30.0, 100.0, 115.0, 12.2, 15.2, 5500.0, 1, 1, 'PETROL', 'Hyundai', " +
+                        "'i20 (PB)', 2011, 'hyundai-i20-pb-2011-petrol-1197', 'VOLT bundled catalogue v1', 'THIRD_PARTY', " +
+                        "0, 'CATALOGUE', 1197.0)"
+                )
+                st.executeUpdate("INSERT INTO trips (id, startedAtMs, endedAtMs, durationSec, drivingSec, idleSec, " +
+                    "unclassifiedSec, distanceKm, avgSpeedKph, maxSpeedKph, fuelUsedL, idleFuelL, avgKmPerL, estimatedCost, " +
+                    "connectionInterruptions, fuelProvenance, fuelMethod, confidence, fuelValidFraction, dataQualityNote, " +
+                    "createdAtMs, includedInTotals, vehicleId, tripStatus) VALUES (7, 1000, 2000, 10.0, 8.0, 1.0, 1.0, " +
+                    "1.5, 20.0, 40.0, 0.12, 0.01, 12.5, 11.0, 0, 'CALCULATED', 'MAF', 'MEDIUM', 0.9, 'ok', 2000, 1, 1, 'COMPLETED')")
+            }
+            conn.createStatement().use { st -> for (sql in VoltMigrations.V4_TO_V5) st.execute(sql) }
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM vehicles"))
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM trips"))
+            assertEquals("My car", conn.scalarString("SELECT name FROM vehicles"))
+            assertEquals("12.5", conn.scalarString("SELECT avgKmPerL FROM trips WHERE id = 7"))
+            val columns = conn.columnNames("catalogue_cache")
+            assertEquals(setOf("cacheKey", "payload", "updatedAtMs"), columns.toSet())
+            conn.createStatement().use { st ->
+                st.executeUpdate("INSERT INTO catalogue_cache (cacheKey, payload, updatedAtMs) VALUES ('catalogue_json', '{}', 123)")
+            }
+            assertEquals("{}", conn.scalarString("SELECT payload FROM catalogue_cache WHERE cacheKey = 'catalogue_json'"))
+
+            val schema5 = JSONObject(schemaFile(5).readText()).getJSONObject("database")
+            assertEquals(5, schema5.getInt("version"))
+            val entities5 = (0 until schema5.getJSONArray("entities").length())
+                .map { schema5.getJSONArray("entities").getJSONObject(it) }
+            assertTrue(entities5.any { it.getString("tableName") == "catalogue_cache" })
+        }
+    }
 }

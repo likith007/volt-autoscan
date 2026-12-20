@@ -237,3 +237,15 @@ data class CustomPidEntity(
     val createdAtMs: Long = 0L,
     val updatedAtMs: Long = 0L,
 )
+
+/**
+ * Schema v5 cache for the hybrid vehicle catalogue. [cacheKey] is either `catalogue_json`
+ * (validated provider update, with [updatedAtMs]) or `recent_entries` (JSON array of stable
+ * catalogue entry IDs). It is never exported in user backups.
+ */
+@Entity(tableName = "catalogue_cache")
+data class CatalogueCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val payload: String,
+    val updatedAtMs: Long,
+)

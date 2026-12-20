@@ -12,19 +12,19 @@
 
 JVM unit tests run on the host JDK (target bytecode 17). JUnit 4 XML reports are written to `<module>/build/test-results/testDebugUnitTest/TEST-*.xml` for Android modules (`:app`, `:core-obd`, `:core-data`) and `core-fuel/build/test-results/test/TEST-*.xml` for the pure-Kotlin `:core-fuel` module. The root `testDebugUnitTest` alias in `build.gradle.kts` depends on `:core-fuel:test`, so `./gradlew testDebugUnitTest` runs every module's unit tests.
 
-**Latest verified result (3.0.1 Royal Obsidian, 2026-12-20): 292 tests, 0 failures, 0 errors, 0 skipped.**
+**Latest verified result (4.0.0 release candidate, 2026-12-20): 312 tests, 0 failures, 0 errors, 0 skipped.**
 
 Lint result for the same run: **0 errors**, 9 warnings (`:app` 3, `:core-obd` 3, `:core-data` 3:
 inlined API 29 FGS constant, ChromeOS x86_64 ABI note and nested weights in `:app`;
-dependency/KAPT suggestions in core modules). Dependency/tooling upgrades were
-intentionally not applied.
+dependency/KAPT suggestions in core modules). Dependency/tooling upgrades were intentionally not
+applied.
 
 Counts per module (from the final XML reports):
 
 - `:core-obd` — **119**
 - `:core-fuel` — **78**
-- `:core-data` — **42**
-- `:app` — **53**
+- `:core-data` — **43**
+- `:app` — **72**
 
 Use `--rerun-tasks` (or delete build directories) when verifying launcher resources; incremental resource merging may miss changes in this Termux environment.
 
@@ -59,7 +59,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 
 `DriveLock` and `DisplaySmoother` behaviour is exercised inside `FuelCalculatorTest`/`TripTrackerTest` and through app-level tests (`AlertsAndSettingsTest`).
 
-### `:core-data` — 42 tests
+### `:core-data` — 43 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
@@ -67,10 +67,10 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `ReportExporterTest` | 6 | CSV headers/escaping/rows for all sections, PDF signature/xref/EOF/structure sanity, report summary statistics separate from consumed fuel, deterministic UTC ordering, pagination, empty reports. |
 | `UpdateCheckerTest` | 2 | GitHub release JSON parsing (valid, drafts/prereleases, missing tag/assets) and semantic version comparison. |
 | `EncryptedBackupTest` | 9 | Encrypted round-trip and decryption back to plaintext backup; random salt/IV per encryption; wrong password rejection; tampered header/ciphertext detection; malformed/unsupported/out-of-range envelope rejection; password length/iteration validation; plaintext backup compatibility. |
-| `RoomMigrationTest` | 4 | Executes the exact production `V1_TO_V2`, `V2_TO_V3` and `V3_TO_V4` statements against committed schema fixtures with a real SQLite engine; verifies vehicle/app-state seeding, row preservation and `vehicleId` scoping, active-trip re-keying, indexes, v2 schema tables, catalogue columns, `custom_pids` table and `tripStatus`. |
+| `RoomMigrationTest` | 5 | Executes the exact production `V1_TO_V2`, `V2_TO_V3`, `V3_TO_V4` and `V4_TO_V5` statements against committed schema fixtures with a real SQLite engine; verifies vehicle/app-state seeding, row preservation and `vehicleId` scoping, active-trip re-keying, indexes, v2 schema tables, catalogue columns, `custom_pids` table, `tripStatus` and the v5 `catalogue_cache` table. |
 | `BackupTextReaderTest` | 5 | 20,000,000-char import accepted, 20,000,001 rejected with the “limit 20 MB” message, smaller limits enforced and clean reads. |
 
-### `:app` — 53 tests
+### `:app` — 72 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
@@ -83,7 +83,11 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `SettingsStoreTest` | 5 | Defaults and one-time legacy migration flag; active-vehicle sync preserving globals/adapter target; v2 global-only backup map; v1 full backup map; invalid map entries; snapshot rollback. |
 | `BackupSettingsTest` | 4 | Backup map whitelisting/round trip and vehicle-field scoping semantics. |
 | `VehicleSettingsTest` | 4 | `VehicleEntity` ↔ `AppSettings` conversion, per-vehicle fuel assumptions, sanitised values, and manual/blank catalogue identity preservation without legacy i20 fallback. |
-| `VehicleCatalogueTest` | 3 | Offline catalogue asset parsing, brand/model cascade lookup, manual fallback, no silent cross-spec fallback and provenance checks. |
+| `VehicleCatalogueTest` | 7 | Offline catalogue asset parsing (including schema-2 metadata, aliases, popularity and body style), brand/model cascade lookup, manual fallback, search/alias matching and collapsed duplicates, popular/recent ordering, no silent cross-spec fallback and provenance/validation checks. |
+| `VehicleCatalogueRepositoryTest` | 7 | Hybrid repository bundled fallback, Room-cache override preference, explicit provider refresh caching, HTTPS-only URL and oversize/raw schema/provenance/duplicate-ID rejection leaving data untouched, provider failures, cached invalid payload fallback and recent stable ID cap/dedupe. |
+| `VehicleArtworkResolverTest` | 2 | Model-specific (Hyundai i20 PB), body-style hint/inference, silhouette and VOLT default tier selection; offline deterministic resolution without invalid resources. |
+| `InsightsAggregatorTest` | 4 | Trip totals respect `includedInTotals`, distance-weighted average economy and best/worst trip, refuel price/cost aggregates, latest diagnostics/health/maintenance/alerts and conservative empty/null `--` behavior. |
+| `NavigationModelTest` | 2 | Exactly six primary destinations in order (DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY, SETTINGS), matching icon entries, no quick/mode pseudo-destinations, compact labels. |
 | `InspectionAndSparklineTest` | 4 | 60 s `SparklineBuffer` ordering/window/pruning/dedupe/cap/non-finite rejection; used-car inspection evidence labels and non-verification of physical items. |
 
 ## Real-device validation performed
@@ -95,10 +99,12 @@ On a real **K2501** head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi, roo
 - QUICK drawer, About dialog (new logo/branding + vehicle profile facts/assumptions) and encrypted-backup dialog including validation error were exercised; no crash/FATAL EXCEPTION in logcat.
 - K2501 standard Bluetooth stack was confirmed broken at the ROM level (details/evidence in `DEVICE_VALIDATION.md`) — not an app test failure.
 
-**3.0.1 Royal Obsidian UI, adaptive portrait/landscape layouts, new diagnostics dialogs and
-custom-PID flows have not been visually validated on a device.** The garage, per-vehicle settings,
-Room migrations on a real install with data, and v1/v2 backup restore with additive v3 fields also
-require on-device validation.
+**3.0.x/4.0.0 Royal Obsidian UI, six-destination navigation, responsive portrait/landscape/tablet
+layouts, artwork rendering, catalogue picker, new diagnostics dialogs and custom-PID flows have not
+been visually validated on a device.** The garage, per-vehicle settings, Room migrations on a real
+install with data (including v4→v5), and v1/v2 backup restore with additive v3 fields also require
+on-device validation. Provider catalogue refresh has only been tested with fake provider/cache
+implementations and URL/size/schema validation; no live external provider was exercised.
 
 ## What is not covered by automated tests or this validation
 

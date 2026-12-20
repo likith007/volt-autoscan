@@ -1,163 +1,152 @@
-# Project status — VOLT AutoScan 3.0.1 “Royal Obsidian”
+# Project status — VOLT AutoScan 4.0.0 “Royal Obsidian” (release candidate)
 
 Updated: 2026-12-20
 
-> **Branch/release state:** 3.0.1 “Royal Obsidian” is committed on
-> `feature/vehicle-catalog-smart-diagnostics`, tagged `v3.0.1` and published as GitHub Release
-> `v3.0.1` with the signed APK. `main` still holds released 2.0.0 (`9da4b22`, tag `v2.0.0`);
-> `v3.0.0` remains published as a historical release (its tag tree is missing `BackupBase64.kt`).
-> Local signed APK: `~/storage/downloads/VOLT-AutoScan-v3.0.1-release.apk` (also
-> `/storage/emulated/0/Apk/Volt/`). Final on-device UI and physical hardware validation remain
-> pending user testing.
+> **Branch/release state:** 4.0.0 (`versionCode` 6) is a **built, signed release candidate** on
+> `feature/vehicle-catalog-smart-diagnostics`. It is not yet tagged or published. The backup branch
+> `backup/pre-volt-4-refactor` remains at baseline `10f025b` (`v3.0.1`). Published GitHub Releases
+> remain `v3.0.1` (latest), `v3.0.0` (historical, its tag tree is missing `BackupBase64.kt`) and
+> `v2.0.0` (`main` at `9da4b22`). Final on-device UI validation and all physical hardware
+> validation remain pending user testing.
 
 ## Current version and toolchain
 
 | Item | Value |
 | --- | --- |
-| `versionName` / `versionCode` | `3.0.1` / `5` (debug suffix `-debug`, application ID `com.volt.autoscan.debug`) |
+| `versionName` / `versionCode` | `4.0.0` / `6` (debug suffix `-debug`, application ID `com.volt.autoscan.debug`) |
 | `minSdk` | 24 (Android 7.0) in `:app`, `:core-obd`, `:core-data` and `:core-fuel` consumers |
-| `compileSdk` / `targetSdk` | 36 / 36 with `android.suppressUnsupportedCompileSdk=36` (AGP 8.7.3, Gradle wrapper 8.9, Kotlin 2.0.21, JDK 17) |
-| API 36/37 | API 36 compile/target; API 37 `ACCESS_LOCAL_NETWORK` helper/declaration exists conservatively. API 36/37 runtime behaviour is **not verified** on device. |
-| Backups | `BackupCodec.SCHEMA_VERSION` remains `2`; v3+ fields are additive optional |
-| Room database | Schema v4; committed `1.json`–`4.json`; in-place migrations v1→v2→v3→v4 |
+| `compileSdk` / `targetSdk` | 36 / 36 with `android.suppressUnsupportedCompileSdk=36` (AGP 8.7.3, Gradle wrapper 8.9, Kotlin 2.0.21, JVM target 17) |
+| API 36/37 runtime | Not verified on device. API 37 `ACCESS_LOCAL_NETWORK` helper/declaration remains conservative/unverified. |
+| Backups | `BackupCodec.SCHEMA_VERSION` remains `2`; v3+ fields additive optional |
+| Room database | Schema v5; committed `1.json`–`5.json`; in-place migrations v1→v2→v3→v4→v5 |
+| ABI packaging | Pure Kotlin/Java, no native `.so`; `armeabi-v7a` + `arm64-v8a` configured |
 
-## Implemented in 3.0.1
+## Implemented in 4.0.0 (release candidate)
 
-- **Self-contained release source:** `.gitignore` ignores only root `/backup/`, so
-  `core-data/.../data/backup/BackupBase64.kt` is tracked and clean builds work from the tag.
-- **Identity safety:** manual/pre-catalogue vehicles keep blank brand/model/year through Room →
-  settings sync; `applyToSettings` no longer substitutes the sample i20 identity.
-- **Dead code removed:** unreferenced `FuelGaugeView.kt`, `MetricCardView.kt`,
-  `view_metric_card.xml`; `DtcCatalog.normalize` no-op branch removed.
-- **Lint/resource cleanup:** unused platform colours removed, string resources/tools ignore for
-  dashboard layout, cached shader/RectF in `HorizontalFuelEconomyView`; app lint 23 → 3 warnings.
-- Documentation reconciled with actual palette/stoich/test/lint/artifact facts.
+### Six destinations and adaptive UI
+- **Exactly six primary destinations:** DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY and SETTINGS.
+  The old QUICK drawer/`DrawerLayout`/`GravityCompat` and duplicate quick/mode pseudo-slots are
+  removed. `MainActivity.Tab` and `NavIcon` each have six entries.
+- **HEALTH** wraps the existing `EngineFragment` (live validated sensors/sparklines/fuel
+  transparency) and `AdvancedFragment` (diagnostics/health/used-car/benchmark/terminal/custom
+  PIDs/maintenance) behind LIVE SENSORS and DIAGNOSTICS sub-tabs, preserving child state on
+  rotation.
+- **GARAGE** provides inline add/edit/switch/delete (reusing the single validated vehicle editor
+  dialog) and is never speed-locked. **INSIGHTS** renders conservative read-only aggregates from
+  persisted trips, refuels, scans, health snapshots, maintenance and alerts. **SETTINGS**
+  consolidates connection, notifications, appearance, vehicle/fuel/threshold editor, refuel log,
+  reports, backup/restore, updates, About and optional catalogue update.
+- **Responsive navigation:** compact portrait (<600 dp smallest width) uses six-slot bottom
+  navigation; landscape, tablets and the 1024×600 K2501 use an 88 dp left/right side rail. No
+  forced orientation lock; in-place configuration changes preserve the active destination, shell
+  state, fragment state and scroll position.
 
-## Implemented in 3.0.0 (included)
+### Royal Obsidian DRIVE dashboard and original artwork
+- `HorizontalFuelEconomyView` retains the Royal Obsidian palette (NIGHT obsidian/navy surfaces,
+  champagne gold `#D4AF37` / sapphire `#38BDF8`, DAY and STEALTH themes) and draws the 0–50 km/L
+  scale, average marker, instant economy, reliable range (or `--`), trip distance, accumulated
+  fuel/idle consumption and honest status pill (`LIVE · ECU`, `CALCULATED`, `ESTIMATED`, `MANUAL`,
+  `STALE`, `STANDBY`, `DEMO · SIMULATED`, `UNAVAILABLE`). Missing data never shows fabricated
+  numbers.
+- **22 original bundled VectorDrawables (`vehicle_*.xml`)**: 12 model-specific illustrations
+  (Hyundai i20 PB and Creta, Maruti Swift/Baleno/Alto, Tata Nexon/Punch, Mahindra Scorpio/Thar,
+  Toyota Innova, Honda City, Kia Seltos), 8 body styles (hatchback, sedan, SUV, MPV, pickup, van,
+  coupe, EV), generic silhouette and VOLT default. `VehicleArtworkResolver` selects
+  model-specific → body style (catalogue hint or inferred) → silhouette → default, tinted by the
+  active palette. No internet image loading, manufacturer logos or unlicensed artwork.
 
-### Bug fixes and reliability
-- Vehicle management (garage switch/add/edit/delete), settings, maintenance, reports and backups are
-  no longer speed-locked. Only the explicit manual Mode 04 DTC clear keeps the fresh-parked
-  (0–5 km/h) gate with confirm-time re-check.
-- Health assessments require a completed DTC scan, at least 3 of 4 live evidence categories and
-  confidence ≥45 to be marked `VERIFIED` and show a numeric score; otherwise UI shows `--` /
-  `NOT VERIFIED` and snapshots are **not persisted**. Verified snapshots are deduplicated and
-  rate-limited to one per 60 s. HISTORY notes older snapshots predate the gate.
-- Rail slot clipping fixed with single-line shrink-to-fit labels/badges (11sp minimum).
-- Phone orientation lock removed; phone portrait uses bottom navigation, landscape/tablet/K2501
-  use the side rail.
-- minSdk 24 guards for display cutout, contrast enforcement and `areAnimatorsEnabled`; custom strict
-  `BackupBase64` replaces `java.util.Base64` in encrypted backup handling.
-- `withDiagnostic` single-flight scheduling preserved; blocking diagnostics I/O (scan, Mode 04
-  clear, benchmark, terminal, custom-PID read) executes on `Dispatchers.IO`; concurrent diagnostic
-  actions are disabled while one runs.
+### Hybrid vehicle catalogue
+- Bundled `vehicle_catalog_v1.json` (88,638 bytes) upgraded backward-compatibly to schema 2
+  metadata (`provider`, `version`, `updatedAt`, `sources`, update policy), aliases, popularity and
+  body-style hints; counts preserved: **26 brands / 187 models / 471 variants / 6,519 entries**.
+  Sources are compiled from public manufacturer/specification listings; NHTSA vPIC appears only as
+  a non-bundled supplementary reference, not as sole Indian source. No fabricated specs.
+- Brand → Model → Year → Fuel Type → Engine Displacement → Confirm picker now supports search across
+  models/aliases, recent and popular entries, provenance labels, stable IDs, custom displacement
+  and manual fallback; selections record recent stable IDs.
+- `VehicleCatalogueRepository` prefers a validated Room-cached provider payload otherwise falls back
+  to the bundled asset. Refresh is explicit, HTTPS-only (≤500-char URL), capped at 2 MB, validates
+  schema/provenance/unique IDs before caching, stores recent IDs locally, and never replaces
+  existing data on failure. No accounts or background network usage.
 
-### Royal Obsidian UI
-- Native Views/Canvas redesign: NIGHT canvas `#070B14`, cards `#0F172A`, borders `#1E293B`, top
-  highlight `#14FFFFFF`, Royal Champagne Gold default accent `#D4AF37` or Electric Sapphire
-  `#38BDF8`; DAY canvas `#F1F5F9`, white cards, `#CBD5E1` borders, `#0F172A` text; STEALTH fixed
-  `#030508` with muted Deep Sapphire `#1E3A8A` and zero bright white (automatic alert wake).
-- `AccentChoice` in settings/core models/backup, globally restored, switchable live in MODE dialog.
-- Platform colors/styles updated for Royal Obsidian; adaptive phone/K2501 layouts retained with
-  no Compose/WebView/cloud/ads/tracking.
-
-### Diagnostics and fuel
-- `core-obd/DiagnosticsTools.kt`: `AdapterBenchmark` (~10 s bounded latency run with honest
-  counts/statuses), strict read-only `RawTerminalPolicy` (OBD read modes 01/02/03/06/07/09/0A/21/22
-  and adapter queries ATI/ATRV/ATDP/ATDPN; clears/resets/actuators/writes/security blocked),
-  `CustomPidEngine`/`FormulaEvaluator` (Mode 21/22 only, 1–4 hex-byte identifier, default header,
-  A–D arithmetic formula, echoed positive response validation).
-- Custom PIDs persisted per vehicle in Room `custom_pids` with `USER_ENTERED` provenance, CRUD and
-  manual read UI in ADVANCED; never background-polled; results cleared when not monitoring.
-- DTC urgency (`IMMEDIATE`/`SOON`/`ROUTINE`/`UNKNOWN`) and plain-language summaries in ADVANCED and
-  HISTORY; unknown codes remain raw and unguessed.
-- `UsedCarInspection` evidence-labelled checklist wired into ADVANCED with disclaimer; physical
-  items remain `NOT VERIFIED`.
-- Fuel: priority `015E` → MAF `0110` → MAP/IAT/RPM speed-density → `UNAVAILABLE`; E0 14.7, E10
-  14.1, E20 13.6; non-petrol `FuelKind` returns `UNAVAILABLE`/`Confidence.NONE`/`FuelMethod.NONE`
-  and never uses petrol assumptions; MAP correction applied once by STFT/LTFT; provenance/method/
-  confidence preserved.
-- ENGINE 60 s sparklines: pure-Kotlin `SparklineBuffer` (time order, pruning, duplicate replacement,
-  cap, rejects non-finite/out-of-order) and Canvas `SparklineView`; only fresh numeric samples;
-  cleared/hidden on disconnect; stale values show `--`/`STALE`.
-
-### Catalogue, data and permissions
-- Offline vehicle catalogue asset (79,791 bytes; 26 brands, 187 models, 471 variants, 6,519
-  entries; `THIRD_PARTY` provenance) with four primary setup fields, manual fallback and no VIN
-  decoding/invented specs.
-- Room schema v4 migration chain plus real-SQLite migration tests; crash-safe K2501 trips persisted
-  incrementally as `INTERRUPTED` without fabricated totals; backup/restore remains v1/v2 compatible
-  with additive identity/fuel-kind/custom-PID/accent data.
-- Version-aware permissions: API 24–28 legacy Bluetooth; API 29–30 legacy Bluetooth + location for
-  BLE discovery; API 31+ `BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN` (`neverForLocation`); API 33+ optional
-  `POST_NOTIFICATIONS`; API 34+ connected-device foreground service fail-closed; API 37
-  `ACCESS_LOCAL_NETWORK` helper/declaration (runtime unverified).
+### Persistence and preserved engines
+- **Room schema v5:** additive `catalogue_cache` table (`CatalogueCacheEntity`,
+  `CatalogueCacheDao`), `MIGRATION_4_5`, committed `5.json`; all existing tables and crash-safe
+  `INTERRUPTED` trip semantics preserved. Backup codec schema stays v2 with additive optional v3+
+  fields, v1/v2 compatibility and optional encrypted `.volt` envelopes unchanged.
+- Preserved 3.0.1 engines unchanged: ELM327 single-flight initialisation/validation and robust
+  transport framing; reconnect/generation-token safety; tiered polling; MAF/MAP/fuel-rate
+  provenance chain with non-petrol safety; evidence-gated health; passive alerts/Demo isolation;
+  DTC plain language/urgency; 60 s sparklines; used-car checklist; benchmark; read-only terminal
+  allowlist; custom Mode 21/22 PIDs; maintenance and reports.
 
 ## Verification (actual, 2026-12-20)
 
-Run in `/data/data/com.termux/files/home/volt-autoscan/volt-autoscan` with `--console=plain
---offline`:
+Run in `/data/data/com.termux/files/home/volt-autoscan/volt-autoscan` with `--offline --console=plain`:
 
 | Command | Result |
 | --- | --- |
-| `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease --offline --rerun-tasks` | **BUILD SUCCESSFUL** — 271 tasks executed; debug and signed release APKs built |
-| `./gradlew :core-obd:lintDebug :core-data:lintDebug --offline` | **BUILD SUCCESSFUL** — 0 errors, 3 warnings each (dependency/KAPT suggestions) |
-| `./gradlew testDebugUnitTest` (within clean build) | **BUILD SUCCESSFUL** — **292 tests, 0 failures, 0 errors, 0 skipped** (`:app` 53, `:core-obd` 119, `:core-fuel` 78, `:core-data` 42) |
-| Lint total | **0 errors**, **9 warnings** (`:app` 3, `:core-obd` 3, `:core-data` 3) |
-| Release APK | `app/build/outputs/apk/release/app-release.apk`, `com.volt.autoscan` / `3.0.1` (`versionCode` 5), 6,016,170 bytes, SHA-256 `b3eb5ee51316a75142fa04f08dc47cc33d3814eff355b86749ab6cb8036802bb`; APK Signature Scheme v2 verified; cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`; minSdk 24, compile/targetSdk 36; no native `.so` libraries (ABI-independent, `armeabi-v7a` + `arm64-v8a` configured) |
-| Debug APK | `app/build/outputs/apk/debug/app-debug.apk`, `com.volt.autoscan.debug` / `3.0.1-debug` (`versionCode` 5), 7,610,702 bytes, SHA-256 `d92e89401d26e6121c21cf2449c10bd8e4d5d4b2197fc6cb2ea571eb9b8c670a`; APK Signature Scheme v2 verified; standard Android debug cert SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567` |
+| `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease --offline --console=plain` | **BUILD SUCCESSFUL** — debug and signed release APKs built |
+| `./gradlew lintDebug --offline --console=plain` | **BUILD SUCCESSFUL** — covers remaining modules; 0 errors |
+| `testDebugUnitTest` | **BUILD SUCCESSFUL** — **312 tests, 0 failures, 0 errors, 0 skipped** (`:app` 72, `:core-obd` 119, `:core-fuel` 78, `:core-data` 43) |
+| Lint total | **0 errors**, **9 warnings** (`:app` 3, `:core-obd` 3, `:core-data` 3; deliberate non-upgraded dependency/KAPT suggestions, inlined API 29 FGS constant, ChromeOS x86_64 ABI note and nested weights) |
+| Release candidate APK | `app/build/outputs/apk/release/app-release.apk`, `com.volt.autoscan` / `4.0.0` (`versionCode` 6), 6,111,116 bytes, SHA-256 `35db1a7357078a2af30e81d5ace45ffeb0d8478fb030f0b24cf20e780bf88f0c`; APK Signature Scheme v2 verified; cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`; minSdk 24, compile/targetSdk 36; no native `.so` libraries |
+| Debug APK | `app/build/outputs/apk/debug/app-debug.apk`, `com.volt.autoscan.debug` / `4.0.0-debug` (`versionCode` 6), 7,740,184 bytes, SHA-256 `a3275da78a944089b3fcf084b4129ff70fd32ab07d901603e6b8eacd2705285e`; APK Signature Scheme v2 verified; standard debug cert SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567` |
 
-Release artifacts:
-- `~/storage/downloads/VOLT-AutoScan-v3.0.1-release.apk` (signed release APK)
-- `~/storage/downloads/VOLT-AutoScan-v3.0.1-debug.apk` (debug APK)
-- `/storage/emulated/0/Apk/Volt/VOLT-AutoScan-v3.0.1-release.apk` and
-  `/storage/emulated/0/Apk/Volt/VOLT-AutoScan-v3.0.1-debug.apk` (same files)
-- `SHA256SUMS-3.0.1.txt` alongside the downloads
-- GitHub Release `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.1` with the signed
-  release APK, debug APK and checksums.
+New 4.0.0 tests: navigation model (2), artwork resolver (2), insights aggregator (4), catalogue
+schema 2/search/popular/recent/validation (7 total in `VehicleCatalogueTest`), hybrid repository
+cache/provider/refresh/oversize/recent IDs (7), Room v4→v5 migration (5 total in
+`RoomMigrationTest`).
 
-`compileSdk`/`targetSdk` are 36 with `android.suppressUnsupportedCompileSdk=36` because AGP 8.7.3
-officially advertises 35; API 36/37 runtime/platform behaviour remains unverified on device.
+Release-candidate artifacts:
+- Local build output `app/build/outputs/apk/release/app-release.apk` (signed) and
+  `app/build/outputs/apk/debug/app-debug.apk`.
+- Copies and `SHA256SUMS-4.0.0-rc.txt` in `/storage/emulated/0/Apk/Volt/` and
+  `~/storage/downloads/`.
+- **Not tagged and not published**; publishing is a separate deliberate step.
 
 ## Open validation items / limitations
 
-- **User device testing pending.** 3.0.1 UI, adaptive portrait/landscape layout, dialogs, custom
-  PID CRUD/read flows and K2501 rendering were compiled, unit-tested and linted here but have not
-  been visually/experientially tested on device in this environment. `uiautomator dump` fails on
-  the test K2501 ROM (“could not get idle state”); previous 1.0.1 baseline was installed there,
-  but 3.0.x still needs user review on the car/OBD and K2501.
-- **Physical hardware remains NOT VERIFIED** for all transports and vehicles: Bluetooth Classic,
-  BLE, Wi-Fi TCP, USB/OTG, ECU responses, protocols, Mode 21/22 custom PIDs and benchmark on a real
-  adapter. All transport/diagnostic tests use fakes/fixtures/loopback only.
-- K2501 Bluetooth Classic/BLE remains blocked by the ROM's stripped Bluetooth stack; Wi-Fi ADB was
-  used only for install/log checks.
-- Room DAO/instrumentation and full end-to-end UI interaction coverage are unavailable in this
-  environment; JVM tests cover migration SQL against real SQLite, planning, mapping and parsing.
-- `.github/workflows/android-ci.yml` remains local/un-pushed because the available `gh` token lacks
-  `workflow` scope.
-- `main` has not been merged with `feature/vehicle-catalog-smart-diagnostics`; release `v3.0.1` was
-  tagged and published from the feature branch as authorized.
+- **On-device 4.0.0 validation pending.** The six-destination navigation, responsive rail/bottom
+  layouts at compact/medium/expanded widths, artwork rendering, dashboard scale/status pills,
+  catalogue search/recent flows, settings/garage/insights screens and rotation state preservation
+  have been compiled, JVM-tested/unit-tested and linted, but not visually validated on a phone,
+  tablet or K2501 in this environment. Only the 1.0.1 baseline was installed and inspected on the
+  real K2501; `uiautomator dump` is unavailable on that ROM.
+- **Physical hardware remains NOT VERIFIED** for Bluetooth Classic, BLE, Wi-Fi TCP and USB/OTG
+  adapters, ECU responses, protocols, Mode 21/22 custom PIDs, benchmark, fuel accuracy or real
+  vehicle data. All transport tests use fakes/fixtures/loopback only. The K2501 ROM has a
+  stripped/broken standard Bluetooth stack, so its Bluetooth Classic/BLE path is blocked by ROM.
+- **Room DAO/instrumentation and full UI integration** are unavailable in Termux; JVM tests cover
+  migration SQL against real SQLite (incl. v4→v5), catalogue cache repository behavior, mapping,
+  backup/encryption, navigation contract, artwork resolver and insights aggregation. Room v5
+  migration on an installed device with real data and full backup restore UI remain to be tested.
+- **Live provider catalogue refresh** is covered by unit tests with fake/HTTPS validation paths;
+  no real external provider endpoint/credentials were supplied or exercised. Bundled offline
+  catalogue is the default fallback.
+- Android API 36/37 runtime behavior remains unverified on device; `compileSdk`/`targetSdk` are 36
+  with the AGP 8.7.3 compatibility flag.
 
-## Historical state
+## Historical releases
 
-### 3.0.0 — Royal Obsidian (historical release)
-- Committed at `c8d331e`, tagged `v3.0.0`, published with signed APK; 291 tests at release, lint 32
-  warnings. **Source caveat:** `BackupBase64.kt` was omitted from the tag by the old `.gitignore`;
-  fixed and released as 3.0.1.
-- Includes 2.1.0 Checkpoint 1 at `0aae277` (offline catalogue and simplified garage, 267 tests at
-  that checkpoint: `:core-obd` 109, `:core-fuel` 71, `:core-data` 39, `:app` 48).
+### 3.0.1 — Royal Obsidian clean follow-up (published)
+- `versionCode` 5, tag `v3.0.1`, published GitHub Release with signed APK; 292 tests, 9 lint
+  warnings, 0 errors. Fixed `.gitignore` so `BackupBase64.kt` is tracked, preserved manual/blank
+  vehicle identity, removed dead UI files and reconciled docs. All hardware paths remained NOT
+  VERIFIED; 3.0.x UI was not visually validated on device.
 
-### 2.0.0 — multi-vehicle garage and universal adapter connectivity (released)
-- Release `v2.0.0` at `9da4b22` on `main`; tag and GitHub Release published with signed release
-  APK, debug APK and `SHA256SUMS-2.0.0.txt`; copies in `/storage/emulated/0/Apk/Volt/`.
-- Signed with the user-confirmed external keystore (`POCO-DEV/VOLT/keys/volt-release.jks`, alias
-  `volt`, cert `CN=VOLT Launcher`, SHA-256
-  `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`); keystore/passwords not in
-  the repository.
-- Delivered Room schema v2 multi-vehicle garage with per-vehicle scoped history/settings,
-  `MIGRATION_1_2`, backup schema v2 with v1 compatibility, encrypted backups, and Checkpoint A
-  multi-transport adapter architecture (BT Classic SPP, BLE GATT, Wi-Fi TCP, USB/OTG serial) with
-  honest compatibility labels, staged connection verification, reconnect/lifecycle safety and
-  261 passing JVM tests at release.
-- **All physical hardware paths remained NOT VERIFIED**; v1.0.1 pre-release assets were unchanged.
-  See the detailed historical entry in [CHANGELOG.md](CHANGELOG.md).
+### 3.0.0 — Royal Obsidian (historical)
+- `versionCode` 4, tag `v3.0.0`; its tag tree omitted `BackupBase64.kt` due to the old
+  `.gitignore`; use 3.0.1 or later for clean builds. Introduced the Royal Obsidian UI, evidence-gated
+  health, DTC urgency/plain language, used-car inspection, benchmark, read-only terminal, custom
+  PIDs, crash-safe `INTERRUPTED` trips, encrypted backups and the multi-transport architecture.
+
+### 2.0.0 — Multi-vehicle garage and universal adapter connectivity (published)
+- `versionCode` 3, `9da4b22` on `main`, tag `v2.0.0`; Room v2 multi-vehicle garage, backup schema
+  v2, encrypted backups, multi-transport OBD facade architecture with honest compatibility labels;
+  261 JVM tests at release. All physical hardware remained NOT VERIFIED.
+
+### 1.0.1 — Pre-release baseline
+- Only version visually installed/exercised on the physical K2501 head unit (Android 10, API 29,
+  ARMv7, 1024×600); Bluetooth Classic blocked by the ROM's stripped Bluetooth stack. See
+  [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md).

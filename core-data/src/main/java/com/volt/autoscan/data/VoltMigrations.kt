@@ -89,4 +89,11 @@ internal object VoltMigrations {
     val V3_TO_V4: List<String> = listOf(
         "ALTER TABLE `trips` ADD COLUMN `tripStatus` TEXT NOT NULL DEFAULT 'COMPLETED'",
     )
+
+    /** Schema v4 -> v5: additive Room-backed hybrid catalogue cache (updates + recent entries). */
+    val V4_TO_V5: List<String> = listOf(
+        "CREATE TABLE IF NOT EXISTS `catalogue_cache` (" +
+            "`cacheKey` TEXT NOT NULL, `payload` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL, " +
+            "PRIMARY KEY(`cacheKey`))",
+    )
 }

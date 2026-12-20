@@ -82,6 +82,7 @@ class HistoryFragment : Fragment() {
         binding.historyList.layoutManager = LinearLayoutManager(requireContext())
         binding.historyList.adapter = adapter
         binding.resetTotalsButton.setOnClickListener { onResetTotals() }
+        binding.historyRefuelButton.setOnClickListener { (activity as? MainActivity)?.openRefuel() }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -225,6 +226,13 @@ class HistoryFragment : Fragment() {
         binding.resetTotalsButton.visibility = if (tab == Tab.TRIPS) View.VISIBLE else View.GONE
         binding.resetTotalsButton.isEnabled = tab == Tab.TRIPS && trips.any { it.includedInTotals }
         binding.resetTotalsButton.alpha = if (binding.resetTotalsButton.isEnabled) 1f else 0.4f
+        binding.historyRefuelButton.visibility = if (tab == Tab.REFUELS) View.VISIBLE else View.GONE
+        binding.historyRefuelButton.setTextColor(p.accent)
+        binding.historyRefuelButton.background = Ui.ripple(
+            Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)),
+            p.accent,
+            0.18f,
+        )
 
         if (isData) {
             binding.historyEmpty.visibility = View.GONE
@@ -258,10 +266,10 @@ class HistoryFragment : Fragment() {
             binding.historyEmpty.visibility = View.VISIBLE
             binding.historyEmpty.text = when (tab) {
                 Tab.TRIPS -> "No trips recorded yet. Trips start automatically after the engine runs for ~0.7 s while connected and finish after ~4 s of engine-off, or when a new ignition begins."
-                Tab.REFUELS -> "No refuels logged yet. Use QUICK → Refuel while parked. Refuelling is tracked separately from fuel consumed by trips."
-                Tab.DTC -> "No diagnostic scans stored yet. Go to ADVANCED → Scan trouble codes while connected."
+                Tab.REFUELS -> "No refuels logged yet. Use Log refuel (or SETTINGS → Refuel log) — refuelling is tracked separately from fuel consumed by trips."
+                Tab.DTC -> "No diagnostic scans stored yet. Go to HEALTH → DIAGNOSTICS → Scan trouble codes while connected."
                 Tab.HEALTH -> "No health snapshots saved yet. Snapshots are recorded when an assessment is available and changes (or at most every 60 s)."
-                Tab.MAINTENANCE -> "No maintenance items yet. Use ADVANCED → Maintenance log & reminders."
+                Tab.MAINTENANCE -> "No maintenance items yet. Use HEALTH → DIAGNOSTICS → Maintenance log & reminders."
                 Tab.DATA -> ""
             }
         } else {
@@ -481,6 +489,7 @@ class HistoryFragment : Fragment() {
         val counts = Ui.body(ctx, p, "Reading local storage…", 12f, p.textSecondary)
         dataCountsView = counts
         card.addView(counts)
+        card.addView(Ui.wideButton(ctx, p, "Log refuel / open refuel log", primary = false) { (activity as? MainActivity)?.openRefuel() })
         card.addView(Ui.wideButton(ctx, p, "Open alert centre", primary = false) { (activity as? MainActivity)?.openNotifications() })
         card.addView(Ui.wideButton(ctx, p, "Export CSV report", primary = false) { (activity as? MainActivity)?.exportReport(MainActivity.ReportKind.CSV) })
         card.addView(Ui.wideButton(ctx, p, "Export PDF report", primary = false) { (activity as? MainActivity)?.exportReport(MainActivity.ReportKind.PDF) })

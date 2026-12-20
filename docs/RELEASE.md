@@ -1,4 +1,80 @@
-# Release 3.0.1 — VOLT AutoScan “Royal Obsidian”
+# Release 4.0.0 — VOLT AutoScan “Royal Obsidian” (release candidate)
+
+Prepared: 2026-12-20
+`versionCode`: **6** · `versionName`: **4.0.0** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17
+Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **none yet (not published)**
+
+**Status:** built, tested, linted and **release-key signed** with the existing keystore as
+2.0.0/3.0.0/3.0.1. This is a **release candidate**, not yet tagged or published to GitHub Releases.
+Signed APK copies and checksums: `/storage/emulated/0/Apk/Volt/` and `~/storage/downloads/`.
+**Physical adapter/ECU/vehicle validation remains NOT VERIFIED; on-device visual validation of
+the 4.0.0 UI remains pending.**
+
+## What is in this candidate
+
+- **Exactly six primary destinations** — DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY, SETTINGS —
+  with old QUICK drawer/duplicate slots removed; HEALTH sub-tabs wrap live sensors/diagnostics,
+  GARAGE is inline vehicle management, INSIGHTS adds conservative local aggregates, SETTINGS
+  consolidates connection/appearance/vehicle/data/update/about controls.
+- **Royal Obsidian DRIVE cluster** with honest status pills (`LIVE · ECU`, `CALCULATED`,
+  `ESTIMATED`, `MANUAL`, `STALE`, `STANDBY`, `DEMO · SIMULATED`, `UNAVAILABLE`), 0–50 km/L scale,
+  average marker, instant economy, reliable range or `--`, trip distance, accumulated fuel and
+  micro-meters. Original offline vehicle artwork (22 VectorDrawables, 12 model-specific including
+  Hyundai i20 PB, 8 body styles, silhouette, default) selected by `VehicleArtworkResolver`.
+- **Responsive navigation:** six-slot bottom navigation on compact portrait (<600 dp) and 88 dp
+  left/right rail on landscape/tablet/wide (K2501 1024×600); rotation preserves destination,
+  fragment state and live session.
+- **Hybrid catalogue:** bundled schema-2 asset (88,638 bytes; 26 brands, 187 models, 471
+  variants, 6,519 entries) with aliases, popularity, body style, recent entries, search,
+  provenance and manual fallback; optional user-triggered HTTPS-only provider refresh capped at
+  2 MB with schema/provenance/unique-ID validation and Room `catalogue_cache`.
+- **Room schema v5** with additive `catalogue_cache`, `MIGRATION_4_5`, committed `5.json`;
+  backup/restore remains schema v2 with additive optional fields and v1/v2 compatibility.
+- Preserves the 3.0.1 OBD/fuel/health/trip/backup engines without rewriting them.
+
+Full itemised list: [../CHANGELOG.md](../CHANGELOG.md) · Product doc: [../DOCUMENT.md](../DOCUMENT.md).
+
+## Build verification (this environment, 2026-12-20)
+
+- `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
+  --offline --console=plain` — **BUILD SUCCESSFUL**.
+- `./gradlew testDebugUnitTest --offline --console=plain` (within clean build) — **BUILD
+  SUCCESSFUL**: **312 tests, 0 failures, 0 errors, 0 skipped** (`:app` 72, `:core-obd` 119,
+  `:core-fuel` 78, `:core-data` 43).
+- `./gradlew lintDebug --offline --console=plain` — **BUILD SUCCESSFUL**: **0 errors**, **9
+  warnings** across modules (`:app` 3, `:core-obd` 3, `:core-data` 3; deliberate non-upgraded
+  dependency/KAPT suggestions, inlined API 29 FGS constant, ChromeOS x86_64 ABI note and nested
+  weights; `:app:lintDebug` ran in the clean build and root `lintDebug` covered the remaining
+  modules).
+
+| Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
+| --- | --- | ---: | --- | --- |
+| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `4.0.0` (`versionCode` 6) | 6,111,116 | `35db1a7357078a2af30e81d5ace45ffeb0d8478fb030f0b24cf20e780bf88f0c` | Existing release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
+| `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `4.0.0-debug` (`versionCode` 6) | 7,740,184 | `a3275da78a944089b3fcf084b4129ff70fd32ab07d901603e6b8eacd2705285e` | Standard Android debug key, APK Signature Scheme v2 verified (`CN=Android Debug`, cert SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567`) |
+
+- APK metadata: `versionCode 6`, `minSdk 24`, `compileSdk`/`targetSdk` 36, no native `.so`
+  libraries (`armeabi-v7a` + `arm64-v8a` in `abiFilters`); bundled `assets/vehicle_catalog_v1.json`
+  present in the APK.
+- Signed with the existing external keystore via gitignored `keystore.properties`; see
+  [SIGNING.md](SIGNING.md).
+
+## Candidate distribution
+
+- Local copies: `/storage/emulated/0/Apk/Volt/VOLT-AutoScan-v4.0.0-rc-release.apk` and
+  `-debug.apk` with `SHA256SUMS-4.0.0-rc.txt`; same files under `~/storage/downloads/`.
+- No git tag or GitHub Release has been created for 4.0.0 yet. Publishing/tagging is a separate
+  deliberate step after review.
+
+## Not verified
+
+No physical Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG adapter/ECU/vehicle has been tested;
+no 4.0.0 UI, rotation/layout, artwork rendering, Room v5 migration on an installed device or
+live provider catalogue refresh has been validated on device. See
+[../PROJECT_STATUS.md](../PROJECT_STATUS.md) and [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+
+---
+
+# Release 3.0.1 — VOLT AutoScan “Royal Obsidian” (historical)
 
 Released: 2026-12-20
 `versionCode`: **5** · `versionName`: **3.0.1** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17

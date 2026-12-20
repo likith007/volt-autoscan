@@ -1,6 +1,7 @@
 # Adapter compatibility
 
-Updated: 2026-12-18 (VOLT AutoScan 2.0.0; adapter implementation unchanged from Checkpoint A)
+Updated: 2026-12-20 (VOLT AutoScan 4.0.0 release candidate; adapter implementation unchanged from
+2.0.0/3.0.x)
 
 ## Read this first: honest verification status
 

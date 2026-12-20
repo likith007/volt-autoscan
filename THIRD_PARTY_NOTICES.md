@@ -1,6 +1,8 @@
 # Third-party notices
 
-VOLT AutoScan includes no bundled third-party application source code, icons or fonts. The launcher/notification icon and all navigation icons are original vector/Canvas drawings in this repository.
+VOLT AutoScan includes no bundled third-party application source code, icons, vehicle artwork or fonts. The launcher/notification icon, all navigation icons and the 22 vehicle illustration VectorDrawables are original drawings in this repository.
+
+The bundled vehicle catalogue (`app/src/main/assets/vehicle_catalog_v1.json`) is compiled from public manufacturer/public specification listings and public specification references; provenance is recorded in the asset metadata (`THIRD_PARTY` / sources). NHTSA vPIC is noted only as a non-bundled supplementary cross-reference and is not the sole source for Indian entries. No VIN database dump or scraped third-party artwork is bundled.
 
 ## USB serial driver reference
 
@@ -42,7 +44,7 @@ THE SOFTWARE.
 The app builds against and depends on the following libraries, each distributed under its own license (see the upstream projects for full license texts):
 
 - Kotlin standard library, kotlinx.coroutines (Apache License 2.0)
-- AndroidX Core KTX, AppCompat, Fragment KTX, Activity KTX, Lifecycle, RecyclerView, DrawerLayout, ConstraintLayout (Apache License 2.0)
+- AndroidX Core KTX, AppCompat, Fragment KTX, Activity KTX, Lifecycle, RecyclerView, ConstraintLayout (Apache License 2.0; ConstraintLayout is included transitively by Material/tooling and pinned to 2.2.0)
 - Material Components for Android (Apache License 2.0)
 - Android Room runtime/compiler (Apache License 2.0)
 - JUnit 4 for unit tests (Eclipse Public License 1.0)

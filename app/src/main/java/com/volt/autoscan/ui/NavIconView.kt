@@ -9,7 +9,8 @@ import android.util.AttributeSet
 import android.view.View
 import com.volt.autoscan.theme.VoltPalette
 
-enum class NavIcon { DRIVE, ENGINE, ADVANCED, HISTORY, QUICK, MODE }
+/** Exactly six primary destinations. No quick/mode pseudo-slots in the navigation rail. */
+enum class NavIcon { DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY, SETTINGS }
 
 /** Small hand-drawn Canvas icons used by the rail (no external icon library). */
 class NavIconView @JvmOverloads constructor(
@@ -56,30 +57,45 @@ class NavIconView @JvmOverloads constructor(
                 canvas.drawLine(cx, cy, nx, ny, paint)
                 canvas.drawCircle(cx, cy, s * 0.075f, fill)
             }
-            NavIcon.ENGINE -> {
-                rect.set(cx - r, cy - r * 0.62f, cx + r * 0.45f, cy + r * 0.62f)
-                canvas.drawRoundRect(rect, s * 0.06f, s * 0.06f, paint)
-                canvas.drawLine(cx - r * 0.35f, cy - r * 0.62f, cx - r * 0.35f, cy - r * 0.9f, paint)
-                canvas.drawLine(cx - r * 0.6f, cy - r * 0.9f, cx - r * 0.1f, cy - r * 0.9f, paint)
-                canvas.drawLine(cx + r * 0.45f, cy - r * 0.2f, cx + r * 0.9f, cy - r * 0.2f, paint)
-                canvas.drawLine(cx + r * 0.45f, cy + r * 0.25f, cx + r * 0.9f, cy + r * 0.25f, paint)
-                path.reset()
-                path.moveTo(cx + r * 0.12f, cy - r * 0.45f)
-                path.lineTo(cx - r * 0.25f, cy + r * 0.05f)
-                path.lineTo(cx + r * 0.1f, cy + r * 0.05f)
-                path.lineTo(cx - r * 0.08f, cy + r * 0.45f)
-                canvas.drawPath(path, paint)
-            }
-            NavIcon.ADVANCED -> {
+            NavIcon.HEALTH -> {
+                // Heartbeat / pulse trace: live validated sensor health.
                 path.reset()
                 path.moveTo(cx - r, cy)
-                path.lineTo(cx - r * 0.55f, cy)
-                path.lineTo(cx - r * 0.3f, cy - r * 0.75f)
-                path.lineTo(cx + r * 0.05f, cy + r * 0.75f)
-                path.lineTo(cx + r * 0.35f, cy - r * 0.35f)
-                path.lineTo(cx + r * 0.55f, cy)
+                path.lineTo(cx - r * 0.48f, cy)
+                path.lineTo(cx - r * 0.24f, cy - r * 0.72f)
+                path.lineTo(cx + r * 0.1f, cy + r * 0.78f)
+                path.lineTo(cx + r * 0.36f, cy)
                 path.lineTo(cx + r, cy)
                 canvas.drawPath(path, paint)
+                canvas.drawLine(cx - r * 0.05f, cy - r * 0.92f, cx + r * 0.62f, cy - r * 0.92f, paint)
+            }
+            NavIcon.GARAGE -> {
+                // Garage outline with door slats.
+                path.reset()
+                path.moveTo(cx - r, cy - r * 0.12f)
+                path.lineTo(cx - r, cy - r * 0.55f)
+                path.lineTo(cx, cy - r)
+                path.lineTo(cx + r, cy - r * 0.55f)
+                path.lineTo(cx + r, cy - r * 0.12f)
+                path.lineTo(cx + r, cy + r * 0.8f)
+                path.lineTo(cx - r, cy + r * 0.8f)
+                path.close()
+                canvas.drawPath(path, paint)
+                canvas.drawLine(cx - r * 0.52f, cy + r * 0.16f, cx + r * 0.52f, cy + r * 0.16f, paint)
+                canvas.drawLine(cx - r * 0.52f, cy + r * 0.48f, cx + r * 0.52f, cy + r * 0.48f, paint)
+            }
+            NavIcon.INSIGHTS -> {
+                // Trend line over three bars.
+                canvas.drawLine(cx - r * 0.82f, cy + r * 0.72f, cx - r * 0.82f, cy + r * 0.15f, paint)
+                canvas.drawLine(cx - r * 0.1f, cy + r * 0.72f, cx - r * 0.1f, cy - r * 0.22f, paint)
+                canvas.drawLine(cx + r * 0.62f, cy + r * 0.72f, cx + r * 0.62f, cy - r * 0.52f, paint)
+                path.reset()
+                path.moveTo(cx - r, cy + r * 0.42f)
+                path.lineTo(cx - r * 0.1f, cy - r * 0.06f)
+                path.lineTo(cx + r * 0.38f, cy - r * 0.4f)
+                path.lineTo(cx + r * 0.86f, cy - r * 0.86f)
+                canvas.drawPath(path, paint)
+                canvas.drawLine(cx + r * 0.86f, cy - r * 0.86f, cx + r * 0.44f, cy - r * 0.88f, paint)
             }
             NavIcon.HISTORY -> {
                 canvas.drawCircle(cx, cy, r, paint)
@@ -88,24 +104,18 @@ class NavIconView @JvmOverloads constructor(
                 // Arrow tick at top-left.
                 canvas.drawLine(cx - r, cy - r * 0.2f, cx - r * 1.05f, cy - r * 0.72f, paint)
             }
-            NavIcon.QUICK -> {
-                val cell = r * 0.72f
-                val gap = r * 0.28f
-                for (dx in -1..1 step 2) for (dy in -1..1 step 2) {
-                    rect.set(
-                        cx + dx * (gap + cell / 2f) - cell / 2f, cy + dy * (gap + cell / 2f) - cell / 2f,
-                        cx + dx * (gap + cell / 2f) + cell / 2f, cy + dy * (gap + cell / 2f) + cell / 2f,
-                    )
-                    canvas.drawRoundRect(rect, s * 0.06f, s * 0.06f, paint)
+            NavIcon.SETTINGS -> {
+                // Gear: hub, ring and eight teeth.
+                canvas.drawCircle(cx, cy, r * 0.62f, paint)
+                canvas.drawCircle(cx, cy, r * 0.2f, fill)
+                val outer = r * 0.94f
+                val inner = r * 0.72f
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val cos = kotlin.math.cos(a).toFloat()
+                    val sin = kotlin.math.sin(a).toFloat()
+                    canvas.drawLine(cx + inner * cos, cy + inner * sin, cx + outer * cos, cy + outer * sin, paint)
                 }
-            }
-            NavIcon.MODE -> {
-                canvas.drawCircle(cx, cy, r, paint)
-                path.reset()
-                rect.set(cx - r, cy - r, cx + r, cy + r)
-                path.addArc(rect, -90f, 180f)
-                path.close()
-                canvas.drawPath(path, fill)
             }
         }
     }

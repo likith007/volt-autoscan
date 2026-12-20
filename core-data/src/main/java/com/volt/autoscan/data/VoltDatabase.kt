@@ -20,8 +20,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MaintenanceItemEntity::class,
         AlertEventEntity::class,
         CustomPidEntity::class,
+        CatalogueCacheEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class VoltDatabase : RoomDatabase() {
@@ -35,6 +36,7 @@ abstract class VoltDatabase : RoomDatabase() {
     abstract fun maintenanceDao(): MaintenanceDao
     abstract fun alertEventDao(): AlertEventDao
     abstract fun customPidDao(): CustomPidDao
+    abstract fun catalogueCacheDao(): CatalogueCacheDao
 
     companion object {
         const val DATABASE_NAME = "volt_autoscan.db"
@@ -60,9 +62,16 @@ abstract class VoltDatabase : RoomDatabase() {
             }
         }
 
+        /** Room schema v4 -> v5: additive hybrid catalogue cache table (no existing rows touched). */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (statement in VoltMigrations.V4_TO_V5) db.execSQL(statement)
+            }
+        }
+
         fun build(context: Context): VoltDatabase =
             Room.databaseBuilder(context.applicationContext, VoltDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

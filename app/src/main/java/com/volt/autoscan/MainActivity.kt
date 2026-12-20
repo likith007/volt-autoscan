@@ -30,8 +30,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.GravityCompat
-import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -68,7 +66,10 @@ import com.volt.autoscan.ui.RailSlotView
 import com.volt.autoscan.ui.Ui
 import com.volt.autoscan.ui.AdvancedFragment
 import com.volt.autoscan.ui.DashboardFragment
-import com.volt.autoscan.ui.EngineFragment
+import com.volt.autoscan.ui.GarageFragment
+import com.volt.autoscan.ui.HealthFragment
+import com.volt.autoscan.ui.InsightsFragment
+import com.volt.autoscan.ui.SettingsFragment
 import com.volt.autoscan.ui.HistoryFragment
 import com.volt.autoscan.ui.dp
 import com.volt.autoscan.ui.dpInt
@@ -87,11 +88,14 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    /** Exactly six primary destinations — no duplicate quick/mode slots. */
     enum class Tab(val label: String, val icon: NavIcon) {
         DRIVE("DRIVE", NavIcon.DRIVE),
-        ENGINE("ENGINE", NavIcon.ENGINE),
-        ADVANCED("ADVANCED", NavIcon.ADVANCED),
+        HEALTH("HEALTH", NavIcon.HEALTH),
+        GARAGE("GARAGE", NavIcon.GARAGE),
+        INSIGHTS("INSIGHTS", NavIcon.INSIGHTS),
         HISTORY("HISTORY", NavIcon.HISTORY),
+        SETTINGS("SETTINGS", NavIcon.SETTINGS),
     }
 
     enum class ReportKind(val extension: String, val mime: String) { CSV("csv", "text/csv"), PDF("pdf", "application/pdf") }
@@ -107,7 +111,7 @@ class MainActivity : AppCompatActivity() {
     private var fuelUi: FuelUiState = FuelUiState()
     private var scanState: ScanUiState = ScanUiState()
     private var alertCount: Int = 0
-    private var quickOpen: Boolean = false
+    private var vehicleCount: Int = 0
     // The password itself is never persisted: a recreated Activity fails closed instead of
     // downgrading an encrypted backup request to plaintext.
     private var pendingBackupPassword: String? = null
@@ -170,9 +174,7 @@ class MainActivity : AppCompatActivity() {
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.drawerLayout.isDrawerOpen(GravityCompat.END)) {
-                    closeQuickDrawer()
-                } else if (selectedTab != Tab.DRIVE) {
+                if (selectedTab != Tab.DRIVE) {
                     selectTab(Tab.DRIVE)
                 } else {
                     isEnabled = false
@@ -182,50 +184,29 @@ class MainActivity : AppCompatActivity() {
         })
 
         setupRails()
-        binding.drawerLayout.setScrimColor(0x88000000.toInt())
-        val screenWidth = resources.displayMetrics.widthPixels
-        binding.quickDrawer.layoutParams = binding.quickDrawer.layoutParams.apply {
-            width = minOf(dpInt(340), (screenWidth * 0.86f).toInt())
-        }
-        // DrawerLayout ignores padding on itself when laying out its children, so insets are
-        // applied to the main column (content row + bottom nav) and the quick drawer.
+        // Insets are applied to the whole destination column (rail row + bottom navigation).
         val mainBase = intArrayOf(
             binding.mainColumn.paddingLeft, binding.mainColumn.paddingTop,
             binding.mainColumn.paddingRight, binding.mainColumn.paddingBottom,
         )
-        val quickBase = intArrayOf(
-            binding.quickDrawer.paddingLeft, binding.quickDrawer.paddingTop,
-            binding.quickDrawer.paddingRight, binding.quickDrawer.paddingBottom,
-        )
-        ViewCompat.setOnApplyWindowInsetsListener(binding.drawerLayout) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainColumn) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottom = maxOf(bars.bottom, ime.bottom)
-            binding.mainColumn.setPadding(
+            v.setPadding(
                 mainBase[0] + bars.left, mainBase[1] + bars.top,
                 mainBase[2] + bars.right, mainBase[3] + bottom,
             )
-            // The quick drawer is anchored to the end edge, so only the end inset applies horizontally.
-            binding.quickDrawer.setPadding(
-                quickBase[0], quickBase[1] + bars.top,
-                quickBase[2] + bars.right, quickBase[3] + bottom,
-            )
             insets
         }
-        ViewCompat.requestApplyInsets(binding.drawerLayout)
-        binding.drawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
-            override fun onDrawerOpened(drawerView: android.view.View) { quickOpen = true; renderRail() }
-            override fun onDrawerClosed(drawerView: android.view.View) { quickOpen = false; renderRail() }
-        })
-        binding.quickClose.setOnClickListener { binding.drawerLayout.closeDrawer(GravityCompat.END) }
+        ViewCompat.requestApplyInsets(binding.mainColumn)
         showFragment(selectedTab)
 
         applyPalette(palette)
         attachRailIfNeeded()
         renderRail()
-        buildQuickActions()
         Ui.applyWindow(window, palette)
 
         if (savedInstanceState == null) {
@@ -246,6 +227,7 @@ class MainActivity : AppCompatActivity() {
                 launch { graph.coordinator.fuelUi.collect { f -> fuelUi = f; renderRail() } }
                 launch { graph.coordinator.scan.collect { s -> scanState = s; renderRail() } }
                 launch { graph.coordinator.alerts.collect { a: List<ActiveAlert> -> alertCount = a.size; renderRail() } }
+                launch { graph.repository.vehicles.collect { list -> vehicleCount = list.size; renderRail() } }
             }
         }
     }
@@ -308,15 +290,10 @@ class MainActivity : AppCompatActivity() {
         if (!::binding.isInitialized) return
         // Handle rotation / window resize / head-unit density changes in place: keep the active
         // tab and live session, re-measure insets, re-anchor the rail and rebuild responsive grids.
-        ViewCompat.requestApplyInsets(binding.drawerLayout)
-        val screenWidth = resources.displayMetrics.widthPixels
-        binding.quickDrawer.layoutParams = binding.quickDrawer.layoutParams.apply {
-            width = minOf(dpInt(340), (screenWidth * 0.86f).toInt())
-        }
+        ViewCompat.requestApplyInsets(binding.mainColumn)
         applyPalette(palette)
         attachRailIfNeeded()
         renderRail()
-        buildQuickActions()
         for (f in supportFragmentManager.fragments) {
             when (f) {
                 is DashboardFragment -> f.onHostConfigurationChanged()
@@ -352,12 +329,9 @@ class MainActivity : AppCompatActivity() {
             slots[id] = view
             return view
         }
-        makeSlot("DRIVE", "DRIVE", NavIcon.DRIVE) { selectTab(Tab.DRIVE) }
-        makeSlot("ENGINE", "ENGINE", NavIcon.ENGINE) { selectTab(Tab.ENGINE) }
-        makeSlot("ADVANCED", "ADVANCED", NavIcon.ADVANCED) { selectTab(Tab.ADVANCED) }
-        makeSlot("HISTORY", "HISTORY", NavIcon.HISTORY) { selectTab(Tab.HISTORY) }
-        makeSlot("QUICK", "QUICK", NavIcon.QUICK) { openQuickDrawer() }
-        makeSlot("MODE", "MODE", NavIcon.MODE) { showModeDialog() }
+        for (tab in Tab.entries) {
+            makeSlot(tab.name, tab.label, tab.icon) { selectTab(tab) }
+        }
     }
 
     /** Phone portrait uses bottom navigation; landscape, tablets and K2501 use the side rail. */
@@ -403,24 +377,25 @@ class MainActivity : AppCompatActivity() {
         binding.railLeft.background = ColorDrawable(p.surface)
         binding.railRight.background = ColorDrawable(p.surface)
         binding.bottomNav.background = ColorDrawable(p.surface)
-        val working = sessionState.let { if (it is SessionState.Monitoring) "LIVE" else "OFF" }
-        val fuelBadge = if (sessionState is SessionState.Monitoring) DisplayFormat.fuelValue(fuelUi.fuel, fuelUi.smoothedLph) + " L/h" else "Not connected"
+        val working = if (sessionState is SessionState.Monitoring) "LIVE" else "OFF"
+        val demo = graph.settingsStore.settings.value.demoMode
+        val fuelBadge = if (demo) "DEMO"
+            else if (sessionState is SessionState.Monitoring) DisplayFormat.fuelValue(fuelUi.fuel, fuelUi.smoothedLph) + " L/h"
+            else "OFFLINE"
         val dtcCount = scanState.records.size
+        val activeCount = vehicleCount
         val badges = mapOf(
-            "DRIVE" to if (sessionState is SessionState.Monitoring) fuelBadge else "OFFLINE",
-            "ENGINE" to working,
-            "ADVANCED" to if (dtcCount > 0) "$dtcCount codes" else if (alertCount > 0) "$alertCount alerts" else "",
+            "DRIVE" to fuelBadge,
+            "HEALTH" to if (alertCount > 0) "$alertCount alerts" else if (dtcCount > 0) "$dtcCount codes" else working,
+            "GARAGE" to if (activeCount > 0) "$activeCount vehicles" else "",
+            "INSIGHTS" to "",
             "HISTORY" to "",
-            "QUICK" to "",
-            "MODE" to p.name + if (graph.settingsStore.settings.value.demoMode) " · DEMO" else if (graph.themeController.stealthAwake.value) " · AWAKE" else "",
+            "SETTINGS" to p.name + if (demo) " · DEMO" else if (graph.themeController.stealthAwake.value) " · AWAKE" else "",
         )
         for ((id, slot) in slots) {
-            val tab = Tab.entries.firstOrNull { it.name == id }
-            val selected = (tab != null && tab == selectedTab) || (id == "QUICK" && quickOpen)
-            val label = tab?.label ?: id
-            val icon = tab?.icon ?: if (id == "QUICK") NavIcon.QUICK else NavIcon.MODE
-            val badge = if (id == "QUICK") null else badges[id]?.ifBlank { null }
-            slot.bind(label, icon, selected, p, badge)
+            val tab = Tab.entries.firstOrNull { it.name == id } ?: continue
+            val badge = badges[id]?.ifBlank { null }
+            slot.bind(tab.label, tab.icon, tab == selectedTab, p, badge)
         }
     }
 
@@ -439,9 +414,11 @@ class MainActivity : AppCompatActivity() {
         val existing = fm.findFragmentByTag(tab.name)
         val fragment = existing ?: when (tab) {
             Tab.DRIVE -> DashboardFragment()
-            Tab.ENGINE -> EngineFragment()
-            Tab.ADVANCED -> AdvancedFragment()
+            Tab.HEALTH -> HealthFragment()
+            Tab.GARAGE -> GarageFragment()
+            Tab.INSIGHTS -> InsightsFragment()
             Tab.HISTORY -> HistoryFragment()
+            Tab.SETTINGS -> SettingsFragment()
         }
         if (fm.isStateSaved) {
             // A tab tap raced onSaveInstanceState; onResume/restore will reconcile the selection.
@@ -457,119 +434,35 @@ class MainActivity : AppCompatActivity() {
         tx.commit()
     }
 
-    // ---------------------------------------------------------------------------------------
-    // Quick drawer
-    // ---------------------------------------------------------------------------------------
-    private fun openQuickDrawer() {
-        binding.drawerLayout.openDrawer(GravityCompat.END)
-    }
-
-    private fun closeQuickDrawer() {
-        binding.drawerLayout.closeDrawer(GravityCompat.END)
-    }
-
-    private fun buildQuickActions() {
-        val p = palette
-        binding.quickDrawer.background = ColorDrawable(p.surface)
-        binding.quickTitle.setTextColor(p.textPrimary)
-        binding.quickSubtitle.setTextColor(p.textSecondary)
-        binding.quickClose.setTextColor(p.accent)
-        binding.quickActions.removeAllViews()
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val actions: List<Pair<String, () -> Unit>> = listOf(
-            "Refuel" to { openRefuel() },
-            "Garage / vehicles" to { openGarage() },
-            "Notifications" to { openNotifications() },
-            "Vehicle Health" to { openVehicleHealth() },
-            "Connection" to { showConnectionDialog() },
-            "Settings" to { openSettings() },
-            "Reset Current Session" to { openResetCurrentSession() },
-            "About VOLT AutoScan" to { openAbout() },
-        )
-        fun makeButton(label: String, action: () -> Unit): Button = Button(this).apply {
-            text = label
-            isAllCaps = false
-            setTextColor(p.textPrimary)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (landscape) 13f else 15f)
-            background = Ui.ripple(Ui.rounded(p.surfaceAlt, dp(if (landscape) 10f else 12f), p.outline, dpInt(1)), p.accent, 0.22f)
-            stateListAnimator = null
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setPadding(dpInt(if (landscape) 10 else 16), 0, dpInt(if (landscape) 10 else 16), 0)
-            minHeight = dpInt(if (landscape) 44 else 48)
-            minimumHeight = dpInt(if (landscape) 44 else 48)
-            setOnClickListener {
-                closeQuickDrawer()
-                action()
-            }
-        }
-        if (landscape) {
-            // Compact 2-column grid keeps every quick action reachable on 600dp-tall landscape screens.
-            for (pair in actions.chunked(2)) {
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dpInt(6)
-                    }
-                }
-                for ((index, item) in pair.withIndex()) {
-                    val b = makeButton(item.first, item.second)
-                    b.layoutParams = LinearLayout.LayoutParams(0, dpInt(44), 1f).apply {
-                        marginStart = if (index == 0) 0 else dpInt(4)
-                        marginEnd = if (index == 0 && pair.size > 1) dpInt(4) else 0
-                        topMargin = 0
-                    }
-                    row.addView(b)
-                }
-                binding.quickActions.addView(row)
-            }
-        } else {
-            for ((label, action) in actions) {
-                val b = makeButton(label, action)
-                b.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpInt(48)).apply {
-                    topMargin = dpInt(8)
-                }
-                binding.quickActions.addView(b)
-            }
-        }
-    }
-
     fun openRefuel() {
-        closeQuickDrawer()
         Dialogs.showRefuel(this, graph, palette, host)
     }
 
     fun openNotifications() {
-        closeQuickDrawer()
         Dialogs.showNotifications(this, graph, palette, host) { requestNotificationPermission() }
     }
 
     fun openGarage() {
-        closeQuickDrawer()
-        Dialogs.showGarage(this, graph, palette, host)
+        selectTab(Tab.GARAGE)
     }
 
     fun openVehicleHealth() {
-        closeQuickDrawer()
         Dialogs.showVehicleHealth(this, graph, palette, host)
     }
 
     fun openSettings() {
-        closeQuickDrawer()
-        Dialogs.showSettings(this, graph, palette, host)
+        selectTab(Tab.SETTINGS)
     }
 
     fun openResetCurrentSession() {
-        closeQuickDrawer()
         Dialogs.showResetCurrentSession(this, graph, palette, host)
     }
 
     fun openMaintenance() {
-        closeQuickDrawer()
         Dialogs.showMaintenance(this, graph, palette, host)
     }
 
     fun openAbout() {
-        closeQuickDrawer()
         Dialogs.showAbout(this, graph, palette, host)
     }
 
@@ -587,89 +480,7 @@ class MainActivity : AppCompatActivity() {
         binding.root.setBackgroundColor(p.background)
         binding.mainRow.setBackgroundColor(p.background)
         binding.mainColumn.setBackgroundColor(p.background)
-        buildQuickActions()
         renderRail()
-    }
-
-    private fun showModeDialog() {
-        val p = palette
-        val modeButtons = LinkedHashMap<ThemeMode, Button>()
-        val accentButtons = LinkedHashMap<AccentChoice, Button>()
-        val railButtons = LinkedHashMap<RailSide, Button>()
-        fun refresh() {
-            val pNow = palette
-            for ((mode, button) in modeButtons) {
-                val current = graph.themeController.mode == mode
-                button.text = (if (current) "✓ " else "") + mode.label
-                button.background = Ui.buttonBackground(this, pNow, current)
-                button.setTextColor(if (current) pNow.onAccent else pNow.accent)
-                button.contentDescription = if (current) "${mode.label} display mode, selected" else "${mode.label} display mode"
-            }
-            val currentAccent = graph.settingsStore.settings.value.accentChoice
-            for ((accent, button) in accentButtons) {
-                val current = currentAccent == accent
-                button.text = (if (current) "✓ " else "") + accent.label
-                button.background = Ui.buttonBackground(this, pNow, current)
-                button.setTextColor(if (current) pNow.onAccent else pNow.accent)
-                button.contentDescription = if (current) "${accent.label} accent, selected" else "${accent.label} accent"
-            }
-            val currentRail = graph.settingsStore.settings.value.railSide
-            for ((side, button) in railButtons) {
-                val current = currentRail == side
-                button.text = (if (current) "✓ " else "") + side.label
-                button.background = Ui.buttonBackground(this, pNow, current)
-                button.setTextColor(if (current) pNow.onAccent else pNow.accent)
-                button.contentDescription = if (current) "Navigation rail ${side.label}, selected" else "Navigation rail ${side.label}"
-            }
-        }
-        val content: (LinearLayout) -> Unit = { c ->
-            c.addView(Ui.body(this, p, "Royal Obsidian NIGHT: #070B14 canvas, #0F172A cards, #1E293B borders, champagne-gold #D4AF37 or Electric Sapphire #38BDF8. DAY: #F1F5F9 canvas with white cards. STEALTH: fixed #030508 with muted Deep Sapphire #1E3A8A and zero bright white; wakes briefly on Warning/Critical alerts. Display modes are always switchable, even while driving.", 12f, p.textSecondary))
-            for (mode in ThemeMode.entries) {
-                val desc = when (mode) {
-                    ThemeMode.NIGHT -> "Royal Obsidian: #070B14 canvas, #0F172A cards, #1E293B borders."
-                    ThemeMode.DAY -> "DAY: #F1F5F9 canvas, white cards, #CBD5E1 borders, #0F172A text."
-                    ThemeMode.STEALTH -> "STEALTH: fixed #030508 + muted Deep Sapphire #1E3A8A, no bright white."
-                }
-                val button = Ui.wideButton(this, p, mode.label, primary = graph.themeController.mode == mode) {
-                    graph.themeController.setMode(mode)
-                    refresh()
-                    Toast.makeText(applicationContext, "Display mode: ${mode.label}", Toast.LENGTH_SHORT).show()
-                }
-                modeButtons[mode] = button
-                c.addView(button)
-                c.addView(Ui.body(this, p, desc, 11f, p.textSecondary))
-            }
-            c.addView(Ui.sectionTitle(this, p, "Accent"))
-            c.addView(Ui.body(this, p, "Champagne gold is the default Royal Obsidian accent; sapphire is the alternative.", 12f, p.textSecondary))
-            val accentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (accent in AccentChoice.entries) {
-                val button = Ui.button(this, p, accent.label, primary = graph.settingsStore.settings.value.accentChoice == accent) {
-                    graph.settingsStore.setAccentChoice(accent)
-                    refresh()
-                    Toast.makeText(applicationContext, "Accent: ${accent.label}", Toast.LENGTH_SHORT).show()
-                }
-                accentButtons[accent] = button
-                accentRow.addView(button)
-            }
-            c.addView(accentRow)
-            c.addView(Ui.sectionTitle(this, p, "Navigation rail"))
-            c.addView(Ui.body(this, p, "Right rail is the default for right-hand-drive vehicles such as the K2501 head unit; switch to left if preferred.", 12f, p.textSecondary))
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (side in RailSide.entries) {
-                val button = Ui.button(this, p, side.label, primary = graph.settingsStore.settings.value.railSide == side) {
-                    graph.settingsStore.setRailSide(side)
-                    attachRailIfNeeded()
-                    renderRail()
-                    refresh()
-                    Toast.makeText(applicationContext, "Rail: ${side.label}", Toast.LENGTH_SHORT).show()
-                }
-                railButtons[side] = button
-                row.addView(button)
-            }
-            c.addView(row)
-            refresh()
-        }
-        host.show(p, "Mode & rail", actions = listOf(DialogAction("Close")), build = content)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -896,7 +707,6 @@ class MainActivity : AppCompatActivity() {
     // Connection dialog
     // ---------------------------------------------------------------------------------------
     fun showConnectionDialog() {
-        closeQuickDrawer()
         val p = palette
         val manager = graph.sessionManager
         val state = manager.state.value
@@ -1217,7 +1027,6 @@ class MainActivity : AppCompatActivity() {
     // Reports
     // ---------------------------------------------------------------------------------------
     fun exportReport(kind: ReportKind) {
-        closeQuickDrawer()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1280,7 +1089,6 @@ class MainActivity : AppCompatActivity() {
     // Backup / restore
     // ---------------------------------------------------------------------------------------
     fun startBackup() {
-        closeQuickDrawer()
         val p = palette
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         var dialogRef: AlertDialog? = null
@@ -1417,7 +1225,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun startRestore() {
-        closeQuickDrawer()
         try {
             openBackupLauncher.launch(arrayOf(BACKUP_MIME, "application/json", "application/octet-stream", "text/plain", "*/*"))
         } catch (e: Exception) {
@@ -1591,7 +1398,6 @@ class MainActivity : AppCompatActivity() {
     // Update checker (manual, GitHub Releases, opens browser only)
     // ---------------------------------------------------------------------------------------
     fun checkForUpdates() {
-        closeQuickDrawer()
         val p = palette
         val checking = host.show(p, "Checking for updates", cancelable = false) { c ->
             c.addView(Ui.body(this, p, "Contacting GitHub Releases for likith007/volt-autoscan…", 13f, p.textSecondary))

@@ -1,5 +1,25 @@
 # Branding — VOLT AutoScan
 
+## 4.0.0 “Royal Obsidian” runtime palette and original vehicle artwork (release candidate)
+
+The runtime palette is unchanged from 3.0.x: **Royal Obsidian** NIGHT uses canvas `#070B14`,
+cards `#0F172A`, borders `#1E293B`, top highlight `#14FFFFFF`, and a **Royal Champagne Gold**
+`#D4AF37` default accent with an **Electric Sapphire** `#38BDF8` alternative. DAY uses canvas
+`#F1F5F9`, white cards, `#CBD5E1` borders and `#0F172A` text. STEALTH uses fixed `#030508` with
+muted Deep Sapphire `#1E3A8A` and zero bright white (alert wake to night contrast). `AccentChoice`
+is user-selectable in SETTINGS and included in backup/restore. Splash artwork and platform styles
+remain compatible with the palette. The 3.0.x/4.0.0 UI has not yet been visually validated on
+device.
+
+4.0.0 adds **22 original bundled vehicle illustration VectorDrawables** under
+`app/src/main/res/drawable/vehicle_*.xml`: 12 model-specific illustrations (Hyundai i20 PB, Creta;
+Maruti Swift/Baleno/Alto; Tata Nexon/Punch; Mahindra Scorpio/Thar; Toyota Innova; Honda City; Kia
+Seltos), 8 body-style illustrations (hatchback, sedan, SUV, MPV, pickup, van, coupe, EV), a generic
+silhouette and the clean VOLT default. `VehicleArtworkResolver` selects model-specific → body style
+→ silhouette → default using vehicle identity and catalogue body-style hints; the DRIVE Canvas
+tints artwork with the active palette. All illustrations are original repository drawings — no
+manufacturer logos, photos, third-party artwork or network image loading are used.
+
 ## 3.0.1 “Royal Obsidian” runtime palette (introduced in 3.0.0)
 
 The splash/launcher identity and original vector artwork are unchanged. The 3.0.x in-app runtime

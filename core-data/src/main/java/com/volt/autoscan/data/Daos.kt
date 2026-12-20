@@ -255,3 +255,25 @@ interface CustomPidDao {
     suspend fun deleteForVehicle(vehicleId: Long)
 }
 
+/**
+ * Room-backed cache for the hybrid vehicle catalogue: verified updated catalogue JSON and the
+ * user's recent catalogue selections. Not user history; excluded from backup files.
+ */
+@Dao
+interface CatalogueCacheDao {
+    @Query("SELECT payload FROM catalogue_cache WHERE cacheKey = :key")
+    suspend fun get(key: String): String?
+
+    @Query("SELECT updatedAtMs FROM catalogue_cache WHERE cacheKey = :key")
+    suspend fun updatedAt(key: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: CatalogueCacheEntity)
+
+    @Query("DELETE FROM catalogue_cache WHERE cacheKey = :key")
+    suspend fun delete(key: String)
+
+    @Query("DELETE FROM catalogue_cache")
+    suspend fun clear()
+}
+

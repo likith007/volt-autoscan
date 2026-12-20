@@ -10,24 +10,64 @@ VOLT AutoScan is a native Kotlin Android app (Views + ViewBinding, custom Canvas
 
 Everything runs on-device: there are no accounts, clouds, ads, analytics or paid APIs. Network access is used for local Wi-Fi TCP adapter connections and the manual **Check for updates** action against GitHub Releases; the user's browser opens any download link.
 
-> **Verification status — 3.0.1 “Royal Obsidian” (released 2026-12-20):**
+> **Verification status — 4.0.0 “Royal Obsidian” release candidate (2026-12-20):**
 > `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
-> --offline --rerun-tasks` passes in this environment. **292 JVM unit tests** pass with 0
-> failures/errors/skipped; Lint reports **0 errors** and **9 non-blocking warnings** across modules
-> (`:app` 3, `:core-obd` 3, `:core-data` 3: inlined API 29 FGS constant, ChromeOS x86_64 ABI note,
-> nested weights, dependency/KAPT suggestions intentionally not upgraded). The 1.0.1 baseline UI was
-> installed and visually validated on a real K2501 head unit (Android 10, API 29, ARMv7, 1024×600);
-> the 3.0.x Royal Obsidian UI has been compiled, unit-tested and linted here — **final visual
-> validation on device remains pending user testing**. **No physical adapter (Bluetooth Classic,
-> BLE, Wi-Fi TCP or USB/OTG), ECU or vehicle communication has been validated** — all transport
-> tests use fakes/fixtures or loopback sockets. The tested K2501 ROM also has a stripped/broken
-> standard Bluetooth stack, so Bluetooth Classic/BLE pairing is blocked on that head unit — see
+> --offline --console=plain` followed by `./gradlew lintDebug --offline --console=plain` passes in
+> this environment. **312 JVM unit tests** pass with 0 failures/errors/skipped; Lint reports
+> **0 errors** and **9 non-blocking warnings** across modules (`:app` 3, `:core-obd` 3,
+> `:core-data` 3: inlined API 29 FGS constant, ChromeOS x86_64 ABI note, nested weights,
+> dependency/KAPT suggestions intentionally not upgraded). The 1.0.1 baseline UI was installed
+> and visually validated on a real K2501 head unit (Android 10, API 29, ARMv7, 1024×600); the
+> 3.0.x/4.0.0 Royal Obsidian UI, six-destination navigation, responsive layouts and artwork
+> have been compiled, JVM-tested and linted here — **final visual validation on device remains
+> pending user testing**. **No physical adapter (Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG),
+> ECU or vehicle communication has been validated** — all transport tests use fakes/fixtures or
+> loopback sockets. The tested K2501 ROM also has a stripped/broken standard Bluetooth stack, so
+> Bluetooth Classic/BLE pairing is blocked on that head unit — see
 > [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md) and the honest compatibility matrix in
 > [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md).
 >
-> **Release state:** 3.0.1 (`versionCode` 5) is signed with the same release key as 2.0.0/3.0.0 and
-> published as GitHub Release `v3.0.1` from `feature/vehicle-catalog-smart-diagnostics`; the local
-> APKs are copied to `/storage/emulated/0/Apk/Volt/` and `~/storage/downloads/`.
+> **Release-candidate state:** 4.0.0 (`versionCode` 6) is built and signed with the same release key
+> as 2.0.0/3.0.0/3.0.1 on `feature/vehicle-catalog-smart-diagnostics`. It is a **release
+> candidate**, not yet tagged or published; the local artifact copies are in
+> `/storage/emulated/0/Apk/Volt/` and `~/storage/downloads/` (this Termux environment's downloads
+> path). Historical 3.0.1 remains the current published GitHub release.
+
+## What changed in 4.0.0 “Royal Obsidian”
+
+- **Six primary destinations only:** DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY and SETTINGS.
+  The old QUICK drawer/menu and duplicate pseudo-destinations were removed. HEALTH wraps the
+  existing LIVE SENSORS and DIAGNOSTICS panels behind sub-tabs; GARAGE is the inline vehicle
+  manager (add/edit/switch/delete, never speed-locked); INSIGHTS adds conservative read-only
+  local aggregates; SETTINGS consolidates connection, appearance, vehicle/fuel settings,
+  backup/restore, updates, About and the optional catalogue update.
+- **Responsive navigation:** compact phone portrait (<600 dp smallest width) uses six-slot bottom
+  navigation; landscape, tablets (600–839 dp and ≥840 dp) and the 1024×600 K2501 use an 88 dp
+  left/right side rail. Rotation preserves the selected destination, fragment state, live
+  session and scroll position; no forced landscape lock.
+- **Royal Obsidian DRIVE cluster:** approved composition with original offline vehicle artwork,
+  a 0–50 km/L horizontal fuel-economy scale, average-economy marker, instant economy, reliable
+  range only when justified, trip distance, accumulated fuel/consumption and RPM/coolant/
+  voltage/load micro-meters. Honest status pills distinguish `LIVE · ECU`, `CALCULATED`,
+  `ESTIMATED`, `MANUAL`, `STALE`, `STANDBY`, `DEMO · SIMULATED` and `UNAVAILABLE`; missing data
+  shows `--` rather than fabricated numbers. Thresholds remain configurable per vehicle.
+- **Original bundled vehicle artwork:** 22 original VectorDrawables (`vehicle_*.xml`) selected
+  deterministically by brand/model/year/body style/fuel kind: 12 model-specific illustrations
+  (including Hyundai i20 PB), 8 body-style illustrations, a generic silhouette and the clean
+  VOLT default. No network image loading, manufacturer logos or third-party artwork.
+- **Hybrid vehicle catalogue:** bundled offline catalogue asset (88,638 bytes; schema 2) remains
+  the always-available fallback with the existing 26 brands / 187 models / 471 variants / 6,519
+  entries. Search now matches brand/model/aliases, shows recent and India-popular entries, and
+  the Brand → Model → Year → Fuel Type → Displacement → Confirm flow carries provenance labels,
+  manual fallback and stable IDs. Optional provider updates require an explicit user action,
+  HTTPS-only URL, ≤2 MB payload and schema/provenance/ID validation before being cached in Room;
+  invalid or failed updates never replace the bundled asset.
+- **Room schema v5:** additive `catalogue_cache` table for validated catalogue JSON and recent
+  entry IDs with `MIGRATION_4_5` and committed schema exports `1.json`–`5.json`; trip, fuel,
+  health, backup/restore and migration behaviour from 3.0.1 is preserved.
+- **UI/navigation test additions:** navigation contract, artwork resolver, catalogue search/
+  validation/repository cache-provider refresh, insights aggregation and Room v4→v5 migration
+  tests. Full clean build, all 312 unit tests, app lint and signed release assembly verified.
 
 ## What changed in 3.0.1
 
@@ -43,7 +83,7 @@ Everything runs on-device: there are no accounts, clouds, ads, analytics or paid
   fixed, animated fuel-economy view preallocates RectF/shader state; docs reconciled with actual
   palette, AFR, test/lint counts and release artifacts.
 
-## What changed in 3.0.0 “Royal Obsidian”
+## What changed in 3.0.0 “Royal Obsidian” (historical)
 
 ### v3.0.0 DRIVE / ADVANCED / dialogs / polish
 - **DRIVE**: horizontal fuel-economy Canvas cluster (`HorizontalFuelEconomyView` — 0/20/40/50
@@ -119,25 +159,32 @@ Everything runs on-device: there are no accounts, clouds, ads, analytics or paid
   `USER_ENTERED` provenance; reads are **manual only** and never background-polled.
 
 ### Vehicle catalogue, garage and data
-- **Offline vehicle catalogue**: `app/src/main/assets/vehicle_catalog_v1.json` (79,791 bytes):
-  26 brands (India first), 187 models, 471 variants and 6,519 year/fuel/cc entries with
-  `THIRD_PARTY` provenance and sources; no VIN dump, scraping or invented specs. Setup keeps four
-  primary fields (Brand, Model + Year, Fuel Type, Engine Displacement) with manual entry at every
-  step; the catalogue is compact, not exhaustive and must be confirmed against the actual vehicle.
+- **Hybrid vehicle catalogue**: bundled offline asset `app/src/main/assets/vehicle_catalog_v1.json`
+  (88,638 bytes, schema 2; 26 brands India-first, 187 models, 471 variants, 6,519 year/fuel/cc
+  entries, `THIRD_PARTY` provenance, aliases, popularity and body-style hints). No VIN dump,
+  scraping or invented specs; Brand → Model → Year → Fuel Type → Engine Displacement → Confirm
+  with search, recent/popular entries, provenance labels, stable IDs and manual entry at every
+  step. The catalogue is compact, not exhaustive and must be confirmed against the actual vehicle.
+- **Optional validated catalogue refresh**: `VehicleCatalogueRepository` prefers a validated cached
+  provider payload in Room and otherwise uses the bundled asset. Refresh is user-triggered and
+  HTTPS-only, caps payloads at 2 MB, validates schema/provenance/unique IDs before caching, keeps
+  recent stable entry IDs locally and never replaces the bundled fallback on failure. No online
+  fetch occurs unless a URL is configured and the user taps Refresh.
 - **Vehicle-management speed lock removed**: switching, adding, editing and deleting vehicles,
   settings, maintenance and report/backup flows work regardless of whether speed is unknown,
   stale or moving. **Only the explicit manual Mode 04 DTC clear** retains the fresh-parked
   (0–5 km/h) safety gate, clearly explained in the UI.
-- **Room schema v4 (additive, non-destructive)**: catalogue identity/fuel-kind columns on
-  `vehicles`, the `custom_pids` table and `tripStatus` for crash-recovered (`INTERRUPTED`) trips,
-  with `V1_TO_V2`, `V2_TO_V3` and `V3_TO_V4` migrations, committed schema exports
-  `1.json`–`4.json`, and real-SQLite migration tests. Crash-safe active-trip recovery persists
-  incremental samples so interrupted trips are labelled `INTERRUPTED` without fabricated totals.
+- **Room schema v5 (additive, non-destructive)**: catalogue identity/fuel-kind columns on
+  `vehicles`, the `custom_pids` table, `tripStatus` for crash-recovered (`INTERRUPTED`) trips and
+  the `catalogue_cache` table for validated catalogue JSON/recent IDs; migrations
+  `V1_TO_V2` → `V2_TO_V3` → `V3_TO_V4` → `V4_TO_V5`, committed schema exports `1.json`–`5.json`,
+  and real-SQLite migration tests. Crash-safe active-trip recovery persists incremental samples
+  so interrupted trips are labelled `INTERRUPTED` without fabricated totals.
 - **Backup/restore**: `BackupCodec.SCHEMA_VERSION` stays `2`; v3 identity, fuel-kind, accent choice
-  and custom-PID fields are additive optional data. v1/v2 backups remain readable. Restoring
-  global-only settings (`theme`, `rail_side`, `accent_choice`) never overwrites vehicle profiles.
-  Pure-Kotlin strict `BackupBase64` replaces `java.util.Base64` so `minSdk 24` works without core
-  library desugaring.
+  and custom-PID fields are additive optional data; catalogue cache is local cache only and not
+  required in backups. v1/v2 backups remain readable. Restoring global-only settings (`theme`,
+  `rail_side`, `accent_choice`) never overwrites vehicle profiles. Pure-Kotlin strict
+  `BackupBase64` replaces `java.util.Base64` so `minSdk 24` works without core library desugaring.
 
 ### Platform compatibility (`minSdk 24`)
 - **API 24–28**: legacy install-time `BLUETOOTH`/`BLUETOOTH_ADMIN` (maxSdk 30); BLE discovery does
@@ -188,23 +235,35 @@ Everything runs on-device: there are no accounts, clouds, ads, analytics or paid
   protocol detected → ECU responding (`0100` bitmap) → live data. Pairing/socket success is never
   shown as ECU success.
 
-### ENGINE / ADVANCED / HISTORY
-- **ENGINE**: live PID list from discovery/advertised bitmap (56-entry catalogue) with fresh/
-  stale/unreliable state, source/provenance, 60 s sparklines, and a fuel transparency card showing
-  method, provenance, confidence, assumptions, notes, excluded stale keys and vehicle parameters.
-- **ADVANCED**: manual **Mode 03** stored, **Mode 07** pending, **Mode 0A** permanent and **Mode 02**
-  freeze-frame scan; unknown codes stored raw; manual Mode 04 clear with fresh-parked gate and
-  confirmation; health assessment; used-car checklist; adapter benchmark; read-only terminal;
-  per-vehicle custom-PID CRUD and manual read; maintenance log/reminders; report/backup/update
-  shortcuts.
+### HEALTH / GARAGE / INSIGHTS / HISTORY / SETTINGS
+- **DRIVE**: six-slot navigation opens on the Royal Obsidian fuel-economy cluster: original
+  vehicle artwork, 0–50 km/L horizontal scale, average-economy marker, instant economy, reliable
+  range (or `--`), trip distance, accumulated fuel/consumption, RPM/coolant/voltage/load
+  micro-meters and honest status/provenance pills. Connection controls remain in SETTINGS and
+  via the DRIVE status area.
+- **HEALTH**: sub-tabs wrap the existing validated live-sensor list (`ENGINE`) and
+  diagnostics/health panels (`ADVANCED`) without duplicating logic. LIVE SENSORS shows the
+  discovered PID list with fresh/stale/unreliable state, provenance, 60 s sparklines and fuel
+  transparency; DIAGNOSTICS provides manual Mode 03/07/0A/02 scans, Mode 04 clear with parked
+  gate, health assessment, used-car checklist, adapter benchmark, read-only terminal, custom
+  PIDs and maintenance log/reminders.
+- **GARAGE**: inline add/edit/switch/delete for all vehicles with per-vehicle assumptions and
+  isolated history; never speed-locked. Delete removes only that vehicle's scoped rows and the
+  last vehicle cannot be deleted.
+- **INSIGHTS**: read-only aggregates over the active vehicle's persisted trips, refuels, scans,
+  health snapshots, maintenance and alerts. Totals respect Reset Totals exclusions, average
+  economy is distance-weighted, and unavailable values stay `--`; no estimates are invented.
 - **HISTORY**: Trips, Refuels, DTC, Health, Maintenance and Data tabs scoped to the active vehicle;
   DTC rows show urgency + plain language; health rows carry the verification caveat; Current
   Session/trip integration, refuels, CSV/PDF export, plain or password-encrypted backup/restore and
   manual update check.
-- **Always-available controls**: side rail (or bottom navigation on portrait phones) with DRIVE,
-  ENGINE, ADVANCED, HISTORY, QUICK, MODE; QUICK drawer for Refuel, Notifications, Vehicle Health,
-  Garage, Connection, Settings, Reset Current Session; MODE dialog for NIGHT/DAY/STEALTH, accent
-  and rail side, allowed even while driving.
+- **SETTINGS**: connection status/manager, alert centre, appearance (NIGHT/DAY/STEALTH, accent,
+  dashboard style, rail side), vehicle/fuel/threshold editor, refuel log, reports, backup/restore,
+  update check, About and optional catalogue update. No duplicate quick/menu entries remain.
+- **Always-available controls**: compact phone portrait bottom navigation or 88 dp side rail with
+  exactly DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY and SETTINGS; appearance remains switchable
+  from SETTINGS even while driving. Vehicle management, settings, reports and backups are never
+  speed-gated.
 
 ### Fuel, trip and health engines (`:core-fuel`)
 - Fuel hierarchy and transparency as above; configurable E0/E10/E20 stoich/density, VE 40–120%,
@@ -218,8 +277,9 @@ Everything runs on-device: there are no accounts, clouds, ads, analytics or paid
   always listed and cap the score; only evidence-verified assessments are numeric.
 
 ### Storage, reports, backup and updates (`:core-data`)
-- Local Room database (`volt_autoscan.db`, schema v4) with migrations v1→v2→v3→v4; Android cloud
-  backup disabled (`allowBackup=false` + data-extraction rules).
+- Local Room database (`volt_autoscan.db`, schema v5) with migrations v1→v2→v3→v4→v5; Android
+  cloud backup disabled (`allowBackup=false` + data-extraction rules). `catalogue_cache` only stores
+  validated catalogue payloads and recent entry IDs.
 - Local CSV and PDF reports shared via non-exported `FileProvider`; export cache keeps recent
   reports.
 - Versioned JSON backup/restore (schemaVersion 2 envelope with additive v3 content), content-hash
@@ -235,11 +295,11 @@ Everything runs on-device: there are no accounts, clouds, ads, analytics or paid
 | --- | --- |
 | `:core-obd` | Pure Kotlin OBD-II stack: transports (BT Classic, BLE, Wi-Fi TCP, USB serial), adapter/vehicle protocol layers, ELM327 client/parser, PID catalogue/decoder, discovery, monitor engine, session manager with single-flight scheduling, DTC catalogue/urgency/plain language, diagnostics tools (benchmark, read-only terminal policy, custom PID engine/formula). |
 | `:core-fuel` | Pure Kotlin fuel calculator/models (incl. `FuelKind`, non-petrol unavailable), trip tracker, display smoother, evidence-gated health calculator. |
-| `:core-data` | Room v4 entities/DAOs/database/migrations, repository, CSV/PDF report builders, backup codec/planner (v1/v2 compatible, additive v3+ fields), encrypted backup envelope + pure-Kotlin Base64, update parser. |
-| `:app` | Android Views UI, ViewBinding, Canvas views (`HorizontalFuelEconomyView`, `MiniTelemetryGaugeView`, `SparklineView`, `ScanRadarView`, icons), Royal Obsidian theme palette/controller, demo telemetry, adaptive rail/bottom navigation, callbacks, catalogue loader, used-car inspection, settings sync, garage, diagnostics/health dialogs, facades/service/notifications. |
+| `:core-data` | Room v5 entities/DAOs/database/migrations including `catalogue_cache`, repository, CSV/PDF report builders, backup codec/planner (v1/v2 compatible, additive v3+ fields), encrypted backup envelope + pure-Kotlin Base64, update parser. |
+| `:app` | Android Views UI, ViewBinding, Canvas views (`HorizontalFuelEconomyView`, `MiniTelemetryGaugeView`, `SparklineView`, `ScanRadarView`, icons), Royal Obsidian theme palette/controller, six-destination navigation (DRIVE/HEALTH/GARAGE/INSIGHTS/HISTORY/SETTINGS), original vehicle artwork resolver/drawables, hybrid catalogue repository/parser, insights aggregator, demo telemetry, adaptive rail/bottom navigation, used-car inspection, settings sync, facades/service/notifications. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module, data-flow and threading details;
-this README and CHANGELOG are authoritative for 3.0.1.
+this README and CHANGELOG are authoritative for 4.0.0.
 
 ## Build and test
 
@@ -254,25 +314,26 @@ Release signing reads the existing keystore via the gitignored `keystore.propert
 ./gradlew lintDebug --console=plain --offline
 ```
 
-Actual 3.0.1 verification results (2026-12-20):
-- `clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease --rerun-tasks`
-  — **BUILD SUCCESSFUL**. Signed APK `app/build/outputs/apk/release/app-release.apk` (6,016,170
-  bytes, SHA-256 `b3eb5ee51316a75142fa04f08dc47cc33d3814eff355b86749ab6cb8036802bb`,
-  `com.volt.autoscan`, version `3.0.1`, `versionCode` 5, `minSdk` 24, `compileSdk`/`targetSdk` 36;
-  no native `.so` libraries, ABI-independent for `armeabi-v7a` and `arm64-v8a`; APK Signature
-  Scheme v2 verified, signer cert SHA-256
-  `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). Debug APK
-  `app/build/outputs/apk/debug/app-debug.apk` (7,610,702 bytes, SHA-256
-  `d92e89401d26e6121c21cf2449c10bd8e4d5d4b2197fc6cb2ea571eb9b8c670a`, `com.volt.autoscan.debug`,
-  `3.0.1-debug`, `versionCode` 5, standard Android debug cert).
-- `testDebugUnitTest` — **BUILD SUCCESSFUL**, **292 tests, 0 failures, 0 errors, 0 skipped**
-  (`:app` 53, `:core-obd` 119, `:core-fuel` 78, `:core-data` 42).
+Actual 4.0.0 release-candidate verification results (2026-12-20):
+- `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
+  --offline --console=plain` — **BUILD SUCCESSFUL**; `./gradlew lintDebug --offline
+  --console=plain` — **BUILD SUCCESSFUL** (0 lint errors). Release APK
+  `app/build/outputs/apk/release/app-release.apk` (6,111,116 bytes, SHA-256
+  `35db1a7357078a2af30e81d5ace45ffeb0d8478fb030f0b24cf20e780bf88f0c`, `com.volt.autoscan`,
+  version `4.0.0`, `versionCode` 6, `minSdk` 24, `compileSdk`/`targetSdk` 36; no native `.so`
+  libraries, ABI-independent for `armeabi-v7a` and `arm64-v8a`; APK Signature Scheme v2 verified,
+  signer cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). Debug APK
+  `app/build/outputs/apk/debug/app-debug.apk` (7,740,184 bytes, SHA-256
+  `a3275da78a944089b3fcf084b4129ff70fd32ab07d901603e6b8eacd2705285e`, `com.volt.autoscan.debug`,
+  `4.0.0-debug`, `versionCode` 6, standard Android debug cert).
+- `testDebugUnitTest` — **BUILD SUCCESSFUL**, **312 tests, 0 failures, 0 errors, 0 skipped**
+  (`:app` 72, `:core-obd` 119, `:core-fuel` 78, `:core-data` 43).
 - Lint — **0 errors**, **9 warnings** across modules (`:app` 3, `:core-obd` 3, `:core-data` 3;
   dependency/KAPT suggestions, inlined API 29 constant, ChromeOS ABI note and nested weights).
-  `:app:lintDebug` passed in the clean build; `:core-obd:lintDebug :core-data:lintDebug` passed
-  separately with the same results.
-- Signed release and debug APKs copied to `/storage/emulated/0/Apk/Volt/` and
-  `~/storage/downloads/`, with SHA-256 checksums.
+  `:app:lintDebug` passed in the clean build; root `lintDebug` covered the remaining modules with
+  the same results.
+- Signed release-candidate and debug APKs copied to `/storage/emulated/0/Apk/Volt/` and
+  `~/storage/downloads/`, with SHA-256 checksums (`SHA256SUMS-4.0.0-rc.txt`).
 
 ### Install for testing
 
@@ -281,15 +342,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The debug build uses application ID `com.volt.autoscan.debug` so it can coexist with a release
-build. Release `v3.0.1` is published on GitHub Releases with the signed APK; `v3.0.0` remains
-published as a historical release.
+build. The 4.0.0 release candidate is built and signed locally but is **not tagged or published**;
+3.0.1 remains the latest published GitHub Release.
 
 ## First connection (on device)
 
-1. Open **QUICK → Garage** to add or edit a vehicle with the four primary fields (Brand, Model +
-   Year, Fuel Type, Engine Displacement) from the searchable offline catalogue or manual entry;
-   each vehicle's trips, scans and assumptions are isolated.
-2. Open **QUICK → Connection** (or tap the connection pill on DRIVE) and choose the transport:
+1. Open **GARAGE** to add or edit a vehicle with the four primary fields (Brand, Model + Year,
+   Fuel Type, Engine Displacement) from the searchable hybrid catalogue (recent/popular entries,
+   aliases, provenance, manual fallback) or manual entry; each vehicle's trips, scans and
+   assumptions are isolated.
+2. Open **SETTINGS → Manage / connect adapter…** (or tap the connection pill on DRIVE) and choose
+   the transport:
    - **BT Classic**: pair the SPP adapter in system Bluetooth settings first, grant Nearby
      devices/Bluetooth Connect (or legacy Bluetooth/location on API 24–30), then pick the paired
      adapter.
@@ -351,16 +414,20 @@ without the required permission. Adapter targets are local-only and excluded fro
 
 ## Release and signing state
 
-- **3.0.1** is the current released version: tag `v3.0.1` on
+- **4.0.0 release candidate** is built from `feature/vehicle-catalog-smart-diagnostics`
+  (`versionCode` 6) and signed with the same existing external release keystore as
+  2.0.0/3.0.0/3.0.1 (`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, `CN=VOLT Launcher`, cert
+  SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) configured through
+  the gitignored local `keystore.properties`; keystore and secrets are not in this repository. It
+  is not tagged or published yet.
+- **3.0.1** remains the latest published release: tag `v3.0.1` on
   `feature/vehicle-catalog-smart-diagnostics`, GitHub Release
-  `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.1`. It is signed with the same
-  existing external release keystore as 2.0.0/3.0.0 (`POCO-DEV/VOLT/keys/volt-release.jks`, alias
-  `volt`, `CN=VOLT Launcher`, cert SHA-256
-  `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) configured through the
-  gitignored local `keystore.properties`; keystore and secrets are not in this repository.
+  `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.1`. It found a clean fix for the
+  3.0.0 tag's missing `BackupBase64.kt` file.
 - **3.0.0** remains published at `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.0`
   as a historical release; its tag source tree is incomplete (`BackupBase64.kt` was missed by the
-  old `.gitignore` rule), so use `v3.0.1` for clean builds.
+  old `.gitignore` rule), so use `v3.0.1` (or the 4.0.0 release candidate once released) for clean
+  builds.
 - **2.0.0** remains published at `https://github.com/likith007/volt-autoscan/releases/tag/v2.0.0`
   (`9da4b22` on `main`, tag `v2.0.0`). The `v1.0.1` pre-release remains unchanged.
 - CI workflow `.github/workflows/android-ci.yml` exists locally; the authenticated GitHub token
@@ -370,14 +437,16 @@ without the required permission. Adapter targets are local-only and excluded fro
 
 ## Tests and documentation
 
-**292 JVM unit tests** (see above for counts) cover the ELM327 stack, all transport fakes/loopback
-fixtures, fuel/health/trip engines, migration SQL against real SQLite, backup/encryption, catalogue
-parsing, used-car inspection, sparkline buffer/rendering input rules, DTC urgency, benchmark,
-terminal policy and custom PID/formula validation. These tests do **not** prove physical adapter
-compatibility, ECU responses or full on-device UI/Room DAO behaviour.
+**312 JVM unit tests** (see above for counts) cover the ELM327 stack, all transport fakes/loopback
+fixtures, fuel/health/trip engines, migration SQL against real SQLite (including v4→v5), backup/
+encryption, catalogue parsing/search/validation/repository cache-provider refresh, artwork
+resolution, insights aggregation, six-destination navigation, used-car inspection, sparkline
+buffer/rendering input rules, DTC urgency, benchmark, terminal policy and custom PID/formula
+validation. These tests do **not** prove physical adapter compatibility, ECU responses or full
+on-device UI/Room DAO behaviour.
 
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — current stage, verification results and remaining work
-- [CHANGELOG.md](CHANGELOG.md) — detailed 3.0.1/3.0.0 and historical changes
+- [CHANGELOG.md](CHANGELOG.md) — detailed 4.0.0, 3.0.1/3.0.0 and historical changes
 - [docs/TESTING.md](docs/TESTING.md) — test inventory and how to run them
 - [docs/ADAPTER_COMPATIBILITY.md](docs/ADAPTER_COMPATIBILITY.md) — honest compatibility matrix
 - [docs/RELEASE.md](docs/RELEASE.md), [docs/SIGNING.md](docs/SIGNING.md) — release/signing facts

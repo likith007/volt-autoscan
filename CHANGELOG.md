@@ -1,5 +1,107 @@
 # Changelog
 
+## 4.0.0 — 2026-12-20 (Royal Obsidian — release candidate)
+
+Release candidate on `feature/vehicle-catalog-smart-diagnostics` preserving the proven 3.0.1 OBD,
+fuel, persistence, backup and diagnostics engines. `versionCode` 6, `versionName` 4.0.0;
+`minSdk` 24, `compileSdk`/`targetSdk` 36 (AGP 8.7.3, Gradle 8.9, Kotlin 2.0.21, JDK target 17).
+**All physical adapter/ECU/vehicle paths remain NOT VERIFIED; on-device visual validation of the
+4.0.0 UI remains pending.** Built and signed with the existing release keystore; not yet tagged
+or published.
+
+### Six destinations and responsive UI
+- **Primary destinations are exactly DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY and SETTINGS.**
+  Removed the old QUICK drawer/`DrawerLayout`/`GravityCompat` and duplicate quick/mode slots;
+  `activity_main.xml` is now a simple column/row layout with six reusable rail slots.
+- **HEALTH** wraps existing LIVE SENSORS (`EngineFragment`) and DIAGNOSTICS/health
+  (`AdvancedFragment`) panels behind sub-tabs, preserving validator/scan/fuel logic.
+- **GARAGE** adds inline add/edit/switch/delete vehicle management without speed gating; only
+  manual Mode 04 DTC clear retains the fresh-parked (0–5 km/h) gate.
+- **INSIGHTS** adds `InsightsAggregator`/`InsightsFragment`: conservative read-only aggregates of
+  persisted trips, refuels, DTC scans, health snapshots, maintenance and alerts. Reset Totals
+  exclusions are respected; average km/L is distance-weighted; unavailable values show `--` and
+  Demo Mode data is never included.
+- **SETTINGS** consolidates connection, notifications, appearance (NIGHT/DAY/STEALTH, accent,
+  dashboard style, rail side), vehicle/fuel/threshold settings, refuel log, CSV/PDF reports,
+  backup/restore, update check, About and optional catalogue update. No quick-drawer duplicates.
+- **Adaptive navigation:** compact phone portrait (<600 dp smallest width) uses six-slot bottom
+  navigation; landscape, tablets and 1024×600 K2501 use an 88 dp left/right rail. Rotation
+  preserves the selected destination, fragment state, shell state and scroll position; no forced
+  orientation lock. `HorizontalFuelEconomyView` and fragments continue to react to configuration
+  changes in place.
+
+### Royal Obsidian DRIVE dashboard and original artwork
+- Dashboard composition preserves the Royal Obsidian palette (NIGHT `#070B14`/`#0F172A`/
+  `#1E293B`, champagne gold `#D4AF37` / sapphire `#38BDF8`; DAY and STEALTH variants) and
+  configuration thresholds. `HorizontalFuelEconomyView` now renders:
+  - a 0–50 km/L horizontal fuel-economy scale with average-economy marker and instant economy;
+  - honest status pill distinguishing `LIVE · ECU`, `CALCULATED`, `ESTIMATED`, `MANUAL`, `STALE`,
+    `STANDBY`, `DEMO · SIMULATED` and `UNAVAILABLE`; missing values show `--`;
+  - reliable range only when supported by data, plus trip distance, accumulated fuel and
+    consumption/idle rate;
+  - original vehicle illustration in the free band, with micro-meters for RPM, coolant, voltage
+    and engine load.
+- **22 original bundled VectorDrawables** under `res/drawable/vehicle_*.xml`: 12 model-specific
+  illustrations (Hyundai i20 PB, Creta; Maruti Swift/Baleno/Alto; Tata Nexon/Punch; Mahindra
+  Scorpio/Thar; Toyota Innova; Honda City; Kia Seltos), 8 body styles (hatchback, sedan, SUV,
+  MPV, pickup, van, coupe, EV), a generic silhouette and VOLT default. `VehicleArtworkResolver`
+  selects specific model → body style → silhouette → default; nothing is downloaded and no
+  manufacturer logos or third-party images are used. Illustrations tint with the active palette.
+
+### Hybrid vehicle catalogue
+- Bundled asset `vehicle_catalog_v1.json` upgraded backward-compatibly to schema 2 metadata
+  (`provider`, `version`, `updatedAt`, `sources`, update policy), brand/model aliases, popularity
+  and body-style hints while preserving counts: **26 brands / 187 models / 471 variants /
+  6,519 entries** (88,638 bytes). Metadata names NHTSA vPIC only as a non-bundled supplementary
+  reference; it is not the sole source for Indian entries. No fabricated specs.
+- Picker flow remains **Brand → Model → Year → Fuel Type → Engine Displacement → Confirm**, now
+  with search across brands/models/aliases, recent entries, India-popular ranking, provenance/
+  verification labels, stable IDs and manual entry/custom displacement fallback; selection
+  records the recent stable entry ID.
+- `VehicleCatalogueRepository` chooses a validated cached provider update when present, otherwise
+  the bundled asset. Optional refresh is explicit/user-triggered, requires an `https://` URL
+  (≤500 chars, no local/cleartext endpoints), caps payloads at 2 MB, validates schema/provenance/
+  unique IDs before caching, and leaves bundled/cached data untouched on failure. No accounts or
+  background catalogue network traffic.
+
+### Persistence and backup
+- **Room schema v5:** additive `catalogue_cache` entity/DAO for validated catalogue JSON and
+  recent stable IDs, `MIGRATION_4_5`, committed `5.json`; existing trips, refuels, active-trip
+  crash recovery (`INTERRUPTED`), custom PIDs and health snapshots unchanged. Real-SQLite
+  migration tests extended to v4→v5.
+- `BackupCodec.SCHEMA_VERSION` remains `2`; existing v1/v2 backup/restore and optional encrypted
+  `.volt` envelopes remain compatible. Catalogue cache is local cache only and not required in
+  backups.
+- Preserved OBD/fuel/diagnostics behavior: ELM327 initialisation/validation, single-flight
+  scheduling, controlled reconnect, tiered polling, passive alerts, evidence-gated health,
+  `015E` → MAF → MAP speed-density → `UNAVAILABLE` fuel chain with non-petrol safety, sparklines,
+  DTC plain language/urgency, used-car inspection, benchmark, read-only terminal and custom
+  PIDs.
+
+### Tests and verification (actual, 2026-12-20)
+- `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
+  --offline --console=plain` — **BUILD SUCCESSFUL**.
+- `./gradlew lintDebug --offline --console=plain` — **BUILD SUCCESSFUL**, 0 errors, 9 warnings
+  (`:app` 3, `:core-obd` 3, `:core-data` 3; deliberate non-upgraded dependency/KAPT suggestions
+  and existing API/ChromeOS/layout warnings).
+- `testDebugUnitTest` — **312 tests, 0 failures, 0 errors, 0 skipped** (`:app` 72,
+  `:core-obd` 119, `:core-fuel` 78, `:core-data` 43). New coverage: six-destination navigation
+  contract (2), artwork resolver (2), insights aggregator (4), catalogue schema 2/search/
+  validation (7 total, +4), hybrid repository cache/provider/refresh/oversize/recent IDs (7) and
+  Room v4→v5 migration (5 total, +1).
+- Signed release candidate `app/build/outputs/apk/release/app-release.apk`: `com.volt.autoscan`,
+  `4.0.0` (`versionCode` 6), 6,111,116 bytes, SHA-256
+  `35db1a7357078a2af30e81d5ace45ffeb0d8478fb030f0b24cf20e780bf88f0c`; APK Signature Scheme v2
+  verified with existing release cert SHA-256
+  `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`; no native `.so` libraries.
+- Debug APK `app/build/outputs/apk/debug/app-debug.apk`: `com.volt.autoscan.debug`,
+  `4.0.0-debug` (`versionCode` 6), 7,740,184 bytes, SHA-256
+  `a3275da78a944089b3fcf084b4129ff70fd32ab07d901603e6b8eacd2705285e`; standard debug cert.
+- Not verified: physical Bluetooth/BLE/Wi-Fi/USB adapters, ECU/vehicle communication, real
+  fuel accuracy, on-device 4.0.0 layout/rotation/artwork rendering, Room v5 migration on an
+  installed device, full backup restore UI and live provider catalogue refresh. All remain
+  pending real-device/hardware testing.
+
 ## 3.0.1 — 2026-12-20 (Royal Obsidian — clean follow-up release)
 
 Stable follow-up to 3.0.0 on `feature/vehicle-catalog-smart-diagnostics`. `versionCode` 5,

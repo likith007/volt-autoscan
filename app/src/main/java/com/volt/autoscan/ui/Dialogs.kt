@@ -18,8 +18,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.volt.autoscan.AppGraph
 import com.volt.autoscan.VehicleFuelKind
-import com.volt.autoscan.catalog.VehicleCatalogueLoader
+import com.volt.autoscan.catalog.CatalogueBundle
 import com.volt.autoscan.catalog.CatalogueEntry
+import com.volt.autoscan.catalog.CatalogueUpdateResult
 import com.volt.autoscan.lastAdapterTarget
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.DashboardStyle
@@ -528,70 +529,142 @@ object Dialogs {
     }
 
     /**
-     * Presents the bundled offline catalogue as a compact India-first cascade:
-     * Brand -> Model + Year -> Fuel Type -> Engine displacement. "Other", manual entry and
-     * custom displacement are always available; no value is invented if it is not in the catalogue.
+     * Hybrid catalogue picker: loads the validated cached provider update when present or the
+     * bundled offline asset otherwise. Search covers brand/model/aliases/fuel/year/cc, with
+     * popular and recent selections, then the Brand -> Model + Year -> Fuel -> Displacement ->
+     * Confirm cascade. Manual entry is always available and no specification is invented.
      */
     private fun pickCatalogueEntry(
         activity: ComponentActivity,
+        graph: AppGraph,
         p: VoltPalette,
         host: DialogHost,
         initial: VehicleEntity?,
         onPicked: (CataloguePick) -> Unit,
     ) {
-        val bundle = runCatching { VehicleCatalogueLoader.load(activity) }.getOrNull()
-        if (bundle == null) {
-            host.message(p, "Catalogue unavailable", "The bundled offline catalogue could not be read. You can still enter all four setup fields manually.", listOf(DialogAction("Continue manually", true)))
-            onPicked(CataloguePick(null, manual = true))
-            return
+        activity.lifecycleScope.launch {
+            val bundle = runCatching { graph.catalogueRepository.current() }.getOrNull()
+            if (bundle == null) {
+                host.message(p, "Catalogue unavailable", "The bundled offline catalogue could not be read. You can still enter all four setup fields manually.", listOf(DialogAction("Continue manually", true)))
+                onPicked(CataloguePick(null, manual = true))
+                return@launch
+            }
+            val recentIds = runCatching { graph.catalogueRepository.recentIds() }.getOrDefault(emptyList())
+            val recent = bundle.recentEntries(recentIds)
+            showCataloguePicker(activity, graph, p, host, bundle, recent, onPicked)
         }
-        lateinit var choice: androidx.appcompat.app.AlertDialog
+    }
+
+    private fun showCataloguePicker(
+        activity: ComponentActivity,
+        graph: AppGraph,
+        p: VoltPalette,
+        host: DialogHost,
+        bundle: CatalogueBundle,
+        recent: List<CatalogueEntry>,
+        onPicked: (CataloguePick) -> Unit,
+    ) {
+        val pickerDialogs = ArrayList<AlertDialog>()
+        fun track(dialog: AlertDialog): AlertDialog {
+            pickerDialogs.add(dialog)
+            return dialog
+        }
+        fun closePicker() {
+            for (dialog in pickerDialogs.toList()) runCatching { dialog.dismiss() }
+            pickerDialogs.clear()
+        }
+        fun pickManual() {
+            closePicker()
+            onPicked(CataloguePick(null, manual = true))
+        }
+        fun recordAndPick(entry: CatalogueEntry?, pick: CataloguePick) {
+            if (entry != null) {
+                activity.lifecycleScope.launch { runCatching { graph.catalogueRepository.recordRecent(entry.id) } }
+            }
+            closePicker()
+            onPicked(pick)
+        }
+
+        fun confirmEntry(entry: CatalogueEntry) {
+            val d = host.show(p, "Add vehicle — confirm", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+                c.addView(Ui.text(activity, p, entry.displayName, 15f, p.textPrimary, bold = true))
+                val origin = entry.brand.country.ifBlank { "origin not stated" }
+                val aliases = if (entry.model.aliases.isNotEmpty()) " · aliases: ${entry.model.aliases.joinToString(", ")}" else ""
+                c.addView(Ui.body(activity, p,
+                    "Brand: ${entry.brand.name} ($origin)\nModel: ${entry.model.name}$aliases\nYear: ${entry.year} · Fuel: ${entry.variant.fuel} · Displacement: ${entry.variant.cc} cc\nProvenance: ${entry.variant.provenance}${if (entry.variant.source.isNotBlank()) " · source: ${entry.variant.source}" else ""}\nStable ID: ${entry.id}",
+                    12f, p.textSecondary))
+                c.addView(Ui.body(activity, p, "Catalogue specifications are labelled third-party/compiled unless marked VERIFIED. Confirm against the vehicle's actual engine and fuel; the displacement can be overridden or entered manually.", 11f, p.textSecondary))
+                c.addView(Ui.wideButton(activity, p, "Confirm and fill ${entry.year} ${entry.brand.name} ${entry.model.name}", primary = true) {
+                    recordAndPick(entry, CataloguePick(entry))
+                })
+                c.addView(Ui.wideButton(activity, p, "Use identity, enter custom displacement", primary = false) {
+                    recordAndPick(entry, CataloguePick(entry, customDisplacement = true))
+                })
+                c.addView(Ui.wideButton(activity, p, "Enter manually instead", primary = false) { pickManual() })
+            }
+            track(d)
+        }
+
         fun chooseDisplacement(brandName: String, modelName: String, year: Int, fuel: String) {
             val variants = bundle.variantsFor(brandName, modelName, year).filter { it.fuel.equals(fuel, ignoreCase = true) }
-            val ccChoice = host.show(p, "Add vehicle — 4/4 Engine displacement", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+            val d = host.show(p, "Add vehicle — 4/4 Engine displacement", wide = true, actions = listOf(DialogAction("Back", true))) { c ->
                 c.addView(Ui.body(activity, p, "$year $brandName $modelName · $fuel", 13f, p.textSecondary))
+                c.addView(Ui.body(activity, p, "Pick a catalogue displacement, then confirm provenance on the next step.", 11f, p.textSecondary))
                 for (variant in variants) {
-                    c.addView(Ui.wideButton(activity, p, "${variant.cc} cc · ${variant.provenance}", primary = false) {
+                    c.addView(Ui.wideButton(activity, p, "${variant.cc} cc · ${variant.provenance} · ${variant.source}", primary = false) {
                         val entry = bundle.match(brandName, modelName, year, fuel, variant.cc.toDouble())
-                        onPicked(CataloguePick(entry))
+                        if (entry != null) {
+                            confirmEntry(entry)
+                        } else {
+                            host.message(p, "Catalogue entry unavailable", "That variant could not be resolved safely. Enter the displacement manually instead.", listOf(DialogAction("Enter manually", true) { pickManual() }))
+                        }
                     })
                 }
                 c.addView(Ui.wideButton(activity, p, "Other / custom displacement", primary = true) {
-                    // Keep the catalogue identity/provenance but let the user supply the real cc.
                     val representative = variants.firstOrNull()
-                    val entry = representative?.let {
-                        bundle.match(brandName, modelName, year, fuel, it.cc.toDouble())
-                    }
-                    onPicked(CataloguePick(entry, customDisplacement = true))
+                    val entry = representative?.let { bundle.match(brandName, modelName, year, fuel, it.cc.toDouble()) }
+                    if (entry != null) recordAndPick(entry, CataloguePick(entry, customDisplacement = true))
+                    else pickManual()
                 })
             }
-            ccChoice.show()
+            track(d)
         }
 
         fun chooseFuel(brandName: String, modelName: String, year: Int) {
             val variants = bundle.variantsFor(brandName, modelName, year)
-            val fuelChoice = host.show(p, "Add vehicle — 3/4 Fuel type", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
+            val d = host.show(p, "Add vehicle — 3/4 Fuel type", wide = true, actions = listOf(DialogAction("Back", true))) { c ->
                 c.addView(Ui.body(activity, p, "$year $brandName $modelName", 13f, p.textSecondary))
                 val fuels = variants.map { it.fuel }.distinct()
                 for (fuel in fuels) c.addView(Ui.wideButton(activity, p, fuel, primary = false) { chooseDisplacement(brandName, modelName, year, fuel) })
-                c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { onPicked(CataloguePick(null, manual = true)) })
+                c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { pickManual() })
             }
-            fuelChoice.show()
+            track(d)
         }
 
         fun chooseModel(brandName: String) {
-            choice.dismiss()
-            val modelChoice = host.show(p, "Add vehicle — 2/4 Model + year", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
-                val filter = Ui.editText(activity, p, "", "Filter models")
+            val d = host.show(p, "Add vehicle — 2/4 Model + year", wide = true, actions = listOf(DialogAction("Back", true))) { c ->
+                val filter = Ui.editText(activity, p, "", "Filter models or aliases (e.g. i20, Dzire)")
                 val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                fun render(query: String) {
+                fun renderModels(query: String) {
                     list.removeAllViews()
-                    for (model in bundle.modelsMatching(brandName, query)) {
-                        list.addView(Ui.text(activity, p, model.name, 13f, p.accent, bold = true))
-                        val years = model.years.chunked(12)
-                        for (row in years) {
+                    val matches = bundle.modelsMatching(brandName, query)
+                    if (matches.isEmpty()) {
+                        list.addView(Ui.body(activity, p, "No matching model in this brand. Clear the filter or enter manually.", 12f, p.textSecondary))
+                    }
+                    for (model in matches) {
+                        list.addView(Ui.text(activity, p, model.name + if (model.aliases.isNotEmpty()) " · ${model.aliases.take(2).joinToString(", ")}" else "", 13f, p.accent, bold = true))
+                        if (model.bodyStyle.isNotBlank() || model.popularity > 0) {
+                            list.addView(Ui.body(activity, p, listOfNotNull(
+                                model.bodyStyle.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() },
+                                if (model.popularity > 0) "India popularity $model.popularity/100" else null,
+                            ).joinToString(" · "), 10f, p.textSecondary))
+                        }
+                        val years = model.years.sortedDescending()
+                        for (row in years.chunked(6)) {
                             val rowView = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                            for (year in row) rowView.addView(Ui.button(activity, p, year.toString(), primary = false) { chooseFuel(brandName, model.name, year) })
+                            for (year in row) {
+                                rowView.addView(Ui.button(activity, p, year.toString(), primary = false) { chooseFuel(brandName, model.name, year) })
+                            }
                             list.addView(rowView)
                         }
                     }
@@ -599,30 +672,137 @@ object Dialogs {
                 filter.addTextChangedListener(object : android.text.TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: android.text.Editable?) { render(s?.toString().orEmpty()) }
+                    override fun afterTextChanged(s: android.text.Editable?) { renderModels(s?.toString().orEmpty()) }
                 })
                 c.addView(filter)
                 c.addView(list)
-                render("")
-                c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { onPicked(CataloguePick(null, manual = true)) })
+                renderModels("")
+                c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { pickManual() })
             }
-            modelChoice.show()
+            track(d)
         }
 
-        choice = host.show(p, "Add vehicle — 1/4 Brand", wide = true, actions = listOf(DialogAction("Cancel", true))) { c ->
-            c.addView(Ui.body(activity, p, "Offline catalogue: ${bundle.brands.size} brands · India first, then international. Specifications are third-party/compiled unless explicitly verified; always confirm against the vehicle's actual engine and fuel. No network or VIN database is used.", 12f, p.textSecondary))
-            c.addView(Ui.body(activity, p, bundle.notes, 11f, p.textSecondary))
+        val originText = if (bundle.provider == "volt-bundled") "Bundled offline catalogue" else "Cached validated catalogue update (${bundle.provider})"
+        val metaLine = buildString {
+            append(originText)
+            if (bundle.version.isNotBlank()) append(" · v${bundle.version}")
+            if (bundle.updatedAt.isNotBlank()) append(" · ${bundle.updatedAt}")
+            append(" · ${bundle.brands.size} brands / ${bundle.brands.sumOf { it.models.size }} models / ${bundle.entries.size} entries")
+        }
+        val searchField = Ui.editText(activity, p, "", "Search brand, model or alias (e.g. i20 PB, Swift, Nexon)")
+        val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        fun renderResults(query: String) {
+            results.removeAllViews()
+            val q = query.trim()
+            if (q.isNotEmpty()) {
+                val found = bundle.search(q, 40)
+                results.addView(Ui.text(activity, p, "SEARCH RESULTS (${found.size})", 11f, p.accent, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = activity.dpInt(8); bottomMargin = activity.dpInt(4)
+                    }
+                })
+                if (found.isEmpty()) {
+                    results.addView(Ui.body(activity, p, "No catalogue match for “$q”. Try an alias (for example “i20 PB” or “Dzire”), browse brands below, or enter manually. No entry is fabricated.", 12f, p.textSecondary))
+                }
+                for (entry in found) {
+                    results.addView(Ui.wideButton(activity, p, "${entry.displayName} · ${entry.variant.provenance}", primary = false) {
+                        confirmEntry(entry)
+                    })
+                }
+                results.addView(Ui.wideButton(activity, p, "Show all brands", primary = false) { searchField.setText("") })
+                return
+            }
+            if (recent.isNotEmpty()) {
+                results.addView(Ui.text(activity, p, "RECENT", 11f, p.accent, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(8); bottomMargin = activity.dpInt(4) }
+                })
+                for (entry in recent) {
+                    results.addView(Ui.wideButton(activity, p, "${entry.displayName} · ${entry.variant.provenance}", primary = false) { confirmEntry(entry) })
+                }
+            }
+            val popular = bundle.popularEntries(10)
+            if (popular.isNotEmpty()) {
+                results.addView(Ui.text(activity, p, "POPULAR IN INDIA", 11f, p.accent, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(8); bottomMargin = activity.dpInt(4) }
+                })
+                for (entry in popular) {
+                    results.addView(Ui.wideButton(activity, p, "${entry.displayName} · ${entry.variant.provenance}", primary = false) { confirmEntry(entry) })
+                }
+            }
+            results.addView(Ui.text(activity, p, "ALL BRANDS (${bundle.brands.size}) · INDIA FIRST", 11f, p.accent, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(8); bottomMargin = activity.dpInt(4) }
+            })
+            results.addView(Ui.body(activity, p, "Cascade: Brand → Model + Year → Fuel type → Engine displacement → Confirm. Specifications keep their provenance label; nothing is fetched by VIN and no network is needed for the bundled catalogue.", 11f, p.textSecondary))
             for (brand in bundle.brands) {
-                c.addView(Ui.wideButton(activity, p, "${brand.name}${if (brand.country.isNotBlank()) " · ${brand.country}" else ""} (${brand.models.size} models)", primary = false) {
+                results.addView(Ui.wideButton(activity, p, "${brand.name}${if (brand.country.isNotBlank()) " · ${brand.country}" else ""} (${brand.models.size} models)", primary = false) {
                     chooseModel(brand.name)
                 })
             }
-            c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { onPicked(CataloguePick(null, manual = true)) })
         }
-        choice.show()
+        searchField.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { renderResults(s?.toString().orEmpty()) }
+        })
+        val rootDialog = host.show(p, "Add vehicle — choose from catalogue", wide = true, actions = listOf(DialogAction("Close", true))) { c ->
+            c.addView(Ui.text(activity, p, metaLine, 12f, p.textPrimary, bold = true))
+            c.addView(Ui.body(activity, p, "Searchable hybrid catalogue: validated optional updates cached on-device when present, otherwise the bundled offline catalogue. Specifications are third-party/compiled unless labelled VERIFIED; always confirm against the vehicle's actual engine and fuel. No account, VIN lookup or mandatory network is used.", 11f, p.textSecondary))
+            c.addView(fieldLabel(activity, p, "Search"))
+            c.addView(searchField)
+            c.addView(results)
+            c.addView(Ui.wideButton(activity, p, "Other / enter manually", primary = true) { pickManual() })
+            renderResults("")
+        }
+        track(rootDialog)
+        rootDialog.show()
     }
 
-    private fun showVehicleEditor(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost, existing: VehicleEntity?) {
+    /** Shows current catalogue provenance and performs an explicit, optional HTTPS refresh. */
+    fun showCatalogueUpdate(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
+        val p = palette
+        activity.lifecycleScope.launch {
+            val current = runCatching { graph.catalogueRepository.current() }.getOrNull()
+            val cachedAt = runCatching { graph.catalogueRepository.cachedUpdatedAtMs() }.getOrNull()
+            val recentIds = runCatching { graph.catalogueRepository.recentIds() }.getOrDefault(emptyList())
+            host.show(p, "Vehicle catalogue update", wide = true, actions = listOf(DialogAction("Close", primary = true))) { c ->
+                val origin = when {
+                    current == null -> "Bundled catalogue unavailable"
+                    current.provider == "volt-bundled" -> "Bundled offline catalogue"
+                    else -> "Cached validated provider update"
+                }
+                c.addView(Ui.body(activity, p, buildString {
+                    append("Current source: $origin\n")
+                    append("Provider: ${current?.provider ?: "--"} · version ${current?.version?.ifBlank { "--" } ?: "--"} · schema ${current?.schema ?: "--"}\n")
+                    append("Updated: ${current?.updatedAt?.ifBlank { "--" } ?: "--"}")
+                    if (cachedAt != null) append(" · cached ${Ui.formatDate(cachedAt)} ${Ui.formatTimeOnly(cachedAt)}")
+                    append("\nContents: ${current?.brands?.size ?: 0} brands · ${current?.brands?.sumOf { it.models.size } ?: 0} models · ${current?.entries?.size ?: 0} entries")
+                }, 12f, p.textSecondary))
+                c.addView(Ui.body(activity, p, "Updates are optional and run only when you tap Refresh. The URL must be HTTPS; payloads are capped at 2 MB and validated for schema v1–v2, provenance and unique stable IDs before being cached in Room. Failed or invalid updates never replace the bundled offline catalogue.", 12f, p.textSecondary))
+                val urlField = Ui.editText(activity, p, "", "HTTPS catalogue URL (your optional provider)")
+                c.addView(fieldLabel(activity, p, "Update URL"))
+                c.addView(urlField)
+                val status = Ui.body(activity, p, "Recent catalogue selections cached: ${recentIds.size}", 12f, p.textSecondary).apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(8) }
+                }
+                c.addView(Ui.wideButton(activity, p, "Refresh from HTTPS provider (validate & cache)", primary = true) {
+                    val url = urlField.text.toString().trim()
+                    status.text = "Fetching and validating…"
+                    activity.lifecycleScope.launch {
+                        when (val result = graph.catalogueRepository.refresh(url)) {
+                            is CatalogueUpdateResult.Updated -> status.text = "Updated and cached: ${result.bundle.brands.size} brands / ${result.bundle.entries.size} entries (${result.bundle.provider} ${result.bundle.version}). The bundled fallback remains available."
+                            CatalogueUpdateResult.NoProvider -> status.text = "Enter an HTTPS catalogue URL first. The bundled offline catalogue remains in use."
+                            is CatalogueUpdateResult.Failed -> status.text = "${result.message} The previous or bundled catalogue is unchanged."
+                        }
+                    }
+                })
+                c.addView(status)
+                c.addView(Ui.body(activity, p, "The bundled catalogue is always the offline fallback. Catalogue updates never modify or delete your vehicles, trips or history.", 11f, p.textSecondary))
+            }
+        }
+    }
+
+    /** Public so GARAGE and empty-state actions reuse the exact same vehicle editor. */
+    fun showVehicleEditor(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost, existing: VehicleEntity?) {
         val p = palette
         val now = System.currentTimeMillis()
         val initial = existing ?: VehicleEntity(name = "", profileId = "custom", createdAtMs = now, updatedAtMs = now)
@@ -754,7 +934,7 @@ object Dialogs {
                 else "Choose from offline catalogue (searchable)…",
                 primary = false,
             ) {
-                pickCatalogueEntry(activity, p, host, initial) { pick ->
+                pickCatalogueEntry(activity, graph, p, host, initial) { pick ->
                     val entry = pick.entry
                     if (entry != null) {
                         brandField.setText(entry.brand.name)

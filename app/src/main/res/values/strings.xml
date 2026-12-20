@@ -1,15 +1,21 @@
 <resources>
     <string name="app_name">VOLT AutoScan</string>
     <string name="app_tagline">Scan · Monitor · Diagnose · Protect</string>
-    <string name="nav_engine">ENGINE</string>
-    <string name="nav_advanced">ADVANCED</string>
+    <string name="nav_health">HEALTH</string>
+    <string name="nav_garage">GARAGE</string>
+    <string name="nav_insights">INSIGHTS</string>
     <string name="nav_history">HISTORY</string>
-    <string name="quick_title">Quick actions</string>
-    <string name="quick_subtitle">Only manual Mode 04 trouble-code clearing needs a fresh parked 0–5 km/h reading. Vehicle management is never speed-locked.</string>
-    <string name="close">Close</string>
+    <string name="nav_settings">SETTINGS</string>
+    <string name="health_sensors_title">LIVE SENSORS</string>
+    <string name="health_diagnostics_title">DIAGNOSTICS</string>
     <string name="vehicle_switch">Switch</string>
     <string name="vehicle_garage">Garage</string>
     <string name="demo_badge">DEMO</string>
     <string name="alert_dismiss">Dismiss</string>
     <string name="alert_dismiss_desc">Dismiss alert banner</string>
+    <string name="log_refuel">Log refuel</string>
+    <string name="health_summary_subtitle">Validated live sensors, fuel transparency, diagnostics and maintenance in one place</string>
+    <string name="garage_subtitle">Add, edit, switch or delete vehicles — never blocked by vehicle speed</string>
+    <string name="insights_subtitle">Derived locally from persisted trips, refuels, diagnostics and health snapshots</string>
+    <string name="settings_subtitle">Connection, appearance, alert behaviour, backup and app information</string>
 </resources>

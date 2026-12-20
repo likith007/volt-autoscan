@@ -1,6 +1,10 @@
 package com.volt.autoscan
 
 import android.app.Application
+import com.volt.autoscan.catalog.HttpsCatalogueProvider
+import com.volt.autoscan.catalog.RoomCatalogueCacheStore
+import com.volt.autoscan.catalog.VehicleCatalogueLoader
+import com.volt.autoscan.catalog.VehicleCatalogueRepository
 import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.data.VoltDatabase
 import com.volt.autoscan.data.VoltRepository
@@ -46,6 +50,13 @@ class AppGraph(private val app: Application) {
     val wifi = WifiFacade(app)
     val usb = UsbSerialFacade(app)
     private val alertNotifier = AlertNotifier(app)
+
+    /** Hybrid catalogue: bundled asset fallback, validated optional updates cached in Room v5. */
+    val catalogueRepository = VehicleCatalogueRepository(
+        bundledLoader = { VehicleCatalogueLoader.load(app) },
+        cache = RoomCatalogueCacheStore(database.catalogueCacheDao()),
+        provider = HttpsCatalogueProvider(),
+    )
 
     val sessionManager = ObdSessionManager(
         transportFactory = { address -> bluetooth.transportFor(address) },

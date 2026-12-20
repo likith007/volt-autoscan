@@ -18,10 +18,13 @@ import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.MainActivity
 import com.volt.autoscan.VehicleFuelKind
 import com.volt.autoscan.VoltApp
+import com.volt.autoscan.artwork.VehicleArtworkResolver
+import com.volt.autoscan.catalog.CatalogueBundle
 import com.volt.autoscan.data.VehicleEntity
 import com.volt.autoscan.databinding.FragmentDashboardBinding
 import com.volt.autoscan.fuel.CompletedTrip
 import com.volt.autoscan.fuel.FuelCalculator
+import com.volt.autoscan.fuel.FuelProvenance
 import com.volt.autoscan.fuel.TripState
 import com.volt.autoscan.fuel.TripStatus
 import com.volt.autoscan.obd.Measurement
@@ -72,6 +75,7 @@ class DashboardFragment : Fragment() {
     private var summaryClearJob: Job? = null
     private var summaryCard: LinearLayout? = null
     private var summaryTrip: CompletedTrip? = null
+    private var catalogueBundle: CatalogueBundle? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentDashboardBinding.inflate(inflater, container, false)
@@ -113,6 +117,10 @@ class DashboardFragment : Fragment() {
                 launch { graph.repository.activeVehicleId.collect { id -> activeVehicleId = id; render() } }
                 launch { graph.coordinator.activeTrip.collect { t -> activeTrip = t; render() } }
                 launch { graph.coordinator.tripSummary.collect { t -> onTripSummary(t) } }
+                launch {
+                    catalogueBundle = runCatching { graph.catalogueRepository.current() }.getOrNull()
+                    render()
+                }
             }
         }
     }
@@ -303,14 +311,52 @@ class DashboardFragment : Fragment() {
             fuelPricePerLitre = eff.fuelPricePerLitre,
         )
         val avgKmPerL = activeTrip?.avgKmPerL()?.takeIf { it > 0.0 } ?: fuelUi.kmPerL
+        val bodyStyle = catalogueBundle?.bodyStyleFor(eff.brand, eff.model)
+        val artwork = VehicleArtworkResolver.resolve(
+            brand = eff.brand,
+            model = eff.model,
+            modelYear = eff.modelYear,
+            bodyStyleHint = bodyStyle,
+            fuelKind = eff.fuelKind,
+        )
+        val artworkLabel = buildString {
+            val name = listOf(eff.brand, eff.model).filter { it.isNotBlank() }.joinToString(" ")
+            if (name.isNotBlank()) {
+                if (eff.modelYear > 0) append(eff.modelYear).append(' ')
+                append(name)
+            } else {
+                append("VOLT default")
+            }
+            append(" · ${artwork.tier.label}")
+        }
+        // Honest data status for the cluster: never label simulated, stale or calculated data LIVE.
+        val fuelOffline = demo.not() && sessionState !is SessionState.Monitoring
+        val (fuelStatusLabel, fuelStatusColor) = when {
+            demo -> "DEMO · SIMULATED" to p.accent
+            sessionState !is SessionState.Monitoring -> "STANDBY" to p.textSecondary
+            !fuelUi.telemetryFresh -> "STALE" to p.warning
+            else -> when (fuelUi.fuel.provenance) {
+                FuelProvenance.ECU_MEASURED -> "LIVE · ECU" to p.ok
+                FuelProvenance.CALCULATED -> "CALCULATED" to p.accent
+                FuelProvenance.ESTIMATED -> "ESTIMATED" to p.warning
+                FuelProvenance.MANUAL -> "MANUAL" to p.textSecondary
+                FuelProvenance.UNAVAILABLE -> "UNAVAILABLE" to p.textSecondary
+            }
+        }
         binding.fuelEconomy.render(
             state = fuelUi,
             palette = p,
             maxKmPerL = 50.0,
             rangeKm = rangeKm,
             averageKmPerL = avgKmPerL,
-            offline = demo.not() && sessionState !is SessionState.Monitoring,
+            offline = fuelOffline,
             maxLph = eff.gaugeMaxLph.takeIf { it > 0.0 } ?: 30.0,
+            artworkResId = artwork.resId,
+            artworkLabel = artworkLabel,
+            statusLabel = fuelStatusLabel,
+            statusColor = fuelStatusColor,
+            tripDistanceKm = if (demo) null else activeTrip?.distanceKm,
+            tripFuelUsedL = if (demo) null else activeTrip?.fuelUsedL,
         )
 
         // Micro-meter strip: RPM / Coolant / Voltage / Engine Load (HEALTH is no longer here).

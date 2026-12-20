@@ -1,8 +1,9 @@
 # Physical device validation checklist
 
-**Status: PARTIAL.** The only real-device UI validation was the 1.0.1 baseline; **2.0.0–3.0.1
-(garage, per-vehicle settings, migrations, backup schema v2/v3+ fields, Royal Obsidian UI) are not
-yet validated on a device**.
+**Status: PARTIAL.** The only real-device UI validation was the 1.0.1 baseline; **2.0.0–4.0.0
+(garage, per-vehicle settings, migrations, backup schema v2/v3+ fields, Royal Obsidian UI,
+six-destination navigation, responsive layouts, artwork, catalogue picker, insights and Room
+v5 catalogue cache) are not yet validated on a device**.
 
 - **K2501 UI:** validated on a real K2501 head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi) with the 1.0.1 debug APK — splash, dashboard/rail, full-screen edge-to-edge behaviour, QUICK drawer, About/vehicle-profile dialog, encrypted-backup dialog and inline validation error were exercised; no crash occurred.
 - **K2501 Bluetooth Classic + ELM327:** **BLOCKED by the head-unit ROM** (standard Android Bluetooth stack is stripped/stuck; see diagnosis below).

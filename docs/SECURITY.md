@@ -8,7 +8,7 @@ Report security or privacy issues privately to the repository maintainer before 
 
 VOLT AutoScan keeps all data local:
 
-- Room database `volt_autoscan.db` (schema v4): vehicles (incl. optional catalogue identity and fuel kind), active vehicle/app state, trips (incl. `tripStatus` for crash-recovered `INTERRUPTED` trips), per-vehicle active trips, refuels, DTC scans and records, health snapshots, maintenance items, alert events and per-vehicle custom PID definitions (`custom_pids`). Vehicle-scoped rows carry `vehicleId`; queries and flows are filtered to the active vehicle. A schema v1 database migrates in place through v1→v2→v3→v4 with all existing rows preserved and mapped to the seeded default vehicle.
+- Room database `volt_autoscan.db` (schema v5): vehicles (incl. optional catalogue identity and fuel kind), active vehicle/app state, trips (incl. `tripStatus` for crash-recovered `INTERRUPTED` trips), per-vehicle active trips, refuels, DTC scans and records, health snapshots, maintenance items, alert events, per-vehicle custom PID definitions (`custom_pids`) and local `catalogue_cache` (validated catalogue JSON and recent stable entry IDs). Vehicle-scoped rows carry `vehicleId`; queries and flows are filtered to the active vehicle. A schema v1 database migrates in place through v1→v2→v3→v4→v5 with all existing rows preserved and mapped to the seeded default vehicle. `catalogue_cache` is local cache only and is not required in backups.
 - SharedPreferences: settings, thresholds, theme/rail choice, last adapter address/name and auto-reconnect preference, plus the last selected adapter target (transport kind, BLE profile id, Wi-Fi host/port/timeout, USB device name/VID/PID/chipset/baud). Adapter target fields are **excluded from backup files** so restoring a backup never changes the device's connection target; backup restore preserves the current target.
 - App cache `exports/`: generated CSV/PDF reports awaiting sharing.
 
@@ -20,7 +20,12 @@ The local database and preferences are not separately encrypted at rest; protect
 
 - On-device vehicle communication over Wi-Fi uses a **TCP socket only** to a user-entered local/private adapter endpoint (numeric private/loopback/link-local IPv4/IPv6 literal or `localhost`; port 1–65535; timeout 500–30 000 ms). Public/broadcast/multicast addresses and hostnames are rejected, no subnet/port scanning is performed, and no UDP is implemented. The app sends ELM327 text commands only after the user explicitly connects.
 - On Android, the socket is bound per-socket to an available Wi-Fi network when Wi-Fi is not the active default network, so an adapter network without internet works without changing process-wide routing. This uses `ACCESS_NETWORK_STATE` to read network capabilities and `INTERNET` for the socket; `CHANGE_NETWORK_STATE` is not requested.
-- The only external/internet request is the manual **Check for app updates** action to `https://api.github.com/repos/likith007/volt-autoscan/releases/latest`.
+- The only external/internet requests are the manual **Check for app updates** action to
+  `https://api.github.com/repos/likith007/volt-autoscan/releases/latest` and an explicit,
+  user-triggered **catalogue update** refresh when the user configures an `https://` provider URL.
+  Catalogue refresh requires HTTPS (no local/cleartext endpoints), caps payloads at 2 MB, validates
+  schema/provenance/unique IDs before caching locally in Room, and leaves the bundled offline
+  catalogue untouched on any failure. No background catalogue fetch or account is involved.
 - `android:usesCleartextTraffic="false"` is set; there is no WebView, dynamic code loading or auto-download. Local ELM327 TCP adapter traffic is a plain local socket protocol by nature and is not sent to the internet.
 - Release tags/assets are parsed defensively. Download/action links are only opened in the system browser when they use trusted `https://github.com/likith007/volt-autoscan...` URLs. VOLT AutoScan never downloads or installs an APK itself.
 - Update check failure (offline, rate-limited, 404) is handled with an error message and does not affect diagnostics.

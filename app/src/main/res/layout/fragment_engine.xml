@@ -23,7 +23,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:letterSpacing="0.08"
-            android:text="@string/nav_engine"
+            android:text="@string/health_sensors_title"
             android:textSize="18sp"
             android:textStyle="bold" />
         <TextView
