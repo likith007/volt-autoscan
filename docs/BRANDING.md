@@ -57,7 +57,8 @@ is a design reference only and is never packaged into the app.
 `docs/design/target_dashboard.png` (1024×600 @160 dpi demo preview) and compact portrait check
 could not be captured: the bundled Android SDK `adb` is x86-64 on an aarch64 host (`Exec format
 error`), no device is connected, and no Robolectric/Paparazzi runtime is available offline. No
-screenshots were fabricated, and no `v4.0.0` tag/release was produced. See
+screenshots were fabricated. Tag `v4.0.0` and GitHub Release were published under explicit
+maintainer authorization with the visual gate still not passed. See
 [ARCHITECTURE.md](ARCHITECTURE.md) and [RELEASE.md](RELEASE.md).
 
 ## 3.0.1 “Royal Obsidian” runtime palette (introduced in 3.0.0)

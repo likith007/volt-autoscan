@@ -5,8 +5,10 @@
 Release candidate on `feature/vehicle-catalog-smart-diagnostics`, `versionCode` 6, `versionName`
 4.0.0; `minSdk` 24, `compileSdk`/`targetSdk` 36 (AGP 8.7.3, Gradle 8.9, Kotlin 2.0.21, JVM 17).
 Preserves the proven OBD, fuel, persistence, backup and diagnostics architecture.
-**Visual verification gate is BLOCKED; not tagged or published. All physical adapter/ECU/vehicle
-paths remain NOT VERIFIED.**
+**Published as tag `v4.0.0` / GitHub Release
+`https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0` (2026-12-21, explicit maintainer
+authorization). Visual verification gate remains BLOCKED / NOT PASSED; rendered UI is unverified
+in this environment. All physical adapter/ECU/vehicle paths remain NOT VERIFIED.**
 
 ### Pixel-exact Royal Obsidian UI
 - **Tokens:** background `#02050B → #071124 → #02050B`; glass `#0D192E → #060D1A` border
@@ -85,7 +87,8 @@ paths remain NOT VERIFIED.**
   `8b342d550b00f0cb4a563be4c4ecf6c1b5c24b46a46adbf770795dbaed9bc4a8`, debug cert.
 - **VISUAL_VERIFICATION_BLOCKED:** mandatory real 1024×600 / 160 dpi Demo-preview capture +
   compact portrait comparison could not run (x86-64 `adb` on aarch64 Termux, no device, no
-  offline Robolectric/Paparazzi). No screenshots fabricated; no tag/release.
+  offline Robolectric/Paparazzi). No screenshots fabricated. Tag `v4.0.0` and GitHub Release
+  published under explicit maintainer override; visual gate remains not passed.
 
 ## 3.0.1 — 2026-12-20 (Royal Obsidian — clean follow-up release)
 

@@ -3,11 +3,13 @@
 Updated: 2026-12-21
 
 > **Branch/release state:** 4.0.0 (`versionCode` 6) is built, unit-tested, linted and
-> **release-key signed** on `feature/vehicle-catalog-smart-diagnostics`. It is **NOT tagged or
-> published** because the mandatory rendered visual verification gate is **BLOCKED** in this
-> environment. The backup branch `backup/pre-volt-4-refactor` remains at `10f025b` (`v3.0.1`);
-> published GitHub Releases remain `v3.0.1` (latest), `v3.0.0` (historical) and `v2.0.0`.
-> **Physical adapter/ECU/vehicle validation remains NOT VERIFIED.**
+> **release-key signed** on `feature/vehicle-catalog-smart-diagnostics`, and **published** as tag
+> `v4.0.0` / GitHub Release `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0`
+> (2026-12-21, explicit maintainer authorization). The mandatory rendered visual verification gate
+> remains **BLOCKED / NOT PASSED** in this environment; rendered UI is unverified here. The backup
+> branch `backup/pre-volt-4-refactor` remains at `10f025b` (`v3.0.1`); prior releases remain
+> `v3.0.1`, `v3.0.0` and `v2.0.0`. **Physical adapter/ECU/vehicle validation remains NOT
+> VERIFIED.**
 
 ## Visual verification gate — BLOCKED
 
@@ -23,7 +25,9 @@ Updated: 2026-12-21
   `wm density reset`).
 - **Path A (JVM native renderer):** no Robolectric/Paparazzi artifacts in the offline Gradle
   cache (only `com.android.tools.layoutlib`), host is aarch64.
-- No screenshots were fabricated; no `v4.0.0` tag or GitHub Release was created.
+- No screenshots were fabricated. Tag `v4.0.0` and GitHub Release were published under explicit
+  maintainer authorization; the visual gate remains not passed and should be re-run on a capable
+  host/device.
 
 ## Current version and toolchain
 

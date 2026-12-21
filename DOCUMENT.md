@@ -63,7 +63,8 @@ No accounts, cloud backend, ads, analytics or paid APIs.
 - **Visual verification status:** the mandatory rendered 1024×600 / 160 dpi Demo-preview capture
   and comparison vs `docs/design/target_dashboard.png` (plus compact portrait) is **BLOCKED** in
   this environment (x86-64 `adb` on aarch64 Termux; no device; no offline Robolectric/Paparazzi).
-  No screenshots were fabricated and no `v4.0.0` tag/release was created.
+  No screenshots were fabricated. The release was published as `v4.0.0` under explicit maintainer
+  authorization with the visual gate still marked blocked/not passed.
 
 ### DRIVE
 - Pixel-exact Royal Obsidian layout built programmatically by `DashboardFragment`: `TopStatusBar`
@@ -246,9 +247,11 @@ cd volt-autoscan
 - Debug build: `applicationId com.volt.autoscan.debug`, `versionName 4.0.0-debug`. Release signing
   uses the existing local keystore via the gitignored `keystore.properties` or environment
   variables; keystore and passwords are never committed. The signed 4.0.0 release candidate is
-  local (`app/build/outputs/apk/release/app-release.apk`, `versionCode` 6) and not yet tagged or
-  published. Published release `v3.0.1` remains on GitHub Releases; `v3.0.0` remains a historical
-  release whose tag is missing `BackupBase64.kt`.
+  built locally (`app/build/outputs/apk/release/app-release.apk`, `versionCode` 6) and published
+  as tag `v4.0.0` / GitHub Release `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0`
+  (visual verification gate blocked/not passed; published under explicit maintainer
+  authorization). Previous release `v3.0.1` remains on GitHub Releases; `v3.0.0` remains a
+  historical release whose tag is missing `BackupBase64.kt`.
 - Verification status and known limitations are recorded in `PROJECT_STATUS.md`, `CHANGELOG.md` and
   `docs/TESTING.md`. Hardware adapter/ECU/vehicle validation has not been performed; all real-hardware
   paths are **NOT VERIFIED**.
@@ -262,4 +265,5 @@ cd volt-autoscan
 `docs/design/target_dashboard.png` (1024×600 @160 dpi Demo preview + compact portrait) is
 **VISUAL_VERIFICATION_BLOCKED**: x86-64 `adb` fails with `Exec format error` on aarch64 Termux,
 no device is connected and no Robolectric/Paparazzi runtime is available offline. No screenshots
-were fabricated and no `v4.0.0` tag/release was created. See `docs/RELEASE.md`.
+were fabricated. Tag `v4.0.0` and GitHub Release were published under explicit maintainer
+authorization with the visual gate still not passed. See `docs/RELEASE.md`.

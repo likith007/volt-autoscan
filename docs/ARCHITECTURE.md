@@ -13,8 +13,10 @@ Dependencies point inward: `:app` depends on the three core modules; `:core-data
 `:core-obd` where DTC models are needed; `:core-obd` and `:core-fuel` are pure JVM modules (JUnit
 tests run on host). `:core-data` uses Room/KAPT + `org.json` for JVM tests. Version **4.0.0
 “Royal Obsidian”** (`versionCode` 6, `versionName` 4.0.0) on
-`feature/vehicle-catalog-smart-diagnostics`; **not yet tagged or published** (published latest
-remains `v3.0.1`; `backup/pre-volt-4-refactor` keeps baseline `10f025b`).
+`feature/vehicle-catalog-smart-diagnostics`; **published** as tag `v4.0.0` / GitHub Release
+`https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0` (visual verification gate
+blocked/not passed; published under explicit maintainer authorization;
+`backup/pre-volt-4-refactor` keeps baseline `10f025b`).
 `minSdk` 24, `compileSdk`/`targetSdk` 36, JVM 17, AGP 8.7.3, Gradle 8.9, Kotlin 2.0.21.
 
 ## `:core-obd`
@@ -245,4 +247,5 @@ The mandatory rendered visual gate (real 1024×600 @160 dpi Demo preview vs
 - **Path A (JVM native renderer)**: no Robolectric/Paparazzi artifacts in the offline Gradle
   cache (only `com.android.tools.layoutlib`), host is aarch64.
 
-No screenshots were fabricated; no `v4.0.0` tag/release was produced. See `docs/RELEASE.md`.
+No screenshots were fabricated. Tag `v4.0.0` and GitHub Release were published under explicit
+maintainer authorization with the visual gate still not passed. See `docs/RELEASE.md`.

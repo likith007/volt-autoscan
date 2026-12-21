@@ -1,14 +1,16 @@
-# Release 4.0.0 — VOLT AutoScan “Royal Obsidian” (release candidate, rebuild)
+# Release 4.0.0 — VOLT AutoScan “Royal Obsidian” (rebuild)
 
 Prepared: 2026-12-21
 `versionCode`: **6** · `versionName`: **4.0.0** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17
-Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **none (not tagged, not published)**
+Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **`v4.0.0` (published 2026-12-21)**
+GitHub Release: `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0`
 
-**Status: VISUAL_VERIFICATION_BLOCKED — release gate not passed.** The pixel-exact Royal Obsidian
-rebuild is implemented, built, unit-tested, linted and **release-key signed** with the existing
-keystore, but the mandatory rendered visual verification could not run in this environment, so
-`v4.0.0` was **not** tagged or published. No GitHub Release was created.
-**Physical adapter/ECU/vehicle validation remains NOT VERIFIED.**
+**Status: PUBLISHED — VISUAL_VERIFICATION_BLOCKED / NOT PASSED.** The Royal Obsidian rebuild is
+implemented, built, unit-tested, linted and **release-key signed** with the existing keystore. The
+mandatory rendered visual verification could not run in this environment; tag `v4.0.0` and the
+GitHub Release (release + debug APK assets) were nevertheless published under explicit maintainer
+authorization. Rendered UI remains unverified until the visual gate is completed on a capable
+host/device. **Physical adapter/ECU/vehicle validation remains NOT VERIFIED.**
 
 ## Visual verification gate (mandatory, blocked)
 
@@ -113,16 +115,24 @@ keystore, but the mandatory rendered visual verification could not run in this e
   `.so` entries, no `ACCESS_LOCAL_NETWORK` permission. Keystore and `keystore.properties` remain
   gitignored and unchanged; no new keystore was generated.
 
-## What remains before tagging/releasing
+## Publication
+
+- Tag `v4.0.0` points to the release commit on `feature/vehicle-catalog-smart-diagnostics`.
+- GitHub Release: `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0` with assets
+  `volt-autoscan-4.0.0-release.apk` (release-key signed, SHA-256
+  `9bd5948de435dc1a2739bcca75caae3e38384d2ced8867ef13872a1c16302c1f`) and
+  `volt-autoscan-4.0.0-debug.apk` (debug-signed, SHA-256
+  `8b342d550b00f0cb4a563be4c4ecf6c1b5c24b46a46adbf770795dbaed9bc4a8`).
+- Published under explicit maintainer authorization **despite** the blocked visual gate; release
+  notes state this limitation.
+
+## What remains pending
 
 1. Run the mandatory visual gate on a host/device with working `adb` (or add Robolectric/
    Paparazzi in a networked environment), capture real 1024×600 @160 dpi Demo preview and compact
    portrait renders, inspect differences vs `docs/design/target_dashboard.png`, and iterate if
    needed.
 2. Physical adapter/ECU/vehicle validation (all four transports remain unverified).
-
-Until then, local built artifacts are under `app/build/outputs/apk/` and no `v4.0.0` tag or
-GitHub Release exists.
 
 ---
 

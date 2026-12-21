@@ -24,17 +24,20 @@ GitHub Releases (opens the browser; never downloads or installs an APK).
 > resources, inlined API 29 FGS constant, ChromeOS x86_64 ABI note; `:core-obd` 3 and `:core-data`
 > 3 dependency/KAPT upgrade suggestions intentionally not applied).
 >
-> **Visual verification is BLOCKED** and no `v4.0.0` tag or GitHub Release was created. The
-> mandatory rendered comparison against `docs/design/target_dashboard.png` (exactly 1024×600 /
-> 160 dpi Demo preview) and compact-portrait render could not be captured: the bundled
-> `android-sdk/platform-tools/adb` is an x86-64 binary on an aarch64 Termux host (`Exec format
-> error`), no host `adb` or device is available, and no Robolectric/Paparazzi runtime exists in
-> the offline Gradle cache. No screenshots were fabricated.
+> **Visual verification remains BLOCKED / NOT PASSED.** The mandatory rendered comparison
+> against `docs/design/target_dashboard.png` (exactly 1024×600 / 160 dpi Demo preview) and
+> compact-portrait render could not be captured: the bundled `android-sdk/platform-tools/adb` is
+> an x86-64 binary on an aarch64 Termux host (`Exec format error`), no host `adb` or device is
+> available, and no Robolectric/Paparazzi runtime exists in the offline Gradle cache. No
+> screenshots were fabricated.
 >
-> **4.0.0 release candidate** (`versionCode` 6) is built and signed with the same existing
-> release key as 2.0.0/3.0.0/3.0.1 (`CN=VOLT Launcher`, cert SHA-256
-> `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`). It is **not yet tagged or
-> published**; `v3.0.1` remains the latest published GitHub release.
+> **4.0.0** (`versionCode` 6) is built and signed with the same existing release key as
+> 2.0.0/3.0.0/3.0.1 (`CN=VOLT Launcher`, cert SHA-256
+> `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) and **published** as tag
+> `v4.0.0` / GitHub Release
+> `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0` with explicit maintainer
+> authorization despite the blocked visual gate. Treat the rendered UI as unverified until the
+> visual gate and physical-device checks are completed.
 >
 > **Physical adapter/ECU/vehicle validation remains NOT VERIFIED** — all transports are tested
 > with fakes/fixtures or loopback sockets only. See [docs/DEVICE_VALIDATION.md](
@@ -175,12 +178,14 @@ explanation and app-settings shortcut; nothing is read or connected without the 
 
 ## Release and signing state
 
-- **4.0.0 release candidate** is built from `feature/vehicle-catalog-smart-diagnostics`
-  (`versionCode` 6), signed with the existing external release keystore
-  (`POCO-DEV/VOLT/keys/volt-release.jks`, alias `volt`, `CN=VOLT Launcher`, cert SHA-256
+- **4.0.0** is built from `feature/vehicle-catalog-smart-diagnostics` (`versionCode` 6), signed
+  with the existing external release keystore (`POCO-DEV/VOLT/keys/volt-release.jks`, alias
+  `volt`, `CN=VOLT Launcher`, cert SHA-256
   `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) through gitignored local
-  configuration; secrets are not committed. **Not tagged or published** — visual gate blocked.
-- **3.0.1** remains the latest published release: tag `v3.0.1`, GitHub Release
+  configuration; secrets are not committed. **Published:** tag `v4.0.0`, GitHub Release
+  `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0` (visual verification gate
+  blocked/not passed; published under explicit maintainer authorization).
+- **3.0.1** previous release: tag `v3.0.1`, GitHub Release
   `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.1`.
 - **3.0.0** historical release: `https://github.com/likith007/volt-autoscan/releases/tag/v3.0.0`
   (tag source missing `BackupBase64.kt`; use `v3.0.1` for clean builds).

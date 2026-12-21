@@ -7,7 +7,8 @@ secondary screens/dialogs, Canvas artwork, catalogue picker, insights and verifi
 are not yet validated on a device**. The mandatory 4.0.0 visual gate is blocked in this
 environment: bundled SDK `adb` is an x86-64 binary failing with `Exec format error` on aarch64
 Termux, no host `adb`/device is attached, and Robolectric/Paparazzi is unavailable offline. No
-screenshots were fabricated and no `v4.0.0` tag/release was created. To unblock, connect a device
+screenshots were fabricated. Tag `v4.0.0` and GitHub Release were published under explicit
+maintainer authorization with the visual gate still not passed. To unblock, connect a device
 with `adb connect <device-ip>:<port>` on a working host and capture the real Demo preview at
 1024×600 @160 dpi plus compact portrait.
 
@@ -162,4 +163,4 @@ The user reported that a Bluetooth 2.1 ELM327 scanner does not appear in Android
 - [ ] GARAGE cards show clean Brand/Model/Year/Fuel/Displacement facts, gold active border, calibration slider, tank capacity, optional verified limits and local photo, with no raw `USER_ENTERED` debug strings; catalogue picker still works.
 - [ ] INSIGHTS uses 3 columns wide / 2 columns portrait, badges `OPTIMAL`/`WARM`/`HIGH`/`IDLE`/`N/A`, centre-zero STFT/LTFT gauge; HISTORY tabs/PDF/CSV/`.volt` backup-restore; SETTINGS/dialogs header → scroll → pinned Cancel + gold Save within ~85% height.
 - [ ] Demo Mode OFF by default, visibly `DEMO · SIMULATED`, exact reference values, zero Room/history/health/alert writes, DTC scans blocked, disabling restores real state.
-- **Current status: BLOCKED in this environment** — bundled `adb` is x86-64 (`Exec format error` on aarch64 Termux), no host `adb`/device, and no offline Robolectric/Paparazzi runtime. No screenshots were fabricated and no `v4.0.0` tag/release was created. Unblock using a working host with `adb connect <device-ip>:<port>`.
+- **Current status: BLOCKED in this environment** — bundled `adb` is x86-64 (`Exec format error` on aarch64 Termux), no host `adb`/device, and no offline Robolectric/Paparazzi runtime. No screenshots were fabricated. Tag `v4.0.0` and GitHub Release were published under explicit maintainer authorization with the visual gate still not passed. Unblock using a working host with `adb connect <device-ip>:<port>`.
