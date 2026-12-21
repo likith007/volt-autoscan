@@ -90,6 +90,14 @@ internal object VoltMigrations {
         "ALTER TABLE `trips` ADD COLUMN `tripStatus` TEXT NOT NULL DEFAULT 'COMPLETED'",
     )
 
+    /** Schema v5 -> v6: optional verified safety limits and a local garage photo URI. */
+    val V5_TO_V6: List<String> = listOf(
+        "ALTER TABLE `vehicles` ADD COLUMN `verifiedRedlineRpm` INTEGER",
+        "ALTER TABLE `vehicles` ADD COLUMN `verifiedCoolantWarnC` INTEGER",
+        "ALTER TABLE `vehicles` ADD COLUMN `verifiedCoolantCriticalC` INTEGER",
+        "ALTER TABLE `vehicles` ADD COLUMN `localPhotoUri` TEXT",
+    )
+
     /** Schema v4 -> v5: additive Room-backed hybrid catalogue cache (updates + recent entries). */
     val V4_TO_V5: List<String> = listOf(
         "CREATE TABLE IF NOT EXISTS `catalogue_cache` (" +

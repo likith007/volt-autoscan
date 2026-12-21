@@ -62,9 +62,9 @@ import com.volt.autoscan.ui.DialogAction
 import com.volt.autoscan.ui.DialogHost
 import com.volt.autoscan.ui.Dialogs
 import com.volt.autoscan.ui.NavIcon
-import com.volt.autoscan.ui.RailSlotView
+import com.volt.autoscan.ui.DockDestination
+import com.volt.autoscan.ui.LuxuryGoldBottomDock
 import com.volt.autoscan.ui.Ui
-import com.volt.autoscan.ui.AdvancedFragment
 import com.volt.autoscan.ui.DashboardFragment
 import com.volt.autoscan.ui.GarageFragment
 import com.volt.autoscan.ui.HealthFragment
@@ -106,7 +106,6 @@ class MainActivity : AppCompatActivity() {
 
     private var palette: VoltPalette = VoltPalette.Night
     private var selectedTab: Tab = Tab.DRIVE
-    private var railLayoutKey: String? = null
     private var sessionState: SessionState = SessionState.Disconnected
     private var fuelUi: FuelUiState = FuelUiState()
     private var scanState: ScanUiState = ScanUiState()
@@ -117,8 +116,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingBackupPassword: String? = null
     private var backupPickerPending: Boolean = false
     private var encryptedBackupRequested: Boolean = false
+    private var lastDockCompact: Boolean? = null
 
-    private val slots = LinkedHashMap<String, RailSlotView>()
     private var pendingPermissionAction: ((Boolean) -> Unit)? = null
     private var pendingPermissionPurpose: String? = null
     private var connectionTab: TransportKind = TransportKind.BLUETOOTH_CLASSIC
@@ -183,13 +182,19 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        setupRails()
-        // Insets are applied to the whole destination column (rail row + bottom navigation).
+        binding.bottomDock.apply {
+            onDestinationSelected = { dest ->
+                val tab = Tab.entries.firstOrNull { it.name == dest.name }
+                if (tab != null) selectTab(tab)
+            }
+            onCenterClick = { showCommandHub() }
+        }
+        // Insets are applied to the whole shell (content + pinned dock).
         val mainBase = intArrayOf(
-            binding.mainColumn.paddingLeft, binding.mainColumn.paddingTop,
-            binding.mainColumn.paddingRight, binding.mainColumn.paddingBottom,
+            binding.shellRoot.paddingLeft, binding.shellRoot.paddingTop,
+            binding.shellRoot.paddingRight, binding.shellRoot.paddingBottom,
         )
-        ViewCompat.setOnApplyWindowInsetsListener(binding.mainColumn) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.shellRoot) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
@@ -201,12 +206,11 @@ class MainActivity : AppCompatActivity() {
             )
             insets
         }
-        ViewCompat.requestApplyInsets(binding.mainColumn)
+        ViewCompat.requestApplyInsets(binding.shellRoot)
         showFragment(selectedTab)
 
         applyPalette(palette)
-        attachRailIfNeeded()
-        renderRail()
+        renderDock()
         Ui.applyWindow(window, palette)
 
         if (savedInstanceState == null) {
@@ -219,15 +223,14 @@ class MainActivity : AppCompatActivity() {
                 launch { graph.themeController.palette.collect { p -> applyPalette(p) } }
                 launch {
                     graph.settingsStore.settings.collect {
-                        attachRailIfNeeded()
-                        renderRail()
+                        renderDock()
                     }
                 }
-                launch { graph.sessionManager.state.collect { s -> sessionState = s; renderRail() } }
-                launch { graph.coordinator.fuelUi.collect { f -> fuelUi = f; renderRail() } }
-                launch { graph.coordinator.scan.collect { s -> scanState = s; renderRail() } }
-                launch { graph.coordinator.alerts.collect { a: List<ActiveAlert> -> alertCount = a.size; renderRail() } }
-                launch { graph.repository.vehicles.collect { list -> vehicleCount = list.size; renderRail() } }
+                launch { graph.sessionManager.state.collect { s -> sessionState = s; renderDock() } }
+                launch { graph.coordinator.fuelUi.collect { f -> fuelUi = f; renderDock() } }
+                launch { graph.coordinator.scan.collect { s -> scanState = s; renderDock() } }
+                launch { graph.coordinator.alerts.collect { a: List<ActiveAlert> -> alertCount = a.size; renderDock() } }
+                launch { graph.repository.vehicles.collect { list -> vehicleCount = list.size; renderDock() } }
             }
         }
     }
@@ -289,15 +292,13 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         if (!::binding.isInitialized) return
         // Handle rotation / window resize / head-unit density changes in place: keep the active
-        // tab and live session, re-measure insets, re-anchor the rail and rebuild responsive grids.
-        ViewCompat.requestApplyInsets(binding.mainColumn)
+        // tab and live session, re-measure insets, rebuild the dock and responsive grids.
+        ViewCompat.requestApplyInsets(binding.shellRoot)
         applyPalette(palette)
-        attachRailIfNeeded()
-        renderRail()
+        renderDock()
         for (f in supportFragmentManager.fragments) {
             when (f) {
                 is DashboardFragment -> f.onHostConfigurationChanged()
-                is AdvancedFragment -> f.onHostConfigurationChanged()
             }
         }
     }
@@ -317,96 +318,83 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Navigation rail
+    // Royal Obsidian dock + Command & Navigation Hub
     // ---------------------------------------------------------------------------------------
-    private fun setupRails() {
-        fun makeSlot(id: String, label: String, icon: NavIcon, onClick: () -> Unit): RailSlotView {
-            val view = RailSlotView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-                setOnClickListener { onClick() }
-                contentDescription = label
-            }
-            slots[id] = view
-            return view
+    /** Wide (>=720dp) shows all six destinations around the V medallion; compact shows four + V. */
+    private fun compactDock(): Boolean = resources.configuration.screenWidthDp < 720
+
+    private fun renderDock() {
+        if (!::binding.isInitialized) return
+        val compact = compactDock()
+        if (compact != lastDockCompact) {
+            lastDockCompact = compact
+            // Let the dashboard rebuild its responsive composition after a dock-mode change.
         }
-        for (tab in Tab.entries) {
-            makeSlot(tab.name, tab.label, tab.icon) { selectTab(tab) }
+        binding.bottomDock.render(
+            palette = palette,
+            selected = DockDestination.entries.firstOrNull { it.name == selectedTab.name },
+            compact = compact,
+        )
+    }
+
+    /** V medallion menu: premium Command & Navigation Hub without duplicating dock slots. */
+    fun showCommandHub() {
+        val p = palette
+        val activity = this
+        val demo = graph.settingsStore.settings.value.demoMode
+        host.show(p, "Command & Navigation Hub", wide = true, actions = listOf(DialogAction("Close", true))) { c ->
+            c.addView(Ui.body(activity, p, "Premium shortcuts for secondary destinations and session actions.", 12f, p.textSecondary))
+            c.addView(Ui.wideButton(activity, p, "Insights", primary = false) {
+                selectTab(Tab.INSIGHTS)
+            })
+            c.addView(Ui.wideButton(activity, p, "History", primary = false) {
+                selectTab(Tab.HISTORY)
+            })
+            c.addView(Ui.wideButton(activity, p, "Connect / Reconnect", primary = true) {
+                showConnectionDialog()
+            })
+            c.addView(Ui.wideButton(activity, p, "Log Refuel", primary = false) {
+                openRefuel()
+            })
+            c.addView(Ui.wideButton(activity, p, "Reset Session", primary = false) {
+                openResetCurrentSession()
+            })
+            c.addView(Ui.wideButton(activity, p, if (demo) "Disable Demo Mode" else "Enable Demo Mode (simulated)", primary = false) {
+                val next = !graph.settingsStore.settings.value.demoMode
+                graph.settingsStore.setDemoMode(next)
+                Toast.makeText(applicationContext, if (next) "Demo Mode ON — clearly simulated, nothing saved" else "Demo Mode OFF — live vehicle data restored", Toast.LENGTH_SHORT).show()
+            })
+            c.addView(Ui.wideButton(activity, p, "Quick DTC Scan", primary = false) {
+                quickDtcScan()
+            })
         }
     }
 
-    /** Phone portrait uses bottom navigation; landscape, tablets and K2501 use the side rail. */
-    private fun useBottomNav(): Boolean {
-        val config = resources.configuration
-        return config.orientation == Configuration.ORIENTATION_PORTRAIT && config.smallestScreenWidthDp < 600
-    }
-
-    private fun attachRailIfNeeded() {
-        val side = graph.settingsStore.settings.value.railSide
-        val bottom = useBottomNav()
-        val key = if (bottom) "BOTTOM" else side.name
-        if (railLayoutKey == key) return
-        railLayoutKey = key
-        binding.railLeft.removeAllViews()
-        binding.railRight.removeAllViews()
-        binding.bottomNav.removeAllViews()
-        if (bottom) {
-            binding.railLeft.visibility = ViewGroup.GONE
-            binding.railRight.visibility = ViewGroup.GONE
-            binding.bottomNav.visibility = ViewGroup.VISIBLE
-            for (slot in slots.values) {
-                (slot.parent as? ViewGroup)?.removeView(slot)
-                slot.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-                binding.bottomNav.addView(slot)
-            }
+    private fun quickDtcScan() {
+        val p = palette
+        if (graph.settingsStore.settings.value.demoMode) {
+            showMessage("Demo Mode active", "DTC scans are disabled while Demo Mode is on. Simulated telemetry is never written to Room or treated as a real diagnostic result. Disable Demo Mode to scan a connected vehicle.")
             return
         }
-        binding.bottomNav.visibility = ViewGroup.GONE
-        val target = if (side == RailSide.RIGHT) binding.railRight else binding.railLeft
-        binding.railLeft.visibility = if (side == RailSide.LEFT) ViewGroup.VISIBLE else ViewGroup.GONE
-        binding.railRight.visibility = if (side == RailSide.RIGHT) ViewGroup.VISIBLE else ViewGroup.GONE
-        for (slot in slots.values) {
-            (slot.parent as? ViewGroup)?.removeView(slot)
-            slot.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            target.addView(slot)
-        }
-    }
-
-    private fun renderRail() {
-        if (!::binding.isInitialized) return
-        val p = palette
-        binding.railLeft.background = ColorDrawable(p.surface)
-        binding.railRight.background = ColorDrawable(p.surface)
-        binding.bottomNav.background = ColorDrawable(p.surface)
-        val working = if (sessionState is SessionState.Monitoring) "LIVE" else "OFF"
-        val demo = graph.settingsStore.settings.value.demoMode
-        val fuelBadge = if (demo) "DEMO"
-            else if (sessionState is SessionState.Monitoring) DisplayFormat.fuelValue(fuelUi.fuel, fuelUi.smoothedLph) + " L/h"
-            else "OFFLINE"
-        val dtcCount = scanState.records.size
-        val activeCount = vehicleCount
-        val badges = mapOf(
-            "DRIVE" to fuelBadge,
-            "HEALTH" to if (alertCount > 0) "$alertCount alerts" else if (dtcCount > 0) "$dtcCount codes" else working,
-            "GARAGE" to if (activeCount > 0) "$activeCount vehicles" else "",
-            "INSIGHTS" to "",
-            "HISTORY" to "",
-            "SETTINGS" to p.name + if (demo) " · DEMO" else if (graph.themeController.stealthAwake.value) " · AWAKE" else "",
-        )
-        for ((id, slot) in slots) {
-            val tab = Tab.entries.firstOrNull { it.name == id } ?: continue
-            val badge = badges[id]?.ifBlank { null }
-            slot.bind(tab.label, tab.icon, tab == selectedTab, p, badge)
+        lifecycleScope.launch {
+            val outcome = graph.coordinator.scanDtc()
+            when (outcome) {
+                is com.volt.autoscan.telemetry.DiagnosticOutcome.Success ->
+                    showMessage("Quick DTC Scan", outcome.message)
+                is com.volt.autoscan.telemetry.DiagnosticOutcome.Failure ->
+                    showMessage("Quick DTC Scan", outcome.message)
+            }
         }
     }
 
     fun selectTab(tab: Tab) {
         if (selectedTab == tab && supportFragmentManager.findFragmentByTag(tab.name) != null) {
-            renderRail()
+            renderDock()
             return
         }
         selectedTab = tab
         showFragment(tab)
-        renderRail()
+        renderDock()
     }
 
     private fun showFragment(tab: Tab) {
@@ -446,10 +434,6 @@ class MainActivity : AppCompatActivity() {
         selectTab(Tab.GARAGE)
     }
 
-    fun openVehicleHealth() {
-        Dialogs.showVehicleHealth(this, graph, palette, host)
-    }
-
     fun openSettings() {
         selectTab(Tab.SETTINGS)
     }
@@ -477,10 +461,9 @@ class MainActivity : AppCompatActivity() {
         palette = p
         Ui.applyWindow(window, p)
         hideSystemBars()
-        binding.root.setBackgroundColor(p.background)
-        binding.mainRow.setBackgroundColor(p.background)
-        binding.mainColumn.setBackgroundColor(p.background)
-        renderRail()
+        binding.shellRoot.setBackgroundColor(p.background)
+        binding.fragmentContainer.setBackgroundColor(p.background)
+        renderDock()
     }
 
     // ---------------------------------------------------------------------------------------
@@ -620,7 +603,8 @@ class MainActivity : AppCompatActivity() {
     private fun connectTargetWithPermissions(target: AdapterTarget) {
         val needed = when (target) {
             is AdapterTarget.BluetoothClassic, is AdapterTarget.Ble -> BluetoothPermissions.connectPermissions()
-            is AdapterTarget.WifiTcp -> BluetoothPermissions.localNetworkPermissions()
+            // No speculative API 37 permission: Wi-Fi TCP uses the normal INTERNET/network permissions.
+            is AdapterTarget.WifiTcp -> emptyArray()
             is AdapterTarget.UsbSerial -> emptyArray()
         }
         requestPermissions(needed, "connect:" + encodeTarget(target)) { granted ->
@@ -1339,7 +1323,7 @@ class MainActivity : AppCompatActivity() {
             append("  • Duplicates skipped: ${pv.duplicatesSkipped}\n\n")
             append("Existing local rows and vehicle profiles are preserved. ")
             append(if (plan.legacyBackup) "Listed settings keys (including active-vehicle assumptions) are applied. "
-            else "Only global display settings (theme, rail side) are applied; vehicle profiles from the backup are added as new vehicles, never overwriting existing ones. ")
+            else "Only global display settings (theme and accent) are applied; vehicle profiles from the backup are added as new vehicles, never overwriting existing ones. ")
             append("The merge and settings update commit or roll back together as one database transaction.")
         }
         host.show(p, "Restore backup", wide = true, actions = listOf(

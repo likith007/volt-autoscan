@@ -120,7 +120,7 @@ class PersistenceAndThemeTest {
         assertEquals("STEALTH", stealth.name)
         assertEquals(0xFF030508.toInt(), stealth.background)
         assertEquals(0xFF1E3A8A.toInt(), stealth.accent)
-        assertEquals(VoltPalette.Night.background, 0xFF070B14.toInt())
+        assertEquals(VoltPalette.Night.background, 0xFF02050B.toInt())
         assertEquals(VoltPalette.Night.accent, 0xFFD4AF37.toInt())
         assertEquals(VoltPalette.Day.background, 0xFFF1F5F9.toInt())
         assertEquals(VoltPalette.StealthDimmed, VoltPalette.baseFor(ThemeMode.STEALTH))

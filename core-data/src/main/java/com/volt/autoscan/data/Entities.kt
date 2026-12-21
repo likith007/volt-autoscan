@@ -45,6 +45,12 @@ data class VehicleEntity(
     @ColumnInfo(defaultValue = "0") val isCustom: Boolean = false,
     @ColumnInfo(defaultValue = "CATALOGUE") val displacementSource: String = "CATALOGUE",
     @ColumnInfo(defaultValue = "0.0") val catalogueDisplacementCc: Double = 0.0,
+    // v6: optional user-verified safety limits and local garage photo. Null means unverified,
+    // so no redline/critical warning is invented from a generic default.
+    val verifiedRedlineRpm: Int? = null,
+    val verifiedCoolantWarnC: Int? = null,
+    val verifiedCoolantCriticalC: Int? = null,
+    val localPhotoUri: String? = null,
 )
 
 /** Single-row table storing the selected vehicle so selection survives process death. */

@@ -1,7 +1,9 @@
 package com.volt.autoscan.ui
 
 import android.app.Activity
+import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Quick-action dialogs. Vehicle management, refuelling, history edits and settings are never
@@ -234,7 +237,7 @@ object Dialogs {
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(activity.dpInt(10), activity.dpInt(8), activity.dpInt(10), activity.dpInt(8))
-                    background = Ui.rounded(p.surfaceAlt, activity.dp(12f), color, activity.dpInt(1))
+                    background = Ui.glass(activity, p, 12f).apply { setStroke(activity.dpInt(1), color) }
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         topMargin = activity.dpInt(6)
                     }
@@ -300,82 +303,6 @@ object Dialogs {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Vehicle Health
-    // ---------------------------------------------------------------------------------------
-    fun showVehicleHealth(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
-        val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        var job: Job? = null
-
-        fun rebuild(h: HealthAssessment?) {
-            container.removeAllViews()
-            val p = palette
-            if (h == null) {
-                container.addView(Ui.body(activity, p, "No health assessment is available yet. Connect an adapter with the ignition on, and optionally run a DTC scan. The score uses only validated live data and stored trouble codes; categories without information are marked as missing instead of being guessed.", 13f, p.textSecondary))
-                return
-            }
-            val verified = h.verified
-            container.addView(Ui.text(activity, p, if (verified) "${h.overall} / 100" else "-- / 100", 40f, when {
-                !verified -> p.textSecondary
-                h.criticalFaults.isNotEmpty() || h.overall < 50 -> p.critical
-                h.overall < 75 -> p.warning
-                else -> p.ok
-            }, bold = true))
-            container.addView(Ui.body(activity, p, "${h.evidenceLabel} · ${h.confidence.label} confidence (${h.confidencePercent}%) · informational only, not a certified mechanical inspection", 12f, p.textSecondary))
-            if (h.criticalFaults.isNotEmpty()) {
-                val crit = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(activity.dpInt(10), activity.dpInt(8), activity.dpInt(10), activity.dpInt(8))
-                    background = Ui.rounded(p.surfaceAlt, activity.dp(12f), p.critical, activity.dpInt(1))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(8) }
-                }
-                crit.addView(Ui.text(activity, p, "CRITICAL FAULTS — never hidden", 11f, p.critical, bold = true))
-                for (f in h.criticalFaults) crit.addView(Ui.body(activity, p, "! $f", 12f, p.textPrimary))
-                container.addView(crit)
-            }
-            container.addView(Ui.sectionTitle(activity, p, "Categories"))
-            for (c in h.categories) {
-                val scoreColor = when {
-                    c.score < 50 -> p.critical
-                    c.score < 75 -> p.warning
-                    else -> p.ok
-                }
-                val card = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(activity.dpInt(10), activity.dpInt(8), activity.dpInt(10), activity.dpInt(8))
-                    background = Ui.rounded(p.surfaceAlt, activity.dp(12f), p.outline, activity.dpInt(1))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(6) }
-                }
-                card.addView(Ui.text(activity, p, "${c.area.label} · ${if (h.verified) "${c.score}/100" else "not verified"}", 14f, scoreColor, bold = true))
-                card.addView(Ui.body(activity, p, "Weight ${c.weight}% of overall score", 11f, p.textSecondary))
-                for (f in c.factors) card.addView(Ui.body(activity, p, "• $f", 12f, p.textPrimary))
-                for (m in c.missing) card.addView(Ui.body(activity, p, "? Missing: $m", 11f, p.warning))
-                container.addView(card)
-            }
-            if (h.missingInformation.isNotEmpty()) {
-                container.addView(Ui.sectionTitle(activity, p, "Missing information"))
-                for (m in h.missingInformation) container.addView(Ui.body(activity, p, "? $m", 12f, p.warning))
-            }
-            if (h.notes.isNotEmpty()) {
-                container.addView(Ui.sectionTitle(activity, p, "Notes"))
-                for (n in h.notes) container.addView(Ui.body(activity, p, "• $n", 12f, p.textSecondary))
-            }
-            container.addView(Ui.body(activity, p, h.disclaimer, 11f, p.textSecondary).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(10) }
-            })
-        }
-
-        rebuild(graph.coordinator.health.value)
-        host.show(
-            palette, "Vehicle health", wide = true,
-            actions = listOf(DialogAction("Close", primary = true)),
-            onDismiss = { job?.cancel() },
-        ) { c -> c.addView(container) }
-        job = activity.lifecycleScope.launch {
-            graph.coordinator.health.collect { h -> rebuild(h) }
-        }
-    }
-
-    // ---------------------------------------------------------------------------------------
     // Garage / vehicles
     // ---------------------------------------------------------------------------------------
     private data class GarageState(val vehicles: List<VehicleEntity>, val activeId: Long)
@@ -387,10 +314,18 @@ object Dialogs {
         append("$identity\n")
         val kind = VehicleFuelKind.from(v.fuelKind)
         val fuelLabel = if (kind == VehicleFuelKind.PETROL) "${kind.label} ${v.fuelBlend}" else kind.label
-        append("${trimNum(v.displacementCc)} cc · ${v.cylinders} cyl · $fuelLabel · VE ${fmt(v.volumetricEfficiency * 100.0, 0)}% · cal ${fmt(v.calibrationFactor, 2)}\n")
-        append("Provenance ${v.catalogueProvenance.ifBlank { "USER_ENTERED" }} · ${v.displacementSource}\n")
-        append("Fuel price ${v.currencySymbol}${if (v.fuelPricePerLitre > 0.0) fmt(v.fuelPricePerLitre, 2) else "not set"} · Gauge max ${fmt(v.gaugeMaxLph, 0)} L/h\n")
-        append("Coolant ${fmt(v.coolantWarnC, 0)}/${fmt(v.coolantCriticalC, 0)} °C · Voltage ${fmt(v.voltageLowV, 1)}/${fmt(v.voltageHighV, 1)} V · RPM ${fmt(v.rpmHigh, 0)}")
+        val disp = if (v.displacementCc > 0.0) "${trimNum(v.displacementCc)} cc" else "Displacement not set"
+        append("$disp · ${v.cylinders} cyl · $fuelLabel · VE ${fmt(v.volumetricEfficiency * 100.0, 0)}%\n")
+        val calPct = Math.round((v.calibrationFactor - 1.0) * 100.0)
+        append("Calibration ${if (calPct > 0) "+" else ""}$calPct% · " +
+            "fuel price ${v.currencySymbol}${if (v.fuelPricePerLitre > 0.0) fmt(v.fuelPricePerLitre, 2) else "not set"}\n")
+        val limits = buildList {
+            v.verifiedRedlineRpm?.let { add("verified redline $it rpm") }
+            v.verifiedCoolantWarnC?.let { add("coolant warn $it °C") }
+            v.verifiedCoolantCriticalC?.let { add("coolant critical $it °C") }
+        }
+        append(if (limits.isEmpty()) "Verified safety limits: not set" else "Verified limits: " + limits.joinToString(" · "))
+        if (!v.localPhotoUri.isNullOrBlank()) append(" · local garage photo attached")
     }
 
     fun showGarage(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
@@ -457,14 +392,21 @@ object Dialogs {
                 val active = v.id == state.activeId
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(activity.dpInt(12), activity.dpInt(10), activity.dpInt(12), activity.dpInt(10))
-                    background = Ui.rounded(p.surfaceAlt, activity.dp(14f), if (active) p.accent else p.outline, activity.dpInt(1))
+                    setPadding(activity.dpInt(14), activity.dpInt(12), activity.dpInt(14), activity.dpInt(12))
+                    background = Ui.glass(activity, p, 14f).apply {
+                        if (active) setStroke(activity.dpInt(2f).coerceAtLeast(1), p.accent)
+                    }
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = activity.dpInt(8)
+                        topMargin = activity.dpInt(10)
                     }
                 }
-                card.addView(Ui.text(activity, p, (if (active) "✓ " else "") + v.name, 14f, if (active) p.accent else p.textPrimary, bold = true))
-                if (active) card.addView(Ui.text(activity, p, "ACTIVE VEHICLE", 11f, p.ok, bold = true))
+                card.addView(Ui.text(activity, p, v.name, 15f, if (active) p.accent else p.textPrimary, bold = true))
+                if (active) card.addView(Ui.text(activity, p, "ACTIVE", 9f, p.onAccent, bold = true).apply {
+                    letterSpacing = 0.08f
+                    setPadding(activity.dpInt(8), activity.dpInt(2), activity.dpInt(8), activity.dpInt(2))
+                    background = Ui.rounded(p.accent, activity.dp(999f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(4) }
+                })
                 card.addView(Ui.body(activity, p, vehicleSummary(v), 12f, p.textSecondary))
                 val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
                 if (!active) row.addView(Ui.button(activity, p, "Use", primary = true, enabled = true) { useVehicle(v) })
@@ -591,8 +533,11 @@ object Dialogs {
                 val origin = entry.brand.country.ifBlank { "origin not stated" }
                 val aliases = if (entry.model.aliases.isNotEmpty()) " · aliases: ${entry.model.aliases.joinToString(", ")}" else ""
                 c.addView(Ui.body(activity, p,
-                    "Brand: ${entry.brand.name} ($origin)\nModel: ${entry.model.name}$aliases\nYear: ${entry.year} · Fuel: ${entry.variant.fuel} · Displacement: ${entry.variant.cc} cc\nProvenance: ${entry.variant.provenance}${if (entry.variant.source.isNotBlank()) " · source: ${entry.variant.source}" else ""}\nStable ID: ${entry.id}",
+                    "Brand: ${entry.brand.name} ($origin)\nModel: ${entry.model.name}$aliases\nYear: ${entry.year} · Fuel: ${entry.variant.fuel} · Displacement: ${entry.variant.cc} cc",
                     12f, p.textSecondary))
+                c.addView(Ui.body(activity, p,
+                    "Catalogue provenance: ${entry.variant.provenance}${if (entry.variant.source.isNotBlank()) " · ${entry.variant.source}" else ""}",
+                    11f, p.textMuted))
                 c.addView(Ui.body(activity, p, "Catalogue specifications are labelled third-party/compiled unless marked VERIFIED. Confirm against the vehicle's actual engine and fuel; the displacement can be overridden or entered manually.", 11f, p.textSecondary))
                 c.addView(Ui.wideButton(activity, p, "Confirm and fill ${entry.year} ${entry.brand.name} ${entry.model.name}", primary = true) {
                     recordAndPick(entry, CataloguePick(entry))
@@ -825,12 +770,39 @@ object Dialogs {
         val calField = Ui.editText(activity, p, trimNum(initial.calibrationFactor), "Consumption calibration (0.80–1.20, 1.00 = none)", decimal = true)
         val priceField = Ui.editText(activity, p, if (initial.fuelPricePerLitre > 0) trimNum(initial.fuelPricePerLitre) else "", "Fuel price per litre (0 = not estimated)", decimal = true)
         val currencyField = Ui.editText(activity, p, initial.currencySymbol, "Currency symbol (up to 4 chars)")
+        val initialTank = graph.settingsStore.settings.value.tankCapacityL
+        val tankField = Ui.editText(activity, p, trimNum(initialTank), "Tank capacity in litres (20–150)", decimal = true)
         val gaugeField = Ui.editText(activity, p, trimNum(initial.gaugeMaxLph), "Gauge maximum L/h (5–100)", decimal = true)
-        val coolantWarnField = Ui.editText(activity, p, trimNum(initial.coolantWarnC), "Coolant warning °C (60–130)", decimal = true)
-        val coolantCritField = Ui.editText(activity, p, trimNum(initial.coolantCriticalC), "Coolant critical °C (70–150)", decimal = true)
-        val voltageLowField = Ui.editText(activity, p, trimNum(initial.voltageLowV), "Voltage low V (5–20)", decimal = true)
-        val voltageHighField = Ui.editText(activity, p, trimNum(initial.voltageHighV), "Voltage high V (5–20)", decimal = true)
-        val rpmField = Ui.editText(activity, p, trimNum(initial.rpmHigh), "RPM warning (1000–12000)", numeric = true)
+        val voltageLowField = Ui.editText(activity, p, trimNum(initial.voltageLowV), "Charging voltage low V (5–20)", decimal = true)
+        val voltageHighField = Ui.editText(activity, p, trimNum(initial.voltageHighV), "Charging voltage high V (5–20)", decimal = true)
+        val vRedlineField = Ui.editText(activity, p, initial.verifiedRedlineRpm?.toString() ?: "", "Verified redline rpm (optional, blank = unverified)", numeric = true)
+        val vCoolantWarnField = Ui.editText(activity, p, initial.verifiedCoolantWarnC?.toString() ?: "", "Verified coolant warning °C (optional)", numeric = true)
+        val vCoolantCritField = Ui.editText(activity, p, initial.verifiedCoolantCriticalC?.toString() ?: "", "Verified coolant critical °C (optional)", numeric = true)
+        var photoUriState: String? = initial.localPhotoUri
+        val photoStatus = Ui.text(activity, p, if (photoUriState != null) "Local garage photo attached" else "No local photo attached", 11f, p.textSecondary)
+        val calLabel = Ui.text(activity, p, "", 12f, p.textPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(6) }
+            fontFeatureSettings = "tnum"
+        }
+        val calSlider = SeekBar(activity).apply {
+            max = 40
+            progress = ((initial.calibrationFactor - 0.80) * 100.0).roundToInt().coerceIn(0, 40)
+            progressTintList = android.content.res.ColorStateList.valueOf(p.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(p.accent)
+            contentDescription = "Consumption calibration from minus 20 to plus 20 percent"
+        }
+        fun calValue(): Double = 0.80 + calSlider.progress / 100.0
+        fun refreshCal() {
+            val v = calValue()
+            val pct = Math.round((v - 1.0) * 100.0)
+            calLabel.text = "Consumption calibration: ${if (pct > 0) "+" else ""}$pct% (${String.format(Locale.US, "%.2f", v)}×)"
+        }
+        calSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { refreshCal() }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        refreshCal()
         val error = errorLine(activity, p)
         var dialogRef: AlertDialog? = null
         var catalogueState = Triple(initial.catalogueVehicleId, initial.catalogueProvenance.ifBlank { "USER_ENTERED" }, initial.catalogueSource)
@@ -839,6 +811,7 @@ object Dialogs {
         var customState = initial.isCustom
 
         fun parse(field: EditText): Double? = field.text.toString().trim().replace(',', '.').toDoubleOrNull()
+        fun parseOptionalInt(field: EditText): Int? = field.text.toString().trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
 
         dialogRef = host.show(
             p, if (existing == null) "Add vehicle" else "Edit vehicle", wide = true,
@@ -856,15 +829,19 @@ object Dialogs {
                     val disp = parse(dispField)
                     val cyl = cylField.text.toString().trim().toIntOrNull()
                     val ve = parse(veField)?.let { it / 100.0 }
-                    val cal = parse(calField)
+                    val cal = calValue()
+                    val tank = parse(tankField)
                     val price = priceField.text.toString().trim().let { if (it.isEmpty()) 0.0 else it.replace(',', '.').toDoubleOrNull() }
                     val currency = currencyField.text.toString().trim().ifBlank { "₹" }.take(4)
                     val gauge = parse(gaugeField)
-                    val cWarn = parse(coolantWarnField)
-                    val cCrit = parse(coolantCritField)
                     val vLow = parse(voltageLowField)
                     val vHigh = parse(voltageHighField)
-                    val rpmHigh = parse(rpmField)
+                    val vRedline = parseOptionalInt(vRedlineField)
+                    val vWarn = parseOptionalInt(vCoolantWarnField)
+                    val vCrit = parseOptionalInt(vCoolantCritField)
+                    val redlineInvalid = vRedlineField.text.toString().trim().isNotEmpty() && (vRedline == null || vRedline !in 1000..12000)
+                    val warnInvalid = vCoolantWarnField.text.toString().trim().isNotEmpty() && (vWarn == null || vWarn !in 60..130)
+                    val critInvalid = vCoolantCritField.text.toString().trim().isNotEmpty() && (vCrit == null || vCrit !in 70..150)
                     val fuelOption = FuelTypeOption.at(fuelSpinner.selectedItemPosition)
                     val electricWithoutDisplacement = fuelOption.kind == VehicleFuelKind.ELECTRIC && (disp == 0.0 || disp == null)
                     val problem = when {
@@ -875,16 +852,17 @@ object Dialogs {
                             "Displacement must be between 50 and 10000 cc (0 is allowed for Electric vehicles)."
                         cyl == null || !SettingsValidator.validCylinders(cyl) -> "Cylinders must be a whole number from 1 to 16."
                         ve == null || !SettingsValidator.validVe(ve) -> "Volumetric efficiency must be between 40 and 120%."
-                        cal == null || !SettingsValidator.validCalibration(cal) -> "Consumption calibration must be between 0.80 and 1.20 (−20% to +20%)."
+                        !SettingsValidator.validCalibration(cal) -> "Consumption calibration must be between −20% and +20%."
+                        tank == null || !SettingsValidator.validTankCapacity(tank) -> "Tank capacity must be between 20 and 150 litres."
                         price == null || !SettingsValidator.validPrice(price) -> "Fuel price must be between 0 and 1000 (or blank for 0)."
                         gauge == null || !SettingsValidator.validGaugeMax(gauge) -> "Gauge maximum must be between 5 and 100 L/h."
-                        cWarn == null || !SettingsValidator.validCoolantWarn(cWarn) -> "Coolant warning must be between 60 and 130 °C."
-                        cCrit == null || !SettingsValidator.validCoolantCritical(cCrit) -> "Coolant critical must be between 70 and 150 °C."
-                        cCrit <= cWarn -> "Coolant critical must be above the coolant warning threshold."
                         vLow == null || !SettingsValidator.validVoltage(vLow) -> "Voltage low must be between 5 and 20 V."
                         vHigh == null || !SettingsValidator.validVoltage(vHigh) -> "Voltage high must be between 5 and 20 V."
                         vHigh <= vLow -> "Voltage high must be above voltage low."
-                        rpmHigh == null || !SettingsValidator.validRpmHigh(rpmHigh) -> "RPM warning must be between 1000 and 12000."
+                        redlineInvalid -> "Verified redline must be blank or between 1000 and 12000 rpm."
+                        warnInvalid -> "Verified coolant warning must be blank or between 60 and 130 °C."
+                        critInvalid -> "Verified coolant critical must be blank or between 70 and 150 °C."
+                        vWarn != null && vCrit != null && vCrit <= vWarn -> "Verified coolant critical must be above the verified warning threshold."
                         else -> null
                     }
                     if (problem != null) {
@@ -907,14 +885,19 @@ object Dialogs {
                                 isCustom = customState || catalogueState.first.isBlank(),
                                 displacementSource = dispSourceState,
                                 catalogueDisplacementCc = catalogueCcState,
-                                volumetricEfficiency = ve!!, calibrationFactor = cal!!,
+                                volumetricEfficiency = ve!!, calibrationFactor = cal,
                                 fuelPricePerLitre = price!!, currencySymbol = currency,
-                                gaugeMaxLph = gauge!!, coolantWarnC = cWarn!!, coolantCriticalC = cCrit!!,
-                                voltageLowV = vLow!!, voltageHighV = vHigh!!, rpmHigh = rpmHigh!!,
+                                gaugeMaxLph = gauge!!,
+                                voltageLowV = vLow!!, voltageHighV = vHigh!!,
+                                verifiedRedlineRpm = vRedline,
+                                verifiedCoolantWarnC = vWarn,
+                                verifiedCoolantCriticalC = vCrit,
+                                localPhotoUri = photoUriState,
                                 updatedAtMs = stamp,
                             )
                             if (existing == null) graph.repository.addVehicle(vehicle)
                             else graph.repository.updateVehicle(vehicle)
+                            graph.settingsStore.setTankCapacity(tank!!)
                             if (existing == null || existing.id == graph.repository.activeVehicleId.value) {
                                 graph.coordinator.reloadActiveVehicle()
                             }
@@ -974,20 +957,47 @@ object Dialogs {
             c.addView(Ui.body(activity, p, "Non-petrol kinds are stored as vehicle identity; fuel-rate calculation is petrol-only until validated type-specific models exist.", 11f, p.textSecondary))
             c.addView(fieldLabel(activity, p, "4. Engine displacement (cc)")); c.addView(dispField)
 
+            c.addView(fieldLabel(activity, p, "Tank capacity (L)")); c.addView(tankField)
+            c.addView(fieldLabel(activity, p, "Fuel calibration (−20% to +20%; MAF/speed-density only, never PID 5E)"))
+            c.addView(calLabel); c.addView(calSlider)
+            c.addView(fieldLabel(activity, p, "Local garage photo (optional, stored on this device)"))
+            c.addView(photoStatus)
+            c.addView(Ui.wideButton(activity, p, "Choose local photo…", primary = false) {
+                val key = "volt-photo-" + System.nanoTime()
+                try {
+                    val launcher = activity.activityResultRegistry.register(key, ActivityResultContracts.OpenDocument()) { uri ->
+                        if (uri != null) {
+                            runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            photoUriState = uri.toString()
+                            photoStatus.text = "Local garage photo attached"
+                        }
+                    }
+                    launcher.launch(arrayOf("image/*"))
+                } catch (e: Exception) {
+                    toast(activity, "Photo picker unavailable on this device.")
+                }
+            })
+            if (photoUriState != null) {
+                c.addView(Ui.wideButton(activity, p, "Remove local photo", primary = false) {
+                    photoUriState = null
+                    photoStatus.text = "No local photo attached"
+                })
+            }
+
             val advanced = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
             advanced.addView(fieldLabel(activity, p, "Vehicle name (optional)")); advanced.addView(nameField)
             advanced.addView(fieldLabel(activity, p, "Cylinders")); advanced.addView(cylField)
             advanced.addView(fieldLabel(activity, p, "Volumetric efficiency (%)")); advanced.addView(veField)
-            advanced.addView(fieldLabel(activity, p, "Consumption calibration (0.80–1.20; MAF/speed-density only, never PID 5E)")); advanced.addView(calField)
             advanced.addView(fieldLabel(activity, p, "Price per litre (0 or blank = cost not estimated)")); advanced.addView(priceField)
             advanced.addView(fieldLabel(activity, p, "Currency symbol")); advanced.addView(currencyField)
             advanced.addView(fieldLabel(activity, p, "Gauge maximum (L/h)")); advanced.addView(gaugeField)
-            advanced.addView(fieldLabel(activity, p, "Coolant warning (°C)")); advanced.addView(coolantWarnField)
-            advanced.addView(fieldLabel(activity, p, "Coolant critical (°C)")); advanced.addView(coolantCritField)
             advanced.addView(fieldLabel(activity, p, "Charging voltage low (V)")); advanced.addView(voltageLowField)
             advanced.addView(fieldLabel(activity, p, "Charging voltage high (V)")); advanced.addView(voltageHighField)
-            advanced.addView(fieldLabel(activity, p, "Engine speed warning (rpm)")); advanced.addView(rpmField)
-            val advancedToggle = Ui.wideButton(activity, p, "Advanced assumptions (VE, calibration, thresholds) ▾", primary = false) {
+            advanced.addView(fieldLabel(activity, p, "Verified engine redline rpm (optional)")); advanced.addView(vRedlineField)
+            advanced.addView(fieldLabel(activity, p, "Verified coolant warning °C (optional)")); advanced.addView(vCoolantWarnField)
+            advanced.addView(fieldLabel(activity, p, "Verified coolant critical °C (optional)")); advanced.addView(vCoolantCritField)
+            advanced.addView(Ui.body(activity, p, "Leave verified limits blank when not confirmed for this exact vehicle. Blank fields never invent redline or overheating alarms.", 11f, p.textMuted))
+            val advancedToggle = Ui.wideButton(activity, p, "Advanced assumptions, verified limits & photo ▾", primary = false) {
                 advanced.visibility = if (advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
             c.addView(advancedToggle)
@@ -1038,6 +1048,7 @@ object Dialogs {
         })
         refreshCalLabel()
         val tankField = Ui.editText(activity, p, trimNum(s.tankCapacityL), "Tank capacity in litres (default 45, 20–150)", decimal = true)
+        val economyScaleField = Ui.editText(activity, p, trimNum(s.economyScaleMaxKmPerL), "DRIVE fuel-economy scale max km/L (10–100, default 50)", decimal = true)
         val priceField = Ui.editText(activity, p, if (s.fuelPricePerLitre > 0) trimNum(s.fuelPricePerLitre) else "", "Fuel price per litre (0 = cost not estimated)", decimal = true).apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
         val currencyField = Ui.editText(activity, p, s.currencySymbol, "Currency symbol (up to 4 chars)").apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
         val gaugeField = Ui.editText(activity, p, trimNum(s.gaugeMaxLph), "Gauge maximum L/h (5–100)", decimal = true).apply { isEnabled = fieldsEnabled; alpha = if (fieldsEnabled) 1f else 0.5f }
@@ -1053,8 +1064,6 @@ object Dialogs {
 
         val modeRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val accentRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        val dashboardRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        lateinit var railButton: Button
         fun refreshAppearance() {
             val currentSettings = graph.settingsStore.settings.value
             modeRow.removeAllViews()
@@ -1075,24 +1084,6 @@ object Dialogs {
                     toast(activity, "Accent: ${accent.label}")
                 })
             }
-            dashboardRow.removeAllViews()
-            for (style in DashboardStyle.entries) {
-                val selected = currentSettings.dashboardStyle == style
-                dashboardRow.addView(Ui.button(activity, p, if (selected) "${style.label} ✓" else style.label, primary = selected) {
-                    graph.settingsStore.setDashboardStyle(style)
-                    refreshAppearance()
-                    toast(activity, "Dashboard style: ${style.label}")
-                })
-            }
-            val currentSide = currentSettings.railSide
-            val nextSide = if (currentSide == RailSide.RIGHT) RailSide.LEFT else RailSide.RIGHT
-            railButton.text = "Navigation rail: ${currentSide.label} — switch to ${nextSide.label}"
-        }
-        railButton = Ui.wideButton(activity, p, "", primary = false) {
-            val nextSide = if (graph.settingsStore.settings.value.railSide == RailSide.RIGHT) RailSide.LEFT else RailSide.RIGHT
-            graph.settingsStore.setRailSide(nextSide)
-            refreshAppearance()
-            toast(activity, "Rail moved to ${nextSide.label}")
         }
         refreshAppearance()
         val demoCheck = Ui.checkBox(activity, p, "Demo Mode — isolated simulation, no vehicle data, never writes Room", graph.settingsStore.settings.value.demoMode).apply {
@@ -1103,12 +1094,7 @@ object Dialogs {
         }
         val chimeCheck = Ui.checkBox(activity, p, "Alert chime on new critical/warning alert", graph.settingsStore.settings.value.alertChime).apply {
             setOnCheckedChangeListener { _, checked ->
-                graph.settingsStore.setAlertSound(checked, graph.settingsStore.settings.value.alertMuted)
-            }
-        }
-        val muteCheck = Ui.checkBox(activity, p, "Mute alert chime (banner and notifications still appear)", graph.settingsStore.settings.value.alertMuted).apply {
-            setOnCheckedChangeListener { _, checked ->
-                graph.settingsStore.setAlertSound(graph.settingsStore.settings.value.alertChime, checked)
+                graph.settingsStore.setAlertSound(checked, false)
             }
         }
 
@@ -1135,6 +1121,8 @@ object Dialogs {
             c.addView(calSlider)
             c.addView(fieldLabel(activity, p, "Tank capacity (L) — used for remaining range estimate"))
             c.addView(tankField)
+            c.addView(fieldLabel(activity, p, "DRIVE fuel-economy scale maximum (km/L)"))
+            c.addView(economyScaleField)
 
             c.addView(Ui.sectionTitle(activity, p, "Fuel price"))
             c.addView(fieldLabel(activity, p, "Price per litre"))
@@ -1142,36 +1130,25 @@ object Dialogs {
             c.addView(fieldLabel(activity, p, "Currency symbol"))
             c.addView(currencyField)
 
-            c.addView(Ui.sectionTitle(activity, p, "Gauge & passive alert thresholds"))
+            c.addView(Ui.sectionTitle(activity, p, "Gauge, charging & vehicle-verified limits"))
             c.addView(fieldLabel(activity, p, "Gauge maximum (L/h)"))
             c.addView(gaugeField)
-            c.addView(fieldLabel(activity, p, "Coolant warning (°C)"))
-            c.addView(coolantWarnField)
-            c.addView(fieldLabel(activity, p, "Coolant critical (°C)"))
-            c.addView(coolantCritField)
             c.addView(fieldLabel(activity, p, "Charging voltage low (V)"))
             c.addView(voltageLowField)
             c.addView(fieldLabel(activity, p, "Charging voltage high (V)"))
             c.addView(voltageHighField)
-            c.addView(fieldLabel(activity, p, "Engine speed warning (rpm)"))
-            c.addView(rpmField)
-
+            c.addView(Ui.body(activity, p, "Redline and coolant warn/critical limits are vehicle-specific and are edited per vehicle in Garage. Leave them unverified unless confirmed for that exact vehicle; unverified limits never invent alarms.", 11f, p.textMuted))
 
             c.addView(Ui.sectionTitle(activity, p, "Appearance (applies immediately, even while driving)"))
-            c.addView(Ui.body(activity, p, "Royal Obsidian NIGHT: canvas #070B14, cards #0F172A, borders #1E293B, champagne-gold #D4AF37 (default) or Electric Sapphire #38BDF8. DAY: canvas #F1F5F9, white cards, #CBD5E1 borders, #0F172A text. STEALTH: fixed #030508 with muted Deep Sapphire #1E3A8A and no bright white; wakes for alerts.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, "Royal Obsidian defaults to Night with obsidian-navy glass cards and Royal Champagne Gold (or optional Electric Sapphire). DAY uses a light slate palette; STEALTH uses a low-emphasis obsidian palette with muted deep sapphire. Changes apply immediately.", 12f, p.textSecondary))
             c.addView(modeRow)
             c.addView(fieldLabel(activity, p, "Accent"))
             c.addView(accentRow)
-            c.addView(railButton)
-            c.addView(Ui.sectionTitle(activity, p, "Dashboard & Demo Mode"))
-            c.addView(fieldLabel(activity, p, "DRIVE dashboard style"))
-            c.addView(dashboardRow)
-            c.addView(Ui.body(activity, p, "Royal Micro-Meters shows arc gauges for RPM, Coolant, Voltage and Engine Load; Minimal Numbers shows the large tabular numeric fallback only.", 11f, p.textSecondary))
+            c.addView(Ui.sectionTitle(activity, p, "Demo Mode & alert sound"))
             c.addView(demoCheck)
-            c.addView(Ui.body(activity, p, "DEMO MODE produces clearly badged simulated telemetry with default assumptions. It ignores the vehicle profile, never writes trips, alerts, health snapshots or scans to Room, and disables real diagnostic scans until switched off.", 11f, p.warning))
-            c.addView(Ui.sectionTitle(activity, p, "Alert sound"))
+            c.addView(Ui.body(activity, p, "DEMO MODE produces clearly badged simulated telemetry with reference values. It ignores the vehicle profile, never writes trips, alerts, health snapshots or scans to Room, and disables real diagnostic scans until switched off.", 11f, p.warning))
             c.addView(chimeCheck)
-            c.addView(muteCheck)
+            c.addView(Ui.body(activity, p, "One alert-chime setting controls audible warnings; banners and notifications still appear visually.", 11f, p.textSecondary))
             val remembered = s.lastAdapterTarget()
             val rememberedText = remembered?.let { "${it.displayName} — ${it.kind.label}" } ?: "none remembered"
             c.addView(Ui.body(activity, p, "Adapter: $rememberedText · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}. Background monitoring runs as a foreground service while connected; Android may still stop it under some OEM battery policies.", 11f, p.textSecondary))
@@ -1192,6 +1169,7 @@ object Dialogs {
                     val ve = parse(veField)?.let { it / 100.0 }
                     val cal = sliderValue()
                     val tank = parse(tankField)
+                    val economyScale = parse(economyScaleField)
                     val price = priceField.text.toString().trim().let { if (it.isEmpty()) 0.0 else it.replace(',', '.').toDoubleOrNull() }
                     val currency = currencyField.text.toString().trim().ifBlank { "₹" }.take(4)
                     val gauge = parse(gaugeField)
@@ -1207,6 +1185,7 @@ object Dialogs {
                         ve == null || !SettingsValidator.validVe(ve) -> "Volumetric efficiency must be between 40 and 120%."
                         !SettingsValidator.validCalibration(cal) -> "Fuel calibration must be between 0.80 and 1.20 (−20% to +20%)."
                         tank == null || !SettingsValidator.validTankCapacity(tank) -> "Tank capacity must be between 20 and 150 litres (default 45)."
+                        economyScale == null || !SettingsValidator.validEconomyScale(economyScale) -> "Fuel-economy scale maximum must be between 10 and 100 km/L (default 50)."
                         price == null || !SettingsValidator.validPrice(price) -> "Fuel price must be between 0 and 1000 (or blank for 0)."
                         gauge == null || !SettingsValidator.validGaugeMax(gauge) -> "Gauge maximum must be between 5 and 100 L/h."
                         cWarn == null || !SettingsValidator.validCoolantWarn(cWarn) -> "Coolant warning must be between 60 and 130 °C."
@@ -1249,6 +1228,7 @@ object Dialogs {
                             )
                             graph.repository.updateVehicle(updated)
                             graph.settingsStore.setTankCapacity(tank!!)
+                            graph.settingsStore.setEconomyScaleMax(economyScale!!)
                             graph.coordinator.reloadActiveVehicle()
                             dialogRef?.dismiss()
                             toast(activity, "Settings saved for ${updated.name}")
@@ -1341,7 +1321,7 @@ object Dialogs {
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(activity.dpInt(10), activity.dpInt(8), activity.dpInt(10), activity.dpInt(8))
-                    background = Ui.rounded(p.surfaceAlt, activity.dp(12f), p.outline, activity.dpInt(1))
+                    background = Ui.glass(activity, p, 12f)
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = activity.dpInt(8) }
                 }
                 card.addView(Ui.text(activity, p, (if (m.completed) "✓ " else "") + m.title, 14f, if (m.completed) p.ok else p.textPrimary, bold = true))
@@ -1429,7 +1409,7 @@ object Dialogs {
     // ---------------------------------------------------------------------------------------
     fun showAbout(activity: ComponentActivity, graph: AppGraph, palette: VoltPalette, host: DialogHost) {
         val p = palette
-        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("3.0.1")
+        val version = runCatching { com.volt.autoscan.BuildConfig.VERSION_NAME }.getOrDefault("4.0.0")
         val profile = com.volt.autoscan.VehicleProfiles.default
         val active = graph.settingsStore.settings.value
         host.show(
@@ -1455,7 +1435,7 @@ object Dialogs {
             c.addView(Ui.body(activity, p, "Native Android app for ELM327-compatible OBD-II adapters over Bluetooth Classic, Bluetooth LE, Wi-Fi TCP and USB/OTG serial. Everything runs on this device: no accounts, cloud service, ads, analytics or paid APIs. A network request is made only when you explicitly tap Check for updates.", 12f, p.textSecondary))
             c.addView(Ui.sectionTitle(activity, p, "Active vehicle"))
             c.addView(Ui.text(activity, p, active.vehicleName, 13f, p.textPrimary, bold = true))
-            c.addView(Ui.body(activity, p, "Vehicle-specific settings are stored per vehicle in the local Room garage; display mode and rail side are app-wide. History, alerts and reports cover the active vehicle only, while backups include the whole garage.", 12f, p.textSecondary))
+            c.addView(Ui.body(activity, p, "Vehicle-specific settings are stored per vehicle in the local Room garage; display mode and accent are app-wide. History, alerts and reports cover the active vehicle only, while backups include the whole garage.", 12f, p.textSecondary))
             c.addView(Ui.sectionTitle(activity, p, "Default vehicle profile (seed)"))
             c.addView(Ui.text(activity, p, profile.displayName, 13f, p.textPrimary, bold = true))
             for (f in profile.facts) {

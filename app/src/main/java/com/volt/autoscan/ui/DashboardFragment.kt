@@ -1,56 +1,64 @@
 package com.volt.autoscan.ui
 
 import android.animation.ValueAnimator
+import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.volt.autoscan.AppSettings
-import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.MainActivity
 import com.volt.autoscan.VehicleFuelKind
 import com.volt.autoscan.VoltApp
-import com.volt.autoscan.artwork.VehicleArtworkResolver
 import com.volt.autoscan.catalog.CatalogueBundle
 import com.volt.autoscan.data.VehicleEntity
-import com.volt.autoscan.databinding.FragmentDashboardBinding
 import com.volt.autoscan.fuel.CompletedTrip
 import com.volt.autoscan.fuel.FuelCalculator
-import com.volt.autoscan.fuel.FuelProvenance
 import com.volt.autoscan.fuel.TripState
 import com.volt.autoscan.fuel.TripStatus
 import com.volt.autoscan.obd.Measurement
 import com.volt.autoscan.obd.SessionState
+import com.volt.autoscan.obd.TransportKind
+import com.volt.autoscan.obd.AdapterTarget
 import com.volt.autoscan.telemetry.ActiveAlert
 import com.volt.autoscan.telemetry.AlertLevel
 import com.volt.autoscan.telemetry.DemoTelemetry
-import com.volt.autoscan.telemetry.DisplayFormat
 import com.volt.autoscan.telemetry.FuelUiState
 import com.volt.autoscan.telemetry.TelemetryMapper
+import com.volt.autoscan.telemetry.TripPersistence
 import com.volt.autoscan.theme.VoltPalette
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
- * DRIVE dashboard for v3.0 “Royal Obsidian”: Horizontal fuel-economy cluster, a 2×2 portrait /
- * 4-across landscape strip of micro-meter cards (RPM, Coolant, Voltage, Engine Load) with a
- * Minimal Numbers fallback, a clearly badged isolated DEMO mode, pulsing critical alerts with a
- * dismissible banner and a post-drive Trip Summary shown only after the trip is persisted to Room.
+ * DRIVE destination for v4.0 "Royal Obsidian". Wide layout reproduces the approved cockpit:
+ * 56dp TopStatusBar, gold hairline, 3-zone HeroFuelEconomyCard (arc / scale + split card / car
+ * showcase), 80dp four-card TelemetryStripRow and the pinned LuxuryGoldBottomDock (owned by the
+ * Activity). Compact portrait uses a scrollable stacked composition with a 2x2 telemetry grid.
+ *
+ * Every live value comes only from validated, fresh telemetry. DEMO MODE is clearly labelled and
+ * isolated, showing the reference simulation values without writing to Room or claiming a real
+ * adapter connection.
  */
 class DashboardFragment : Fragment() {
-    private var _binding: FragmentDashboardBinding? = null
-    private val binding get() = _binding!!
-
     private val graph: com.volt.autoscan.AppGraph get() = (requireActivity().application as VoltApp).graph
 
     private var palette: VoltPalette = VoltPalette.Night
@@ -62,49 +70,71 @@ class DashboardFragment : Fragment() {
     private var vehicles: List<VehicleEntity> = emptyList()
     private var activeVehicleId: Long = 0L
     private var activeTrip: TripState? = null
+    private var catalogueBundle: CatalogueBundle? = null
 
-    private var gaugeRpm: MiniTelemetryGaugeView? = null
-    private var gaugeCoolant: MiniTelemetryGaugeView? = null
-    private var gaugeVoltage: MiniTelemetryGaugeView? = null
-    private var gaugeLoad: MiniTelemetryGaugeView? = null
-    private var gaugesKey: String? = null
-
+    private var built = false
+    private var wide = true
+    private var lastBackgroundKey: String? = null
     private var dismissedAlertKey: String? = null
-    private var pillAnimator: ValueAnimator? = null
-    private var bannerAnimator: ValueAnimator? = null
+    private var pulseAnimator: ValueAnimator? = null
     private var summaryClearJob: Job? = null
     private var summaryCard: LinearLayout? = null
     private var summaryTrip: CompletedTrip? = null
-    private var catalogueBundle: CatalogueBundle? = null
+    private var started = false
+
+    // Root + chrome.
+    private lateinit var dashboardRoot: FrameLayout
+    private lateinit var bodyFrame: FrameLayout
+    private lateinit var connDot: View
+    private lateinit var connTitle: TextView
+    private lateinit var connSub: TextView
+    private lateinit var connBox: LinearLayout
+    private lateinit var vehiclePill: LinearLayout
+    private lateinit var vehicleName: TextView
+    private lateinit var demoBadge: TextView
+    private lateinit var tempText: TextView
+    private lateinit var clockText: TextView
+    private lateinit var dateText: TextView
+    private lateinit var bannerBox: LinearLayout
+    private lateinit var bannerText: TextView
+
+    // Hero.
+    private lateinit var arcView: AverageEconomyArcView
+    private lateinit var scaleView: FuelEconomyScaleView
+    private lateinit var carView: HeroCarShowcaseView
+    private lateinit var rangeTitle: TextView
+    private lateinit var rangeValue: TextView
+    private lateinit var rangeIcon: RoyalIconView
+    private lateinit var instantTitle: TextView
+    private lateinit var instantValue: TextView
+    private lateinit var instantSub: TextView
+    private lateinit var instantIcon: RoyalIconView
+
+    // Telemetry strip.
+    private lateinit var tripCard: TelemetryCard
+    private lateinit var fuelCard: TelemetryCard
+    private lateinit var rpmCard: TelemetryCard
+    private lateinit var coolantCard: TelemetryCard
+
+    private data class TelemetryCard(
+        val card: LinearLayout,
+        val icon: RoyalIconView,
+        val iconWrap: FrameLayout,
+        val label: TextView,
+        val value: TextView,
+    )
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        _binding = FragmentDashboardBinding.inflate(inflater, container, false)
-        return binding.root
+        dashboardRoot = FrameLayout(requireContext()).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            clipChildren = false
+            clipToPadding = false
+        }
+        buildUi()
+        return dashboardRoot
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        binding.connectionPill.setOnClickListener { (activity as? MainActivity)?.showConnectionDialog() }
-        binding.alertBanner.setOnClickListener { (activity as? MainActivity)?.openNotifications() }
-        binding.alertPill.setOnClickListener { (activity as? MainActivity)?.openNotifications() }
-        binding.alertDismiss.setOnClickListener {
-            dismissedAlertKey = alerts.firstOrNull()?.key
-            render()
-        }
-        binding.vehicleSwitchButton.setOnClickListener { showVehicleSwitcher() }
-        binding.vehicleManageButton.setOnClickListener { (activity as? MainActivity)?.openGarage() }
-        binding.lockPill.setOnClickListener {
-            (activity as? MainActivity)?.showMessage(
-                "Trouble-code clearing safety",
-                "Vehicle management, garage, settings and history edits are never blocked by speed. " +
-                    "Only manual Mode 04 DTC clearing requires a fresh parked speed reading. " +
-                    graph.coordinator.fuelUi.value.driveLock.reason,
-            )
-        }
-        // Tabular numerals on live numeric text.
-        for (tv in listOf(binding.speedText, binding.vehicleSub)) {
-            tv.fontFeatureSettings = "tnum"
-        }
-
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { graph.themeController.palette.collect { p -> palette = p; render() } }
@@ -121,20 +151,821 @@ class DashboardFragment : Fragment() {
                     catalogueBundle = runCatching { graph.catalogueRepository.current() }.getOrNull()
                     render()
                 }
+                launch {
+                    // Live clock and date: aligns to the next second, paused when the fragment is hidden.
+                    while (true) {
+                        renderClock()
+                        delay(1_000L - (System.currentTimeMillis() % 1_000L))
+                    }
+                }
+                launch {
+                    // Demo curves stay visibly alive even if no other flow re-emits.
+                    while (true) {
+                        delay(250L)
+                        if (settings.demoMode) render()
+                    }
+                }
             }
         }
     }
 
-    private fun vehicleLabel(v: VehicleEntity): String = buildString {
-        if (v.brand.isNotBlank() || v.model.isNotBlank()) {
-            append(if (v.modelYear > 0) "${v.modelYear} " else "")
-            append(listOf(v.brand, v.model).filter { it.isNotBlank() }.joinToString(" "))
-        } else append(v.name)
-        val kind = VehicleFuelKind.from(v.fuelKind)
-        append(" · ${if (kind == VehicleFuelKind.PETROL) "${v.fuelBlend} " else ""}${kind.label}")
+    override fun onStart() {
+        super.onStart()
+        started = true
+        updatePulse()
     }
 
-    /** Switching is never speed-gated. The coordinator saves the old session before swapping state. */
+    override fun onStop() {
+        started = false
+        stopPulse()
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        summaryClearJob?.cancel()
+        summaryClearJob = null
+        stopPulse()
+        summaryCard = null
+        summaryTrip = null
+        built = false
+        super.onDestroyView()
+    }
+
+    /** Called by MainActivity when rotation / window resize changes the wide or compact layout. */
+    fun onHostConfigurationChanged() {
+        if (view == null) return
+        buildUi()
+        render()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Layout construction
+    // ---------------------------------------------------------------------------------------
+    private fun buildUi() {
+        val ctx = requireContext()
+        dashboardRoot.removeAllViews()
+        if (summaryCard != null) {
+            (summaryCard?.parent as? ViewGroup)?.removeView(summaryCard)
+        }
+        summaryCard = null
+        wide = !(resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT &&
+            resources.configuration.screenWidthDp < 720)
+
+        val column = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        dashboardRoot.addView(column)
+
+        // ---- TopStatusBar (56dp) -----------------------------------------------------------
+        val topBar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        column.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(56)))
+        val logo = VoltBrandLogoView(ctx).apply {
+            contentDescription = "VOLT AutoScan"
+        }
+        topBar.setPadding(if (wide) ctx.dpInt(16) else ctx.dpInt(8), 0, if (wide) ctx.dpInt(16) else ctx.dpInt(8), 0)
+        topBar.addView(logo, LinearLayout.LayoutParams(if (wide) ctx.dpInt(116) else ctx.dpInt(84), if (wide) ctx.dpInt(48) else ctx.dpInt(44)).apply {
+            marginEnd = if (wide) ctx.dpInt(8) else ctx.dpInt(2)
+        })
+
+        connBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(ctx.dpInt(10), ctx.dpInt(3), ctx.dpInt(8), ctx.dpInt(3))
+            setOnClickListener { (activity as? MainActivity)?.showConnectionDialog() }
+        }
+        val connRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        connDot = View(ctx).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF64748B.toInt()) }
+        }
+        connRow.addView(connDot, LinearLayout.LayoutParams(ctx.dpInt(8), ctx.dpInt(8)).apply { marginEnd = ctx.dpInt(6) })
+        connTitle = textView(ctx, 11.5f, palette.textPrimary, bold = true, maxLines = 1)
+        connRow.addView(connTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        connBox.addView(connRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        connSub = textView(ctx, 9.5f, palette.textSecondary, maxLines = 1)
+        connSub.ellipsize = TextUtils.TruncateAt.END
+        connBox.addView(connSub, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        topBar.addView(connBox, LinearLayout.LayoutParams(0, ctx.dpInt(44), 1f).apply {
+            marginEnd = if (wide) ctx.dpInt(10) else ctx.dpInt(4)
+        })
+
+        // Vehicle pill.
+        vehiclePill = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_vehicle_pill, null)
+            isClickable = true
+            isFocusable = true
+            minimumHeight = ctx.dpInt(38)
+            setPadding(if (wide) ctx.dpInt(12) else ctx.dpInt(8), 0, if (wide) ctx.dpInt(10) else ctx.dpInt(6), 0)
+            setOnClickListener { showVehicleSwitcher() }
+        }
+        val carIcon = RoyalIconView(ctx).apply { setIcon(RoyalIconKind.CAR, 0xFFF8D568.toInt(), 0xFFD4AF37.toInt()) }
+        vehiclePill.addView(carIcon, LinearLayout.LayoutParams(ctx.dpInt(18), ctx.dpInt(18)).apply { marginEnd = ctx.dpInt(6) })
+        vehicleName = textView(ctx, if (wide) 12.5f else 10.5f, palette.textPrimary, bold = true, maxLines = 1)
+        vehicleName.ellipsize = TextUtils.TruncateAt.END
+        vehicleName.maxWidth = if (wide) ctx.dpInt(150) else ctx.dpInt(78)
+        vehiclePill.addView(vehicleName, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        demoBadge = textView(ctx, 8.5f, palette.accent, bold = true, maxLines = 1).apply {
+            text = "DEMO"
+            letterSpacing = 0.08f
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_demo_badge, null)
+            setPadding(ctx.dpInt(5), ctx.dpInt(1), ctx.dpInt(5), ctx.dpInt(1))
+            visibility = View.GONE
+        }
+        vehiclePill.addView(demoBadge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = ctx.dpInt(5)
+        })
+        val chevron = textView(ctx, 15f, palette.textMuted, bold = false, maxLines = 1).apply { text = "›" }
+        vehiclePill.addView(chevron, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = ctx.dpInt(4)
+        })
+        topBar.addView(vehiclePill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dpInt(38)).apply {
+            marginEnd = if (wide) ctx.dpInt(14) else ctx.dpInt(4)
+        })
+
+        // Outside temperature + live clock/short date.
+        val info = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        }
+        val infoTop = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tempText = textView(ctx, if (wide) 14f else 11.5f, palette.textPrimary, bold = true, maxLines = 1).apply {
+            fontFeatureSettings = "tnum"
+            gravity = Gravity.END
+        }
+        infoTop.addView(tempText)
+        clockText = textView(ctx, if (wide) 13f else 10.5f, palette.textPrimary, bold = true, maxLines = 1).apply {
+            fontFeatureSettings = "tnum"
+        }
+        infoTop.addView(clockText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = if (wide) ctx.dpInt(10) else ctx.dpInt(5)
+        })
+        info.addView(infoTop)
+        dateText = textView(ctx, if (wide) 9.5f else 8f, palette.textMuted, maxLines = 1).apply {
+            gravity = Gravity.END
+        }
+        info.addView(dateText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        topBar.addView(info, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dpInt(44)))
+
+        // Gold hairline (2dp, full width).
+        column.addView(View(ctx).apply {
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_gold_hairline, null)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(2)))
+
+        // ---- Body --------------------------------------------------------------------------
+        bodyFrame = FrameLayout(ctx).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        column.addView(bodyFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        if (wide) buildWideBody(ctx, bodyFrame) else buildCompactBody(ctx, bodyFrame)
+
+        // Alert / informational banner overlay (hidden unless needed).
+        bannerBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            visibility = View.GONE
+            setPadding(ctx.dpInt(12), ctx.dpInt(8), ctx.dpInt(12), ctx.dpInt(8))
+            elevation = ctx.dp(6f)
+        }
+        bannerText = textView(ctx, 11.5f, palette.textPrimary, bold = true, maxLines = 2)
+        bannerText.ellipsize = TextUtils.TruncateAt.END
+        bannerBox.addView(bannerText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        bodyFrame.addView(bannerBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+            marginStart = ctx.dpInt(16)
+            marginEnd = ctx.dpInt(16)
+            topMargin = ctx.dpInt(8)
+        })
+
+        // Trip summary overlay (Royal Gold, ~8s auto-dismiss).
+        summaryCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpInt(18), ctx.dpInt(16), ctx.dpInt(18), ctx.dpInt(14))
+            visibility = View.GONE
+            elevation = ctx.dp(10f)
+            setOnClickListener { dismissTripSummary() }
+        }
+        dashboardRoot.addView(summaryCard, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER,
+        ).apply {
+            marginStart = ctx.dpInt(24)
+            marginEnd = ctx.dpInt(24)
+        })
+
+        built = true
+        lastBackgroundKey = null
+        renderChromeStatic()
+        render()
+        updatePulse()
+    }
+
+    private fun buildWideBody(ctx: Context, parent: FrameLayout) {
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        parent.addView(content)
+
+        // HeroFuelEconomyCard: 3 zones (28 / 44 / 28), margins 16dp, min height 230dp.
+        val hero = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_glass_hero, null)
+            minimumHeight = ctx.dpInt(230)
+            isBaselineAligned = false
+            setPadding(ctx.dpInt(6), ctx.dpInt(6), ctx.dpInt(6), ctx.dpInt(8))
+            clipChildren = false
+        }
+        content.addView(hero, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            marginStart = ctx.dpInt(16)
+            marginEnd = ctx.dpInt(16)
+            topMargin = ctx.dpInt(16)
+            bottomMargin = ctx.dpInt(10)
+        })
+
+        val arcZone = FrameLayout(ctx).apply { clipChildren = false }
+        arcView = AverageEconomyArcView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        arcZone.addView(arcView)
+        hero.addView(arcZone, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.28f))
+
+        val center = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dpInt(2), ctx.dpInt(4), ctx.dpInt(2), ctx.dpInt(2))
+        }
+        scaleView = FuelEconomyScaleView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        center.addView(scaleView)
+        center.addView(buildSplitCard(ctx, 76), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(76)).apply {
+            topMargin = ctx.dpInt(4)
+        })
+        hero.addView(center, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.44f))
+
+        val carZone = FrameLayout(ctx).apply { clipChildren = false }
+        carView = HeroCarShowcaseView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        carZone.addView(carView)
+        hero.addView(carZone, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.28f))
+
+        // TelemetryStripRow: 80dp, 4 equal glass cards, gap 12dp.
+        val strip = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+        }
+        content.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(80)).apply {
+            marginStart = ctx.dpInt(16)
+            marginEnd = ctx.dpInt(16)
+            bottomMargin = ctx.dpInt(12)
+        })
+        tripCard = createTelemetryCard(ctx, "Current Trip", RoyalIconKind.PIN, RoyalIconKind.PIN.let { 0xFF38BDF8.toInt() }, 18f)
+        fuelCard = createTelemetryCard(ctx, "Fuel Consumed", RoyalIconKind.DROP, 0xFF38BDF8.toInt(), 18f)
+        rpmCard = createTelemetryCard(ctx, "Engine RPM", RoyalIconKind.RPM, 0xFFF8D568.toInt(), 18f)
+        coolantCard = createTelemetryCard(ctx, "Coolant Temp", RoyalIconKind.COOLANT, 0xFF38BDF8.toInt(), 18f)
+        val cards = listOf(tripCard, fuelCard, rpmCard, coolantCard)
+        for ((i, item) in cards.withIndex()) {
+            strip.addView(item.card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                if (i > 0) marginStart = ctx.dpInt(6)
+                if (i < cards.lastIndex) marginEnd = ctx.dpInt(6)
+            })
+        }
+    }
+
+    private fun buildCompactBody(ctx: Context, parent: FrameLayout) {
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            clipToPadding = false
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        parent.addView(scroll)
+        val content = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, ctx.dpInt(14))
+        }
+        scroll.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // Stacked hero top row: Arc 52% / Car 48%.
+        val heroTop = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_glass_hero, null)
+            isBaselineAligned = false
+            setPadding(ctx.dpInt(4), ctx.dpInt(4), ctx.dpInt(4), ctx.dpInt(4))
+        }
+        content.addView(heroTop, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(214)).apply {
+            marginStart = ctx.dpInt(12)
+            marginEnd = ctx.dpInt(12)
+            topMargin = ctx.dpInt(10)
+        })
+        val arcZone = FrameLayout(ctx)
+        arcView = AverageEconomyArcView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        arcZone.addView(arcView)
+        heroTop.addView(arcZone, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.52f))
+        val carZone = FrameLayout(ctx)
+        carView = HeroCarShowcaseView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        carZone.addView(carView)
+        heroTop.addView(carZone, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.48f))
+
+        // FuelEconomyScale.
+        val scaleCard = FrameLayout(ctx).apply {
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_glass_card, null)
+            setPadding(ctx.dpInt(4), ctx.dpInt(2), ctx.dpInt(4), ctx.dpInt(2))
+        }
+        scaleView = FuelEconomyScaleView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        scaleCard.addView(scaleView)
+        content.addView(scaleCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(148)).apply {
+            marginStart = ctx.dpInt(12)
+            marginEnd = ctx.dpInt(12)
+            topMargin = ctx.dpInt(10)
+        })
+
+        // Split Range / Instant card.
+        content.addView(buildSplitCard(ctx, 78), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(78)).apply {
+            marginStart = ctx.dpInt(12)
+            marginEnd = ctx.dpInt(12)
+            topMargin = ctx.dpInt(10)
+        })
+
+        // 2x2 telemetry grid, ~82dp rows.
+        tripCard = createTelemetryCard(ctx, "Current Trip", RoyalIconKind.PIN, 0xFF38BDF8.toInt(), 16f)
+        fuelCard = createTelemetryCard(ctx, "Fuel Consumed", RoyalIconKind.DROP, 0xFF38BDF8.toInt(), 16f)
+        rpmCard = createTelemetryCard(ctx, "Engine RPM", RoyalIconKind.RPM, 0xFFF8D568.toInt(), 16f)
+        coolantCard = createTelemetryCard(ctx, "Coolant Temp", RoyalIconKind.COOLANT, 0xFF38BDF8.toInt(), 16f)
+        val rows = listOf(listOf(tripCard, fuelCard), listOf(rpmCard, coolantCard))
+        for ((rowIndex, rowCards) in rows.withIndex()) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+            }
+            content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpInt(82)).apply {
+                marginStart = ctx.dpInt(12)
+                marginEnd = ctx.dpInt(12)
+                topMargin = ctx.dpInt(10)
+                if (rowIndex == rows.lastIndex) bottomMargin = ctx.dpInt(4)
+            })
+            for ((i, card) in rowCards.withIndex()) {
+                row.addView(card.card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (i == 0) marginEnd = ctx.dpInt(6) else marginStart = ctx.dpInt(6)
+                })
+            }
+        }
+    }
+
+    /** Split glass sub-card: Driving Range (blue highway icon) + Instant Economy (gold pump icon). */
+    private fun buildSplitCard(ctx: Context, heightDp: Int): LinearLayout {
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_glass_subcard, null)
+            isBaselineAligned = false
+            minimumHeight = ctx.dpInt(heightDp)
+        }
+        fun half(title: String, iconKind: RoyalIconKind, tint: Int): Triple<LinearLayout, RoyalIconView, Triple<TextView, TextView, TextView>> {
+            val halfRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ctx.dpInt(8), ctx.dpInt(4), ctx.dpInt(4), ctx.dpInt(4))
+            }
+            val icon = RoyalIconView(ctx).apply { setIcon(iconKind, tint, tint) }
+            halfRow.addView(icon, LinearLayout.LayoutParams(ctx.dpInt(24), ctx.dpInt(24)).apply { marginEnd = ctx.dpInt(7) })
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            val titleView = textView(ctx, 9.5f, 0xFFCBD5E1.toInt(), maxLines = 1).apply { text = title }
+            val valueView = textView(ctx, 15.5f, 0xFFFFFFFF.toInt(), bold = true, maxLines = 1).apply {
+                fontFeatureSettings = "tnum"
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val subView = textView(ctx, 8.5f, 0xFF94A3B8.toInt(), maxLines = 1).apply {
+                visibility = View.GONE
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            col.addView(titleView)
+            col.addView(valueView)
+            col.addView(subView)
+            halfRow.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            return Triple(halfRow, icon, Triple(titleView, valueView, subView))
+        }
+        val range = half("Driving Range", RoyalIconKind.RANGE, 0xFF38BDF8.toInt())
+        rangeTitle = range.third.first
+        rangeValue = range.third.second
+        rangeIcon = range.second
+        val instant = half("Instant Economy", RoyalIconKind.PUMP, 0xFFF8D568.toInt())
+        instantTitle = instant.third.first
+        instantValue = instant.third.second
+        instantSub = instant.third.third
+        instantIcon = instant.second
+
+        card.addView(range.first, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        card.addView(View(ctx).apply { setBackgroundColor(ColorUtils.setAlphaComponent(0xFF2E4E7E.toInt(), 150)) },
+            LinearLayout.LayoutParams(ctx.dpInt(1), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                topMargin = ctx.dpInt(10); bottomMargin = ctx.dpInt(10)
+            })
+        card.addView(instant.first, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        return card
+    }
+
+    private fun createTelemetryCard(ctx: Context, label: String, iconKind: RoyalIconKind, tint: Int, valueSp: Float): TelemetryCard {
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = androidx.core.content.res.ResourcesCompat.getDrawable(resources, com.volt.autoscan.R.drawable.bg_glass_card, null)
+            setPadding(ctx.dpInt(12), ctx.dpInt(8), ctx.dpInt(10), ctx.dpInt(8))
+            minimumHeight = ctx.dpInt(78)
+        }
+        val iconWrap = FrameLayout(ctx).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(ColorUtils.setAlphaComponent(tint, 26))
+                setStroke(ctx.dpInt(1), ColorUtils.setAlphaComponent(tint, 70))
+            }
+        }
+        val icon = RoyalIconView(ctx).apply { setIcon(iconKind, tint, tint) }
+        iconWrap.addView(icon, FrameLayout.LayoutParams(ctx.dpInt(20), ctx.dpInt(20), Gravity.CENTER))
+        card.addView(iconWrap, LinearLayout.LayoutParams(ctx.dpInt(36), ctx.dpInt(36)).apply { marginEnd = ctx.dpInt(9) })
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val labelView = textView(ctx, 10f, 0xFFCBD5E1.toInt(), maxLines = 1).apply {
+            text = label
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val valueView = textView(ctx, valueSp, 0xFFFFFFFF.toInt(), bold = true, maxLines = 1).apply {
+            text = "--"
+            fontFeatureSettings = "tnum"
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        col.addView(labelView)
+        col.addView(valueView)
+        card.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return TelemetryCard(card, icon, iconWrap, labelView, valueView)
+    }
+
+    private fun textView(ctx: Context, sp: Float, color: Int, bold: Boolean = false, maxLines: Int = 1): TextView =
+        TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            setTextColor(color)
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            this.maxLines = maxLines
+            includeFontPadding = false
+        }
+
+    // ---------------------------------------------------------------------------------------
+    // Rendering
+    // ---------------------------------------------------------------------------------------
+    private fun renderChromeStatic() {
+        val ctx = requireContext()
+        connDot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF64748B.toInt()) }
+        connBox.minimumHeight = ctx.dpInt(44)
+        vehiclePill.minimumHeight = ctx.dpInt(38)
+    }
+
+    private fun renderClock() {
+        if (!built) return
+        val now = Date()
+        clockText.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+        dateText.text = SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(now)
+    }
+
+    private fun render() {
+        if (!built) return
+        val ctx = requireContext()
+        val p = palette
+        val demo = settings.demoMode
+        val eff = if (demo) AppSettings() else settings
+        val live = demo || sessionState is SessionState.Monitoring
+        val now = System.currentTimeMillis()
+
+        // Background gradient (allocated only when palette changes).
+        val bgKey = "${p.name}:${p.accent}"
+        if (bgKey != lastBackgroundKey) {
+            lastBackgroundKey = bgKey
+            dashboardRoot.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(p.gradientTop, p.gradientMid, p.gradientBottom),
+            )
+        }
+
+        // ---- Active vehicle display (demo shows the garage vehicle for context only) -------
+        val activeVehicle = vehicles.firstOrNull { it.id == activeVehicleId }
+        val displayBrand = when {
+            activeVehicle != null && (activeVehicle.brand.isNotBlank() || activeVehicle.model.isNotBlank()) -> activeVehicle.brand
+            activeVehicle != null -> activeVehicle.name.substringBefore(' ')
+            else -> "Hyundai"
+        }
+        val displayModel = when {
+            activeVehicle != null && (activeVehicle.brand.isNotBlank() || activeVehicle.model.isNotBlank()) -> activeVehicle.model
+            activeVehicle != null -> activeVehicle.name.substringAfter(' ', "")
+            else -> "i20"
+        }
+        val displayYear = activeVehicle?.modelYear ?: 2020
+        val displayFuelKind = if (activeVehicle != null) activeVehicle.fuelKind else VehicleFuelKind.PETROL.name
+        val vehicleLabel = buildString {
+            val b = displayBrand.trim()
+            val m = displayModel.trim()
+            if (m.isNotEmpty() && b.isNotEmpty() && !m.startsWith(b, ignoreCase = true)) append("$b $m")
+            else if (m.isNotEmpty()) append(m)
+            else if (b.isNotEmpty()) append(b)
+            else append("Hyundai i20")
+        }
+        vehicleName.text = vehicleLabel
+        vehicleName.setTextColor(p.textPrimary)
+        demoBadge.visibility = if (demo) View.VISIBLE else View.GONE
+        demoBadge.setTextColor(p.accent)
+        vehiclePill.contentDescription = "Active vehicle $vehicleLabel. Tap to switch or manage vehicles."
+
+        // ---- TopStatusBar: connection indicator / outside temp / clock --------------------
+        val (dotColor, title, sub) = when {
+            demo -> Triple(p.accent, "DEMO · SIMULATED", "Simulated telemetry · Tap to connect")
+            else -> when (val s = sessionState) {
+                SessionState.Disconnected -> Triple(0xFF64748B.toInt(), "Not connected", "Offline · Tap to connect")
+                is SessionState.Connecting -> Triple(0xFFF59E0B.toInt(), "Connecting…", s.name + " · Tap to connect")
+                is SessionState.Initializing -> Triple(0xFFF59E0B.toInt(), "Connecting…", s.name + " · initialising · Tap to connect")
+                is SessionState.Discovering -> Triple(0xFFF59E0B.toInt(), "Connecting…", s.name + " · discovering · Tap to connect")
+                is SessionState.Monitoring -> {
+                    val transport = when (s.target) {
+                        is AdapterTarget.BluetoothClassic -> "Bluetooth Classic"
+                        is AdapterTarget.Ble -> "BLE"
+                        is AdapterTarget.WifiTcp -> "Wi-Fi TCP"
+                        is AdapterTarget.UsbSerial -> "USB Serial"
+                        null -> "OBD-II"
+                    }
+                    Triple(p.ok, "Connected", "${s.name} · $transport · Tap to connect")
+                }
+                is SessionState.Reconnecting -> Triple(0xFFF59E0B.toInt(), "Reconnecting…", s.name + " · Tap to connect")
+                is SessionState.Failed -> Triple(0xFF64748B.toInt(), "Connection failed", s.name + " · Tap to connect")
+            }
+        }
+        (connDot.background as? GradientDrawable)?.setColor(dotColor)
+        connTitle.text = title
+        connTitle.setTextColor(if (demo) p.accent else if (sessionState is SessionState.Monitoring && !demo) p.ok else p.textPrimary)
+        connSub.text = sub
+        connSub.setTextColor(p.textSecondary)
+        connBox.background = GradientDrawable().apply {
+            cornerRadius = ctx.dp(12f)
+            setColor(ColorUtils.setAlphaComponent(p.surface, if (demo) 200 else 120))
+            setStroke(ctx.dpInt(1), ColorUtils.setAlphaComponent(if (demo) p.accent else p.glassBorder, 120))
+        }
+        connBox.contentDescription = "Connection: $title, $sub"
+        val connecting = !demo && (sessionState is SessionState.Connecting || sessionState is SessionState.Initializing ||
+            sessionState is SessionState.Discovering || sessionState is SessionState.Reconnecting)
+        if (connecting) startPulse() else stopPulse()
+
+        val usable = TelemetryMapper.usable(if (demo) DemoTelemetry.measurements(now) else measurements, now)
+        val outsideC = when {
+            demo -> DemoTelemetry.OUTSIDE_C
+            live -> usable.value(PID_AMBIENT_TEMP)
+            else -> null
+        }
+        tempText.text = if (outsideC != null && outsideC.isFinite()) String.format(Locale.US, "%.0f°C", outsideC) else "--°C"
+        tempText.setTextColor(if (outsideC != null && live) p.textPrimary else p.textMuted)
+        tempText.contentDescription = if (outsideC != null) "Outside air temperature" else "Outside air temperature unavailable"
+        clockText.setTextColor(p.textPrimary)
+        dateText.setTextColor(p.textMuted)
+        renderClock()
+
+        // ---- Common validated readings ---------------------------------------------------
+        val speedKph = if (demo) 42.0 else if (live) usable.value(TelemetryMapper.PID_SPEED) else null
+        val rpm = when {
+            demo -> DemoTelemetry.RPM
+            live -> usable.value(TelemetryMapper.PID_RPM)
+            else -> null
+        }
+        val coolantC = when {
+            demo -> DemoTelemetry.COOLANT_C
+            live -> usable.value(TelemetryMapper.PID_COOLANT)
+            else -> null
+        }
+
+        // Average economy (same value for the arc and the scale fill/marker).
+        val avgKmPerL = when {
+            demo -> DemoTelemetry.AVG_KM_PER_L
+            live -> activeTrip?.avgKmPerL()?.takeIf { it.isFinite() && it > 0.0 }
+                ?: fuelUi.kmPerL?.takeIf { it.isFinite() && it > 0.0 && fuelUi.telemetryFresh && !fuelUi.fuel.idle }
+            else -> null
+        }
+        val maxScale = eff.economyScaleMaxKmPerL.takeIf { it.isFinite() && it in 10.0..100.0 } ?: 50.0
+        arcView.render(avgKmPerL, p, maxScale)
+        scaleView.render(avgKmPerL, maxScale, p)
+
+        // Driving range: only with valid PID 012F level + reliable consumption info.
+        val rangeKm = when {
+            demo -> DemoTelemetry.RANGE_KM
+            live -> FuelCalculator.remainingRangeKm(
+                fuelLevelPercent = fuelUi.fuelLevelPercent,
+                tankCapacityL = eff.tankCapacityL,
+                liveKmPerL = fuelUi.kmPerL?.takeIf { fuelUi.telemetryFresh && !fuelUi.fuel.idle },
+                tripDistanceKm = activeTrip?.distanceKm,
+                tripFuelUsedL = activeTrip?.fuelUsedL,
+                tripCost = activeTrip?.estimatedCost,
+                fuelPricePerLitre = eff.fuelPricePerLitre,
+            )
+            else -> null
+        }
+        rangeValue.text = if (rangeKm != null && rangeKm.isFinite()) String.format(Locale.US, "%.0f km", rangeKm) else "--"
+        rangeTitle.setTextColor(p.textSecondary)
+        rangeValue.setTextColor(if (rangeKm != null) p.textPrimary else p.textMuted)
+        rangeIcon.setIcon(RoyalIconKind.RANGE, p.sapphireBright, p.sapphire)
+
+        // Instant economy / idle burn.
+        val idle = speedKph != null && speedKph <= 2.0
+        val instantLph = if (!demo && live && idle && fuelUi.telemetryFresh && fuelUi.fuel.available) {
+            fuelUi.fuel.litresPerHour ?: fuelUi.smoothedLph
+        } else null
+        val instantKmPerL = if (!demo && live && !idle && fuelUi.telemetryFresh && !fuelUi.fuel.idle) {
+            fuelUi.kmPerL?.takeIf { it.isFinite() && it > 0.0 && it <= 60.0 }
+        } else null
+        instantTitle.text = if (!demo && live && idle) "Idle Burn" else "Instant Economy"
+        instantTitle.setTextColor(p.textSecondary)
+        when {
+            !demo && live && idle && instantLph != null -> {
+                instantValue.text = String.format(Locale.US, "%.2f L/h", instantLph)
+                instantValue.setTextColor(p.textPrimary)
+                instantSub.visibility = View.VISIBLE
+                instantSub.text = "Speed ≤ 2 km/h"
+            }
+            !demo && live && idle -> {
+                instantValue.text = "-- L/h"
+                instantValue.setTextColor(p.textMuted)
+                instantSub.visibility = View.VISIBLE
+                instantSub.text = "Speed ≤ 2 km/h"
+            }
+            instantKmPerL != null -> {
+                instantValue.text = String.format(Locale.US, "%.1f km/L", instantKmPerL)
+                instantValue.setTextColor(p.textPrimary)
+                instantSub.visibility = View.GONE
+            }
+            else -> {
+                instantValue.text = "-- km/L"
+                instantValue.setTextColor(p.textMuted)
+                instantSub.visibility = View.GONE
+            }
+        }
+        instantIcon.setIcon(RoyalIconKind.PUMP, p.accent, p.accent)
+
+        // Vehicle showcase artwork (offline original Canvas; local garage photo optional).
+        val bodyStyle = catalogueBundle?.bodyStyleFor(displayBrand, displayModel)
+        carView.render(
+            brand = displayBrand,
+            model = displayModel,
+            modelYear = displayYear,
+            bodyStyleHint = bodyStyle,
+            fuelKind = displayFuelKind,
+            localPhotoUri = if (demo) null else activeVehicle?.localPhotoUri,
+            palette = p,
+        )
+
+        // ---- Telemetry strip -------------------------------------------------------------
+        val tripKm = when {
+            demo -> DemoTelemetry.TRIP_DISTANCE_KM
+            live -> activeTrip?.distanceKm
+            else -> null
+        }
+        val fuelUsedL = when {
+            demo -> DemoTelemetry.FUEL_CONSUMED_L
+            live -> activeTrip?.fuelUsedL
+            else -> null
+        }
+        val verifiedWarn = eff.verifiedCoolantWarnC
+        val verifiedCrit = eff.verifiedCoolantCriticalC
+        val verifiedRedline = eff.verifiedRedlineRpm
+        val coolantVerifiedWarn = live && coolantC != null && verifiedWarn != null && coolantC >= verifiedWarn
+        val coolantVerifiedCritical = live && coolantC != null && verifiedCrit != null && coolantC >= verifiedCrit
+        val coolantColor = when {
+            !live || coolantC == null -> p.textMuted
+            coolantVerifiedCritical -> p.critical
+            coolantVerifiedWarn -> p.warning
+            else -> p.textPrimary
+        }
+        val rpmColor = when {
+            !live || rpm == null -> p.textMuted
+            verifiedRedline != null && rpm > verifiedRedline -> p.critical
+            else -> p.textPrimary
+        }
+        bindTelemetry(tripCard, if (tripKm != null && tripKm.isFinite()) String.format(Locale.US, "%.1f km", tripKm) else "--", if (tripKm != null) p.textPrimary else p.textMuted, p.sapphire)
+        bindTelemetry(fuelCard, if (fuelUsedL != null && fuelUsedL.isFinite()) String.format(Locale.US, "%.1f L", fuelUsedL) else "--", if (fuelUsedL != null) p.textPrimary else p.textMuted, p.sapphire)
+        bindTelemetry(rpmCard, if (rpm != null && rpm.isFinite()) String.format(Locale.US, "%.0f rpm", rpm) else "--", rpmColor, if (rpmColor == p.critical) p.critical else p.accent)
+        bindTelemetry(coolantCard, if (coolantC != null && coolantC.isFinite()) String.format(Locale.US, "%.0f °C", coolantC) else "--", coolantColor, if (coolantColor == p.critical) p.critical else if (coolantColor == p.warning) p.warning else p.sapphire)
+
+        // ---- Alerts & informational coolant notice ---------------------------------------
+        renderBanner(p, live, demo, coolantC, verifiedWarn, alerts)
+    }
+
+    private fun bindTelemetry(card: TelemetryCard, value: String, valueColor: Int, tint: Int) {
+        card.value.text = value
+        card.value.setTextColor(valueColor)
+        card.icon.setIcon(
+            when (card) {
+                tripCard -> RoyalIconKind.PIN
+                fuelCard -> RoyalIconKind.DROP
+                rpmCard -> RoyalIconKind.RPM
+                coolantCard -> RoyalIconKind.COOLANT
+                else -> RoyalIconKind.GAUGE
+            },
+            tint, tint,
+        )
+        card.label.setTextColor(palette.textSecondary)
+        (card.iconWrap.background as? GradientDrawable)?.let {
+            it.setColor(ColorUtils.setAlphaComponent(tint, 26))
+            it.setStroke(requireContext().dpInt(1), ColorUtils.setAlphaComponent(tint, 70))
+        }
+        card.card.contentDescription = "${card.label.text}: $value"
+    }
+
+    private fun renderBanner(
+        p: VoltPalette,
+        live: Boolean,
+        demo: Boolean,
+        coolantC: Double?,
+        verifiedWarn: Int?,
+        alerts: List<ActiveAlert>,
+    ) {
+        val worst = if (demo) null else alerts.firstOrNull()
+        val ctx = requireContext()
+        if (worst != null && dismissedAlertKey != worst.key) {
+            val color = if (worst.level == AlertLevel.CRITICAL) p.critical else p.warning
+            val extra = if (alerts.size > 1) "  (+${alerts.size - 1} more)" else ""
+            bannerText.text = "${worst.title}: ${worst.message}$extra · Tap for alerts"
+            bannerText.setTextColor(color)
+            bannerBox.background = GradientDrawable().apply {
+                cornerRadius = ctx.dp(12f)
+                setColor(ColorUtils.setAlphaComponent(p.surface, 240))
+                setStroke(ctx.dpInt(1), color)
+            }
+            bannerBox.visibility = View.VISIBLE
+            bannerBox.setOnClickListener {
+                dismissedAlertKey = worst.key
+                (activity as? MainActivity)?.openNotifications()
+                render()
+            }
+            return
+        }
+        // Unverified, elevated coolant is informational only — never a confirmed fault.
+        if (live && !demo && coolantC != null && coolantC >= 100.0 && verifiedWarn == null) {
+            bannerText.text = "Coolant elevated — verify vehicle spec · Tap for Garage"
+            bannerText.setTextColor(p.sapphire)
+            bannerBox.background = GradientDrawable().apply {
+                cornerRadius = ctx.dp(12f)
+                setColor(ColorUtils.setAlphaComponent(p.surface, 235))
+                setStroke(ctx.dpInt(1), ColorUtils.setAlphaComponent(p.sapphire, 180))
+            }
+            bannerBox.visibility = View.VISIBLE
+            bannerBox.setOnClickListener { (activity as? MainActivity)?.openGarage() }
+            return
+        }
+        bannerBox.visibility = View.GONE
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Connection pulse (paused when hidden/backgrounded)
+    // ---------------------------------------------------------------------------------------
+    private fun startPulse() {
+        if (!started || pulseAnimator?.isStarted == true) return
+        pulseAnimator = ValueAnimator.ofFloat(1f, 0.35f).apply {
+            duration = 700L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            addUpdateListener { if (built) connDot.alpha = it.animatedValue as Float }
+            start()
+        }
+    }
+
+    private fun stopPulse() {
+        pulseAnimator?.cancel()
+        pulseAnimator = null
+        if (built) connDot.alpha = 1f
+    }
+
+    private fun updatePulse() {
+        if (!built) return
+        val connecting = !settings.demoMode && (sessionState is SessionState.Connecting ||
+            sessionState is SessionState.Initializing || sessionState is SessionState.Discovering ||
+            sessionState is SessionState.Reconnecting)
+        if (connecting) startPulse() else stopPulse()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Vehicle switcher (never speed-locked)
+    // ---------------------------------------------------------------------------------------
     private fun showVehicleSwitcher() {
         val activity = activity ?: return
         val host = DialogHost(activity)
@@ -161,379 +992,73 @@ class DashboardFragment : Fragment() {
         }
     }
 
-    private fun ensureGauges() {
-        val ctx = requireContext()
-        val p = palette
-        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val key = "${if (landscape) "land" else "port"}|${p.name}"
-        if (gaugesKey == key && gaugeRpm != null) return
-        gaugesKey = key
-        binding.gaugesContainer.removeAllViews()
-        fun makeGauge(): MiniTelemetryGaugeView = MiniTelemetryGaugeView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = ctx.dpInt(3)
-                marginEnd = ctx.dpInt(3)
-                topMargin = ctx.dpInt(3)
-                bottomMargin = ctx.dpInt(3)
-            }
-            minimumHeight = ctx.dpInt(if (landscape) 112 else 104)
-        }
-        gaugeRpm = makeGauge()
-        gaugeCoolant = makeGauge()
-        gaugeVoltage = makeGauge()
-        gaugeLoad = makeGauge()
-        val list = listOf(gaugeRpm!!, gaugeCoolant!!, gaugeVoltage!!, gaugeLoad!!)
-        if (landscape) {
-            val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            for (g in list) row.addView(g)
-            binding.gaugesContainer.addView(row)
-        } else {
-            for (chunk in list.chunked(2)) {
-                val row = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                }
-                for (g in chunk) row.addView(g)
-                binding.gaugesContainer.addView(row)
-            }
-        }
+    private fun vehicleLabel(v: VehicleEntity): String = buildString {
+        if (v.brand.isNotBlank() || v.model.isNotBlank()) {
+            append(if (v.modelYear > 0) "${v.modelYear} " else "")
+            append(listOf(v.brand, v.model).filter { it.isNotBlank() }.joinToString(" "))
+        } else append(v.name)
+        val kind = VehicleFuelKind.from(v.fuelKind)
+        append(" · ${if (kind == VehicleFuelKind.PETROL) "${v.fuelBlend} " else ""}${kind.label}")
     }
 
-    private fun render() {
-        if (_binding == null) return
-        val p = palette
-        val ctx = requireContext()
-        binding.dashboardRoot.setBackgroundColor(p.background)
-        val demo = settings.demoMode
-        // Demo mode never uses the stored vehicle profile for display or calculations.
-        val eff = if (demo) AppSettings() else settings
-        val live = demo || sessionState is SessionState.Monitoring
-
-        // Top strip.
-        binding.vehicleName.setTextColor(p.textPrimary)
-        binding.vehicleSub.setTextColor(p.textSecondary)
-        binding.demoBadge.visibility = if (demo) View.VISIBLE else View.GONE
-        binding.demoBadge.setTextColor(p.accent)
-        binding.demoBadge.background = Ui.rounded(p.accentSoft, ctx.dp(999f), p.accent, ctx.dpInt(1))
-        if (demo) {
-            binding.vehicleName.text = "DEMO MODE"
-            binding.vehicleSub.text = "Simulated telemetry · no vehicle data · nothing saved"
-            binding.vehicleSwitchButton.visibility = View.GONE
-        } else {
-            binding.vehicleSwitchButton.visibility = View.VISIBLE
-            binding.vehicleName.text = eff.vehicleName
-            val kind = eff.fuelKind
-            val fuelLabel = if (kind == VehicleFuelKind.PETROL) eff.fuelBlend.label else kind.label
-            binding.vehicleSub.text = String.format(
-                Locale.US, "%.0f cc · %d cyl · %s · %s",
-                eff.displacementCc, eff.cylinders, fuelLabel, p.name,
-            )
-        }
-        binding.vehicleSwitchButton.text = "Switch (${vehicles.size})"
-        binding.vehicleSwitchButton.setTextColor(p.accent)
-        binding.vehicleSwitchButton.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), p.outline, ctx.dpInt(1))
-        binding.vehicleSwitchButton.contentDescription = "Switch active vehicle. ${vehicles.size} vehicle(s) in the garage."
-        binding.vehicleManageButton.setTextColor(p.accent)
-        binding.vehicleManageButton.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), p.outline, ctx.dpInt(1))
-        binding.vehicleManageButton.contentDescription = "Manage vehicles: add, edit or delete vehicles."
-
-        val connecting = demo.not() && (sessionState is SessionState.Connecting ||
-            sessionState is SessionState.Initializing ||
-            sessionState is SessionState.Discovering ||
-            sessionState is SessionState.Reconnecting)
-        val (connLabel, connColor) = if (demo) {
-            "DEMO · SIMULATED" to p.accent
-        } else when (val s = sessionState) {
-            SessionState.Disconnected -> "OFFLINE" to p.textSecondary
-            is SessionState.Connecting -> "CONNECTING" to p.warning
-            is SessionState.Initializing -> "INITIALISING" to p.warning
-            is SessionState.Discovering -> "DISCOVERING" to p.warning
-            is SessionState.Monitoring -> "LIVE · ${s.name.take(12)}" to p.ok
-            is SessionState.Reconnecting -> "RETRY ${s.attempt}" to p.warning
-            is SessionState.Failed -> "FAILED" to p.critical
-        }
-        binding.connectionPill.text = connLabel
-        binding.connectionPill.setTextColor(connColor)
-        binding.connectionPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), connColor, ctx.dpInt(1))
-        binding.connectionPill.contentDescription = "Connection: $connLabel. Tap to manage connection."
-        if (connecting) startPillPulse() else stopPillPulse()
-
-        val speed = fuelUi.speedKph
-        binding.speedText.text = if (speed != null) String.format(Locale.US, "%.0f km/h", speed) else "-- km/h"
-        binding.speedText.setTextColor(if (speed != null) p.textPrimary else p.textSecondary)
-
-        val lock = fuelUi.driveLock
-        binding.lockPill.text = if (lock.locked) "CLEAR: PARK" else "CLEAR: READY"
-        binding.lockPill.setTextColor(if (lock.locked) p.warning else p.ok)
-        binding.lockPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), if (lock.locked) p.warning else p.ok, ctx.dpInt(1))
-        binding.lockPill.contentDescription = "Trouble-code clearing safety: ${if (lock.locked) "requires a fresh parked reading" else "ready"}. Vehicle management is never speed-locked. Tap for details."
-
-        // Passive alerts: pulsing crimson + dismissible banner.
-        val worst = alerts.firstOrNull()
-        val critical = alerts.any { it.level == AlertLevel.CRITICAL }
-        val showBanner = worst != null && dismissedAlertKey != worst.key
-        if (worst == null) {
-            binding.alertPill.visibility = View.GONE
-            binding.alertRow.visibility = View.GONE
-            stopBannerPulse()
-        } else {
-            val color = if (critical) p.critical else p.warning
-            binding.alertPill.visibility = View.VISIBLE
-            binding.alertPill.text = if (critical) "CRITICAL" else "WARNING"
-            binding.alertPill.setTextColor(color)
-            binding.alertPill.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), color, ctx.dpInt(1))
-            binding.alertRow.visibility = if (showBanner) View.VISIBLE else View.GONE
-            binding.alertBanner.setTextColor(color)
-            binding.alertBanner.background = Ui.rounded(p.surfaceAlt, ctx.dp(10f), color, ctx.dpInt(1))
-            binding.alertDismiss.setTextColor(p.accent)
-            binding.alertDismiss.background = Ui.rounded(p.surfaceAlt, ctx.dp(10f), p.outline, ctx.dpInt(1))
-            binding.alertDismiss.layoutParams = (binding.alertDismiss.layoutParams as LinearLayout.LayoutParams).apply {
-                marginStart = ctx.dpInt(6)
-            }
-            val extra = if (alerts.size > 1) "  (+${alerts.size - 1} more)" else ""
-            binding.alertBanner.text = "${worst.title}: ${worst.message}$extra  ·  Tap for alert centre"
-            if (showBanner && critical) startBannerPulse() else stopBannerPulse()
-        }
-        binding.alertPill.contentDescription = if (worst == null) "" else "${worst.level.label} alert. Tap for alert centre."
-
-        // Fuel economy cluster.
-        val fuelLevel = fuelUi.fuelLevelPercent
-        val rangeKm = FuelCalculator.remainingRangeKm(
-            fuelLevelPercent = fuelLevel,
-            tankCapacityL = eff.tankCapacityL,
-            liveKmPerL = fuelUi.kmPerL,
-            tripDistanceKm = activeTrip?.distanceKm,
-            tripFuelUsedL = activeTrip?.fuelUsedL,
-            tripCost = activeTrip?.estimatedCost,
-            fuelPricePerLitre = eff.fuelPricePerLitre,
-        )
-        val avgKmPerL = activeTrip?.avgKmPerL()?.takeIf { it > 0.0 } ?: fuelUi.kmPerL
-        val bodyStyle = catalogueBundle?.bodyStyleFor(eff.brand, eff.model)
-        val artwork = VehicleArtworkResolver.resolve(
-            brand = eff.brand,
-            model = eff.model,
-            modelYear = eff.modelYear,
-            bodyStyleHint = bodyStyle,
-            fuelKind = eff.fuelKind,
-        )
-        val artworkLabel = buildString {
-            val name = listOf(eff.brand, eff.model).filter { it.isNotBlank() }.joinToString(" ")
-            if (name.isNotBlank()) {
-                if (eff.modelYear > 0) append(eff.modelYear).append(' ')
-                append(name)
-            } else {
-                append("VOLT default")
-            }
-            append(" · ${artwork.tier.label}")
-        }
-        // Honest data status for the cluster: never label simulated, stale or calculated data LIVE.
-        val fuelOffline = demo.not() && sessionState !is SessionState.Monitoring
-        val (fuelStatusLabel, fuelStatusColor) = when {
-            demo -> "DEMO · SIMULATED" to p.accent
-            sessionState !is SessionState.Monitoring -> "STANDBY" to p.textSecondary
-            !fuelUi.telemetryFresh -> "STALE" to p.warning
-            else -> when (fuelUi.fuel.provenance) {
-                FuelProvenance.ECU_MEASURED -> "LIVE · ECU" to p.ok
-                FuelProvenance.CALCULATED -> "CALCULATED" to p.accent
-                FuelProvenance.ESTIMATED -> "ESTIMATED" to p.warning
-                FuelProvenance.MANUAL -> "MANUAL" to p.textSecondary
-                FuelProvenance.UNAVAILABLE -> "UNAVAILABLE" to p.textSecondary
-            }
-        }
-        binding.fuelEconomy.render(
-            state = fuelUi,
-            palette = p,
-            maxKmPerL = 50.0,
-            rangeKm = rangeKm,
-            averageKmPerL = avgKmPerL,
-            offline = fuelOffline,
-            maxLph = eff.gaugeMaxLph.takeIf { it > 0.0 } ?: 30.0,
-            artworkResId = artwork.resId,
-            artworkLabel = artworkLabel,
-            statusLabel = fuelStatusLabel,
-            statusColor = fuelStatusColor,
-            tripDistanceKm = if (demo) null else activeTrip?.distanceKm,
-            tripFuelUsedL = if (demo) null else activeTrip?.fuelUsedL,
-        )
-
-        // Micro-meter strip: RPM / Coolant / Voltage / Engine Load (HEALTH is no longer here).
-        ensureGauges()
-        val now = System.currentTimeMillis()
-        val rawMeasurements = if (demo) DemoTelemetry.measurements(now) else measurements
-        val usable = TelemetryMapper.usable(rawMeasurements, now)
-        val minimal = eff.dashboardStyle == DashboardStyle.MINIMAL_NUMBERS
-        val offline = !live
-        val rpm = usable.value(TelemetryMapper.PID_RPM)
-        val coolant = usable.value(TelemetryMapper.PID_COOLANT)
-        val voltage = usable.value(TelemetryMapper.PID_VOLTAGE)
-        val load = usable.value(TelemetryMapper.PID_LOAD)
-        val coolantCritical = live && coolant != null && coolant >= eff.coolantCriticalC
-        val voltageCritical = live && voltage != null && voltage < eff.voltageLowV
-
-        gaugeRpm?.render(
-            title = "RPM", value = rpm, unit = "rpm", palette = p,
-            min = 0.0, max = 8000.0, decimals = 0,
-            warnFrom = eff.rpmHigh,
-            offline = offline, minimal = minimal,
-        )
-        gaugeCoolant?.render(
-            title = "Coolant", value = coolant, unit = "°C", palette = p,
-            min = -40.0, max = 130.0, decimals = 0,
-            warnFrom = eff.coolantWarnC, criticalFrom = eff.coolantCriticalC,
-            offline = offline, minimal = minimal, criticalPulse = coolantCritical,
-            statusOverride = when {
-                offline -> "N/A"
-                coolant == null -> "STALE"
-                coolant >= eff.coolantCriticalC -> "HIGH"
-                coolant >= eff.coolantWarnC -> "WARM"
-                else -> "OPTIMAL"
-            },
-        )
-        gaugeVoltage?.render(
-            title = "Voltage", value = voltage, unit = "V", palette = p,
-            min = 8.0, max = 16.0, decimals = 1,
-            warnFrom = eff.voltageHighV,
-            lowWarnBelow = eff.voltageLowV + 0.6,
-            lowCriticalBelow = eff.voltageLowV,
-            offline = offline, minimal = minimal, criticalPulse = voltageCritical,
-            statusOverride = when {
-                offline -> "N/A"
-                voltage == null -> "STALE"
-                voltage < eff.voltageLowV -> "LOW"
-                voltage < eff.voltageLowV + 0.6 -> "LOW"
-                voltage > eff.voltageHighV -> "HIGH"
-                else -> "OPTIMAL"
-            },
-        )
-        gaugeLoad?.render(
-            title = "Engine Load", value = load, unit = "%", palette = p,
-            min = 0.0, max = 100.0, decimals = 0,
-            warnFrom = 85.0,
-            offline = offline, minimal = minimal,
-        )
-    }
-
-    /** Called by MainActivity when rotation / window resize changes the wide or compact layout. */
-    fun onHostConfigurationChanged() {
-        if (_binding == null) return
-        gaugesKey = null
-        render()
-    }
-
-    private fun startPillPulse() {
-        if (pillAnimator?.isStarted == true) return
-        pillAnimator = ValueAnimator.ofFloat(1f, 0.45f).apply {
-            duration = 650L
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            addUpdateListener { binding.connectionPill.alpha = it.animatedValue as Float }
-            start()
-        }
-    }
-
-    private fun stopPillPulse() {
-        pillAnimator?.cancel()
-        pillAnimator = null
-        if (_binding != null) binding.connectionPill.alpha = 1f
-    }
-
-    private fun startBannerPulse() {
-        if (bannerAnimator?.isStarted == true) return
-        bannerAnimator = ValueAnimator.ofFloat(1f, 0.55f).apply {
-            duration = 620L
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            addUpdateListener {
-                if (_binding != null) binding.alertBanner.alpha = it.animatedValue as Float
-            }
-            start()
-        }
-    }
-
-    private fun stopBannerPulse() {
-        bannerAnimator?.cancel()
-        bannerAnimator = null
-        if (_binding != null) binding.alertBanner.alpha = 1f
-    }
-
-    // -------------------------------------------------------------------------------------
-    // Post-drive Trip Summary (shown only after durable Room persistence)
-    // -------------------------------------------------------------------------------------
+    // ---------------------------------------------------------------------------------------
+    // Post-drive Trip Summary (shown only after durable Room persistence, ~8s auto-dismiss)
+    // ---------------------------------------------------------------------------------------
     private fun onTripSummary(trip: CompletedTrip?) {
         summaryTrip = trip
         summaryClearJob?.cancel()
         summaryClearJob = null
-        if (trip == null || _binding == null) {
-            summaryCard?.visibility = View.GONE
+        val card = summaryCard
+        if (trip == null || card == null || !built || settings.demoMode) {
+            card?.visibility = View.GONE
             return
         }
-        val card = ensureSummaryCard()
+        val ctx = requireContext()
         val p = palette
         card.removeAllViews()
-        card.background = Ui.rounded(p.surface, requireContext().dp(18f), p.accent, requireContext().dpInt(2))
-        val title = Ui.text(requireContext(), p, "TRIP SUMMARY" + if (trip.status == TripStatus.INTERRUPTED) " · INTERRUPTED" else "", 12f, p.accent, bold = true).apply {
+        card.background = GradientDrawable().apply {
+            cornerRadius = ctx.dp(18f)
+            setColor(p.surface)
+            setStroke(ctx.dpInt(2), p.accent)
+        }
+        val title = textView(ctx, 12f, p.accent, bold = true, maxLines = 1).apply {
+            text = "ROYAL GOLD TRIP SUMMARY" + if (trip.status == TripStatus.INTERRUPTED) " · INTERRUPTED" else ""
             letterSpacing = 0.08f
         }
         card.addView(title)
         val eff = if (settings.demoMode) AppSettings() else settings
         fun row(label: String, value: String) {
-            val r = LinearLayout(requireContext()).apply {
+            val r = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = requireContext().dpInt(6)
-                }
+                gravity = Gravity.CENTER_VERTICAL
             }
-            r.addView(Ui.text(requireContext(), p, label, 13f, p.textSecondary).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            r.addView(Ui.text(requireContext(), p, value, 15f, p.textPrimary, bold = true).apply {
+            r.addView(textView(ctx, 12.5f, p.textSecondary, maxLines = 1).apply { text = label },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(textView(ctx, 14.5f, p.textPrimary, bold = true, maxLines = 1).apply {
+                text = value
                 fontFeatureSettings = "tnum"
                 gravity = Gravity.END
             })
-            card.addView(r)
+            card.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ctx.dpInt(6)
+            })
         }
         row("Distance", String.format(Locale.US, "%.2f km", trip.distanceKm))
         row("Duration", formatDuration(trip.durationSec))
         row("Average", trip.avgKmPerL?.let { String.format(Locale.US, "%.1f km/L", it) } ?: "-- km/L")
         row("Fuel used", String.format(Locale.US, "%.2f L", trip.fuelUsedL))
         row("Trip cost", if (trip.estimatedCost > 0.0) String.format(Locale.US, "%s%.2f", eff.currencySymbol, trip.estimatedCost) else "--")
-        card.addView(Ui.body(requireContext(), p, "Tap to dismiss · saves automatically to History", 11f, p.textSecondary).apply {
+        card.addView(textView(ctx, 10.5f, p.textSecondary, maxLines = 1).apply {
+            text = "Tap to dismiss · saved automatically to History"
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = requireContext().dpInt(10)
-            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = ctx.dpInt(10)
         })
         card.visibility = View.VISIBLE
         summaryClearJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(8_000L)
             dismissTripSummary()
         }
-    }
-
-    private fun ensureSummaryCard(): LinearLayout {
-        summaryCard?.let { return it }
-        val ctx = requireContext()
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dpInt(18), ctx.dpInt(16), ctx.dpInt(18), ctx.dpInt(14))
-            layoutParams = android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
-            ).apply {
-                marginStart = ctx.dpInt(20)
-                marginEnd = ctx.dpInt(20)
-            }
-            elevation = ctx.dp(8f)
-            setOnClickListener { dismissTripSummary() }
-            visibility = View.GONE
-        }
-        binding.dashboardRoot.addView(card)
-        summaryCard = card
-        return card
     }
 
     private fun dismissTripSummary() {
@@ -554,19 +1079,8 @@ class DashboardFragment : Fragment() {
         return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%d:%02d", m, s)
     }
 
-    override fun onDestroyView() {
-        summaryClearJob?.cancel()
-        summaryClearJob = null
-        stopPillPulse()
-        stopBannerPulse()
-        gaugeRpm = null
-        gaugeCoolant = null
-        gaugeVoltage = null
-        gaugeLoad = null
-        gaugesKey = null
-        summaryCard = null
-        summaryTrip = null
-        super.onDestroyView()
-        _binding = null
+    companion object {
+        /** PID 0x46 = ambient air temperature (never PID 0x0F intake air temperature). */
+        const val PID_AMBIENT_TEMP = 0x46
     }
 }

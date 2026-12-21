@@ -16,6 +16,7 @@ class BackupSettingsTest {
                 "rail_side", "gauge_max_lph", "alert_coolant_warn_c", "alert_coolant_critical_c",
                 "alert_voltage_low_v", "alert_voltage_high_v", "alert_rpm_high",
                 "dashboard_style", "demo_mode", "alert_chime", "alert_muted", "tank_capacity_l",
+                "economy_scale_max_km_per_l",
             ),
             map.keys,
         )

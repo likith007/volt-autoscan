@@ -1,24 +1,64 @@
 # Branding — VOLT AutoScan
 
-## 4.0.0 “Royal Obsidian” runtime palette and original vehicle artwork (release candidate)
+## 4.0.0 “Royal Obsidian” pixel-exact rebuild (2026-12-21)
 
-The runtime palette is unchanged from 3.0.x: **Royal Obsidian** NIGHT uses canvas `#070B14`,
-cards `#0F172A`, borders `#1E293B`, top highlight `#14FFFFFF`, and a **Royal Champagne Gold**
-`#D4AF37` default accent with an **Electric Sapphire** `#38BDF8` alternative. DAY uses canvas
-`#F1F5F9`, white cards, `#CBD5E1` borders and `#0F172A` text. STEALTH uses fixed `#030508` with
-muted Deep Sapphire `#1E3A8A` and zero bright white (alert wake to night contrast). `AccentChoice`
-is user-selectable in SETTINGS and included in backup/restore. Splash artwork and platform styles
-remain compatible with the palette. The 3.0.x/4.0.0 UI has not yet been visually validated on
-device.
+The 4.0.0 rebuild applies a new **Royal Obsidian** design language across DRIVE and every
+secondary screen/dialog, while preserving the original VOLT AutoScan identity (launcher/splash
+mark, wordmark and original offline artwork).
 
-4.0.0 adds **22 original bundled vehicle illustration VectorDrawables** under
-`app/src/main/res/drawable/vehicle_*.xml`: 12 model-specific illustrations (Hyundai i20 PB, Creta;
-Maruti Swift/Baleno/Alto; Tata Nexon/Punch; Mahindra Scorpio/Thar; Toyota Innova; Honda City; Kia
-Seltos), 8 body-style illustrations (hatchback, sedan, SUV, MPV, pickup, van, coupe, EV), a generic
-silhouette and the clean VOLT default. `VehicleArtworkResolver` selects model-specific → body style
-→ silhouette → default using vehicle identity and catalogue body-style hints; the DRIVE Canvas
-tints artwork with the active palette. All illustrations are original repository drawings — no
-manufacturer logos, photos, third-party artwork or network image loading are used.
+### Runtime tokens
+
+| Token | Value |
+| --- | --- |
+| Background gradient | `#02050B → #071124 → #02050B` |
+| Glass card surface | top `#0D192E` → bottom `#060D1A`, border `#2B4A78` 1.2 dp |
+| Hero / card radii | hero 20 dp · cards 14 dp · vehicle pill 22 dp |
+| Gold spectrum | highlight `#FFF3BD`, bright `#F8D568`, royal accent `#D4AF37`, bronze `#785314` |
+| Sapphire | `#2997FF` / `#38BDF8` / `#1D6BFF` |
+| Gauge spectrum | `#00E676 → #32E65C → #E6FF2E → #FFD54F → #F59E0B → #EF4444` |
+| Text | primary `#FFFFFF`, secondary `#CBD5E1`, muted `#94A3B8` |
+| Sheen / glow | top sheen `#4DFFFFFF`, hero sheen `#3B82F6`; restrained low-alpha glow only (no blur) |
+| Track / borders | gauge track `#0E1A2C`, border `#263B59`; hero arc track `#101E34`, sub-card `#071020` / `#2E4E7E` |
+| Vehicle pill | `#0A1324`, border `#2D4770`, height 38 dp, radius 22 dp |
+| Connection states | connected `#00E676`, connecting `#F59E0B`, offline `#64748B` |
+
+Defaults: **Night** theme, **Royal Champagne Gold** accent, **50 km/L** economy scale maximum,
+**Demo Mode off**. Night / Day / Stealth modes and the optional Electric Sapphire accent remain
+available; STEALTH stays a fixed muted deep-sapphire palette with no bright white (alert wake to
+night contrast). Live numbers use tabular numerals (`tnum`). Accent choice and theme are included
+in backups; legacy `rail_side`/`dashboard_style` preference keys remain readable for data
+compatibility but are no longer exposed in UI.
+
+### Original Canvas UI artwork (no third-party/network images)
+
+- **`VoltBrandLogoView`** — gold sports-car roof swoosh above “VOLT” and “AutoScan”.
+- **`HeroCarShowcaseView`** — dark-studio front-facing vehicle artwork drawn on hardware Canvas
+  with electric-blue headlight halo/streaks and a dynamic light-blue model plate (e.g. “i20”);
+  silhouette selected by brand/model/year → body style → silhouette. An optional user-provided
+  local Garage photo (SAF persistable URI) can replace the drawing.
+- **`LuxuryGoldBottomDock`** — obsidian gradient dock with curved metallic gold top line and a
+  raised gold-bezel “V” medallion; six destinations on wide screens (≥720 dp) and four plus the
+  hub on compact screens.
+- **`AverageEconomyArcView`**, **`FuelEconomyScaleView`**, **`CenterZeroTrimGaugeView`**,
+  **`RoyalIconView`**, **`NavIconView`**, **`MiniTelemetryGaugeView`**, **`ScanRadarView`** —
+  original Canvas/vector glyphs with preallocated paints/paths and cached shaders (0 lint
+  `DrawAllocation` warnings).
+
+The earlier 22 original bundled vehicle VectorDrawables (`vehicle_*.xml`) and
+`VehicleArtworkResolver` remain in the project for compatibility/tests, but the DRIVE showcase is
+now the original Canvas studio artwork above. All artwork in the active UI is original
+repository drawing; no manufacturer logos, photographs from third parties, reference-image crops
+or network image loading are used. The user-provided blueprint `docs/design/target_dashboard.png`
+is a design reference only and is never packaged into the app.
+
+### Visual validation status
+
+**BLOCKED in this environment.** The mandatory rendered comparison against
+`docs/design/target_dashboard.png` (1024×600 @160 dpi demo preview) and compact portrait check
+could not be captured: the bundled Android SDK `adb` is x86-64 on an aarch64 host (`Exec format
+error`), no device is connected, and no Robolectric/Paparazzi runtime is available offline. No
+screenshots were fabricated, and no `v4.0.0` tag/release was produced. See
+[ARCHITECTURE.md](ARCHITECTURE.md) and [RELEASE.md](RELEASE.md).
 
 ## 3.0.1 “Royal Obsidian” runtime palette (introduced in 3.0.0)
 

@@ -464,8 +464,10 @@ class TelemetryCoordinator(
 
         // --- Passive alerts (live only; stale values are excluded by `usable`) ------------------
         val thresholds = AlertThresholds(
-            coolantWarnC = settings.coolantWarnC, coolantCriticalC = settings.coolantCriticalC,
-            voltageLowV = settings.voltageLowV, voltageHighV = settings.voltageHighV, rpmHigh = settings.rpmHigh,
+            coolantWarnC = settings.verifiedCoolantWarnC?.toDouble(),
+            coolantCriticalC = settings.verifiedCoolantCriticalC?.toDouble(),
+            voltageLowV = settings.voltageLowV, voltageHighV = settings.voltageHighV,
+            rpmHigh = settings.verifiedRedlineRpm?.toDouble(),
         )
         val alerts = AlertEvaluator.evaluate(
             usable = usable, thresholds = thresholds,

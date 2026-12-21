@@ -1,9 +1,36 @@
 <resources>
-    <!-- Royal Obsidian platform-widget fallback; the runtime palette overrides these immediately. -->
-    <color name="night_bg">#070B14</color>
-    <color name="night_surface">#0F172A</color>
-    <color name="night_text">#F8FAFC</color>
-    <color name="night_text_secondary">#94A3B8</color>
+    <!-- Royal Obsidian token palette. Runtime display modes use VoltPalette, these are XML/dialog fallbacks. -->
+    <color name="obsidian_bg_top">#02050B</color>
+    <color name="obsidian_bg_mid">#071124</color>
+    <color name="obsidian_bg_bottom">#02050B</color>
+    <color name="gold_highlight">#FFF3BD</color>
+    <color name="gold_bright">#F8D568</color>
+    <color name="gold_royal">#D4AF37</color>
+    <color name="gold_bronze">#785314</color>
+    <color name="glass_top">#0D192E</color>
+    <color name="glass_bottom">#060D1A</color>
+    <color name="glass_border">#2B4A78</color>
+    <color name="sheen_white">#4DFFFFFF</color>
+    <color name="sheen_hero">#3B82F6</color>
+    <color name="sapphire">#2997FF</color>
+    <color name="sapphire_light">#38BDF8</color>
+    <color name="sapphire_deep">#1D6BFF</color>
+    <color name="gauge_emerald">#00E676</color>
+    <color name="gauge_lime">#E6FF2E</color>
+    <color name="gauge_amber">#F59E0B</color>
+    <color name="gauge_red">#EF4444</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#CBD5E1</color>
+    <color name="text_muted">#94A3B8</color>
+    <color name="subcard_bg">#071020</color>
+    <color name="subcard_border">#2E4E7E</color>
+    <color name="vehicle_pill_bg">#0A1324</color>
+    <color name="vehicle_pill_border">#2D4770</color>
+    <!-- Legacy names retained so existing theme references stay valid. -->
+    <color name="night_bg">#02050B</color>
+    <color name="night_surface">#0D192E</color>
+    <color name="night_text">#FFFFFF</color>
+    <color name="night_text_secondary">#CBD5E1</color>
     <color name="night_accent">#D4AF37</color>
-    <color name="night_accent_soft">#2A2414</color>
+    <color name="night_accent_soft">#33290E</color>
 </resources>

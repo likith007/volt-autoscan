@@ -61,6 +61,8 @@ data class AppSettings(
     val demoMode: Boolean = false,
     val alertChime: Boolean = true,
     val alertMuted: Boolean = false,
+    /** Hero fuel-economy scale maximum in km/L (default 50). Display scaling only. */
+    val economyScaleMaxKmPerL: Double = 50.0,
     val gaugeMaxLph: Double = 30.0,
     val coolantWarnC: Double = 100.0,
     val coolantCriticalC: Double = 105.0,
@@ -82,6 +84,11 @@ data class AppSettings(
     val lastUsbProductId: Int? = null,
     val lastUsbChipset: UsbSerialChipsetId? = null,
     val lastUsbBaudRate: Int = AdapterTarget.DEFAULT_USB_BAUD,
+    /** Optional user-verified limits synced from the active vehicle. Null = unknown/unverified. */
+    val verifiedRedlineRpm: Int? = null,
+    val verifiedCoolantWarnC: Int? = null,
+    val verifiedCoolantCriticalC: Int? = null,
+    val localPhotoUri: String? = null,
 ) {
     fun fuelAssumptions(): FuelAssumptions = FuelAssumptions(
         displacementCc = displacementCc,
@@ -160,10 +167,11 @@ object BackupSettings {
     const val KEY_ALERT_CHIME = "alert_chime"
     const val KEY_ALERT_MUTED = "alert_muted"
     const val KEY_TANK_CAPACITY = "tank_capacity_l"
+    const val KEY_ECONOMY_SCALE_MAX = "economy_scale_max_km_per_l"
 
     val globalKeys: Set<String> = setOf(
         KEY_THEME, KEY_ACCENT, KEY_RAIL_SIDE, KEY_DASHBOARD_STYLE, KEY_DEMO_MODE,
-        KEY_ALERT_CHIME, KEY_ALERT_MUTED, KEY_TANK_CAPACITY,
+        KEY_ALERT_CHIME, KEY_ALERT_MUTED, KEY_TANK_CAPACITY, KEY_ECONOMY_SCALE_MAX,
     )
 
     fun toMap(s: AppSettings): Map<String, String> = mapOf(
@@ -189,6 +197,7 @@ object BackupSettings {
         KEY_ALERT_CHIME to s.alertChime.toString(),
         KEY_ALERT_MUTED to s.alertMuted.toString(),
         KEY_TANK_CAPACITY to s.tankCapacityL.toString(),
+        KEY_ECONOMY_SCALE_MAX to s.economyScaleMaxKmPerL.toString(),
     )
 
     /** Applies only valid, in-range values; malformed entries are ignored rather than corrupting settings. */
@@ -216,6 +225,7 @@ object BackupSettings {
         map[KEY_ALERT_CHIME]?.trim()?.lowercase()?.let { if (it == "true" || it == "false") s = s.copy(alertChime = it == "true") }
         map[KEY_ALERT_MUTED]?.trim()?.lowercase()?.let { if (it == "true" || it == "false") s = s.copy(alertMuted = it == "true") }
         map[KEY_TANK_CAPACITY]?.toDoubleOrNull()?.let { if (SettingsValidator.validTankCapacity(it)) s = s.copy(tankCapacityL = it) }
+        map[KEY_ECONOMY_SCALE_MAX]?.toDoubleOrNull()?.let { if (SettingsValidator.validEconomyScale(it)) s = s.copy(economyScaleMaxKmPerL = it) }
         // Keep alert thresholds logically ordered without pushing repaired values out of range.
         if (s.coolantCriticalC <= s.coolantWarnC) {
             val repairedCritical = (s.coolantWarnC + 5.0).coerceAtMost(150.0)

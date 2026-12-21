@@ -9,83 +9,220 @@
  └─ :core-data  Android library — Room, repository, reports, backup, update parser
 ```
 
-Dependencies point inward: `:app` depends on the three core modules; `:core-data` depends on `:core-obd` where DTC models are needed; `:core-obd` and `:core-fuel` are pure JVM modules (JUnit tests run on host). `:core-data` uses Room/KAPT + `org.json` for JVM tests. Version 4.0.0 “Royal Obsidian” release candidate (`versionCode` 6, on `feature/vehicle-catalog-smart-diagnostics`; `v3.0.1` remains the latest published release and `backup/pre-volt-4-refactor` keeps baseline `10f025b`), minSdk 24, compile/targetSdk 36, JVM 17.
+Dependencies point inward: `:app` depends on the three core modules; `:core-data` depends on
+`:core-obd` where DTC models are needed; `:core-obd` and `:core-fuel` are pure JVM modules (JUnit
+tests run on host). `:core-data` uses Room/KAPT + `org.json` for JVM tests. Version **4.0.0
+“Royal Obsidian”** (`versionCode` 6, `versionName` 4.0.0) on
+`feature/vehicle-catalog-smart-diagnostics`; **not yet tagged or published** (published latest
+remains `v3.0.1`; `backup/pre-volt-4-refactor` keeps baseline `10f025b`).
+`minSdk` 24, `compileSdk`/`targetSdk` 36, JVM 17, AGP 8.7.3, Gradle 8.9, Kotlin 2.0.21.
 
 ## `:core-obd`
 
-- **`ObdTransport` / `BluetoothSppTransport`** — byte transport abstraction (`isOpen`, `open`, `write`, `readUntilPrompt`, `drain`, `close`; `TransportRead(data, timedOut, eof)`). `BluetoothSppTransport` uses Bluetooth Classic RFCOMM: `createRfcommSocketToServiceRecord` with SPP UUID `00001101-0000-1000-8000-00805F9B34FB`, falling back to the Android insecure reflection channel `createInsecureRfcommSocket` when the secure socket fails. The failed secure socket is closed before the fallback is created, and all failure/cancellation paths close sockets and streams. `FakeObdTransport` scripts responses for tests.
-- **`TcpObdTransport`** — Wi-Fi TCP transport for local ELM327 adapters. Validates host/port (private/loopback/link-local numeric IPs or `localhost` only), supports partial reads/writes, upstream prompt framing through `PromptAccumulator`, EOF/timeout handling, cancellation and socket cleanup, and an optional `configureSocket` hook so the Android layer can bind only that socket to the Wi-Fi network. TCP only; UDP is not implemented. `WifiEndpoint` provides pure validation/parsing for host, port and connect timeout (500–30 000 ms).
-- **`BleGattTransport` / `BleGattClient` / `AndroidBleGattClient` / `BleModels`** — BLE GATT transport. Profiles are resolved from discovered GATT services (`BleProfileRegistry`): known interface profiles `FFE0/FFE1`, `FFF0/FFF1/FFF2`, Nordic UART, or `auto` heuristic (writable characteristic + notify/indicate characteristic in a non-standard service). There is no assumed universal OBD BLE UUID; names/manufacturer strings are never used to infer identity. `AndroidBleGattClient` serialises GATT operations, applies per-operation timeouts, discovers services, writes the CCCD to enable notifications or indications, negotiates MTU with fallback to the default ATT MTU, writes/reads characteristics (API 33+ overloads behind version guards), handles disconnects and ignores late callbacks from replaced GATT instances. `BleGattTransport` chunks writes to `MTU − 3`, reassembles notification fragments until the ELM prompt, and cleans up on failure/close.
-- **`UsbSerialTransport` / `UsbSerialDrivers.kt` / `UsbSerialModels.kt`** — pure-Java/Kotlin USB/OTG serial transport implementing `UsbSerialIo` over Android `UsbDeviceConnection` (app layer). Modular `UsbSerialDriver` implementations for CDC ACM, FTDI (FT232R/FT2232H/FT4232H/FT232H/FT231X), CP210x and CH340/CH341, selected by descriptor VID/PID/interfaces in `UsbSerialDriverRegistry`. Handles partial reads/writes, timeouts, detach marking (`markDetached`), cleanup and unknown-device `UNSUPPORTED` results. No root and no native `.so` libraries; all ABIs including `armeabi-v7a` are supported. Load-bearing protocol notes and limitations are in `docs/ADAPTER_COMPATIBILITY.md`.
-- **`PromptAccumulator`** — shared, synchronized byte accumulator for all transports: buffers fragmented reads, extracts response at the ELM `>` prompt, retains data after the prompt for the next response, supports multiple queued responses, malformed/empty frames and cleanup. `Elm327Client` serialises commands with a `Mutex` so concurrent polling/diagnostics cannot interleave writes.
-- **`AdapterDriver` / `AdapterRegistry` / `AdapterCapabilities`** — adapter command-protocol layer independent of physical transport. `Elm327AdapterDriver` performs `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP0`, `ATI`, optional `STI`/`STDI` STN probe, `0100` ECU bitmap verification and `ATDPN` protocol reporting. `AdapterRegistry` holds the universal ELM327-compatible driver, honest compatibility labels (`TESTED`, `COMPATIBLE BY INTERFACE`, `PARTIALLY SUPPORTED`, `NOT VERIFIED`, `UNSUPPORTED`) and adapter-family entries. STN adapters are only partially supported (ELM path + identification probe; no STN-specific commands). Adapter-reported identity is never treated as verified genuine hardware.
-- **`VehicleProtocol`** — models `ATDPN` protocol codes 1–9 / A–C and keeps detection, app implementation, ECU response verification and hardware-tested status separate. Codes 1–9 map to generic OBD-II implemented protocols (ISO 15765-4 CAN, ISO 9141-2, ISO 14230-4 KWP2000, SAE J1850 PWM/VPW); A/B/C are detected-only unsupported. Hardware-tested is false in this build.
-- **`Elm327Client`** — sends adapter init/protocol commands, reads identity/voltage fields, verifies ECU presence with `0100` (not `NO DATA`/`UNABLE TO CONNECT`/`SEARCHING`), attaches to an `AdapterDriver` via `initializeWith(...)`, and handles adapter prompts/noise (`SEARCHING`, `BUS INIT`, `NO DATA`, `UNABLE TO CONNECT`, `CAN ERROR`) with bounded timeouts and cancellation. Malformed/negative responses become typed `ObdError`s or `MALFORMED`/`UNSUPPORTED_COMMAND` results rather than numbers. `parseProtocolCode` validates single codes and rejects incomplete `A` prefixes/invalid strings.
-- **`SensorDiscovery` + `PidCatalog` + `PidDecoder`** — Mode 01 bitmap queries (`0100`, `0120`, `0140`, `0160`, `0180`, `01A0`, `01C0`) discover advertised PIDs and continue across the supported-PID bitmap chain. 56 PIDs are catalogued with unit, priority (FAST ≤2.5 s, MEDIUM ≤6 s, SLOW ≤15 s freshness), decimals and valid range. Decoding tolerates echo/headerless lines, formatted multi-frame `N:`/colon lines, 11-bit CAN headers with ISO-TP length/frame reassembly, per-ECU payload selection, multi-line DTC continuations and negative `7F` replies (`11`/`12` unsupported, others malformed); out-of-range/malformed values are `UNRELIABLE`, never accepted as numbers.
-- **`MonitorEngine`** — polls FAST/MEDIUM/SLOW PIDs at separate cadences, records `SensorRecord` (status, last value, timestamps, success/failure counters, last error/detail), marks sensors `UNRELIABLE` after consecutive bad answers, and publishes `Measurement` objects with reliability/provenance.
-- **`ObdSessionManager`** — owns the transport-independent lifecycle: `Disconnected → Connecting → Initializing → Discovering → Monitoring`, with distinct `ConnectionStage` values (`ADAPTER_DISCOVERED → TRANSPORT_CONNECTING → TRANSPORT_CONNECTED → ADAPTER_INITIALIZING → ADAPTER_INITIALIZED → VEHICLE_PROTOCOL_DETECTED → ECU_RESPONDING → LIVE_DATA`, plus `RECONNECTING`/`FAILED`). It accepts either the legacy `connect(address, name)`/Bluetooth transport factory or any `AdapterTarget` (Bluetooth Classic, BLE, Wi-Fi TCP, USB serial) via `targetTransportFactory`; missing factories, permission-denied events, unsupported adapters and unsupported protocols are fatal, while I/O failures reconnect with exponential backoff using a fresh transport each attempt. Generation tokens and atomic locked state/publication ensure superseded jobs cannot overwrite newer state. Preserves upper-layer session state across reconnects. Exposes `state`, `connectionStage`, `vehicleProtocol`, `adapterCapabilities`, `sensors`, `measurements`, `isDesiredConnected`; methods `connect`, `disconnect`, `reconnectNow`, `withDiagnostic`, `onHostResume`, `onWake`.
-- **`Diagnostics`** — `DiagnosticOperations` sends Mode 03/07/0A/02 and Mode 04 using the session's diagnostic lock, capturing raw response text, multi-ECU responses, parse failures and whether the ECU answered each mode. Never clears codes implicitly.
-- **`Dtc`** — pure DTC decode (2/3-byte formats, `P/C/B/U` prefixes, multi-line continuations) and an offline catalogue of 138 common codes with description, category, severity (`CRITICAL`/`WARNING`/`INFO`/`UNKNOWN`), likely causes and next checks. Unknown codes are preserved as raw codes.
+- **`ObdTransport` / `BluetoothSppTransport`** — byte transport abstraction (`isOpen`, `open`,
+  `write`, `readUntilPrompt`, `drain`, `close`; `TransportRead(data, timedOut, eof)`).
+  `BluetoothSppTransport` uses Bluetooth Classic RFCOMM: `createRfcommSocketToServiceRecord` with
+  SPP UUID `00001101-0000-1000-8000-00805F9B34FB`, falling back to the Android insecure reflection
+  channel `createInsecureRfcommSocket` when the secure socket fails. The failed secure socket is
+  closed before the fallback is created; all failure/cancellation paths close sockets/streams.
+- **`TcpObdTransport`** — Wi-Fi TCP transport for local ELM327 adapters. Validates host/port
+  (private/loopback/link-local numeric IPs or `localhost` only), supports partial reads/writes,
+  prompt framing through `PromptAccumulator`, EOF/timeout handling, cancellation and socket
+  cleanup, and an optional `configureSocket` hook so Android can bind only that socket to Wi-Fi.
+  TCP only; UDP is not implemented. `WifiEndpoint` validates host/port/timeout (500–30 000 ms).
+- **`BleGattTransport` / `BleGattClient` / `AndroidBleGattClient` / `BleModels`** — BLE GATT
+  transport. Profiles resolve from discovered services (`BleProfileRegistry`: `FFE0/FFE1`,
+  `FFF0/FFF1/FFF2`, Nordic UART, or `auto` heuristic for writable + notify/indicate
+  characteristics in a non-standard service). No universal OBD BLE UUID is assumed and device
+  names/manufacturers never infer identity. `AndroidBleGattClient` serialises GATT operations,
+  applies per-operation timeouts, enables notifications/indications via CCCD, negotiates MTU with
+  fallback to 23, uses API 33+ overloads behind guards and ignores late callbacks from replaced
+  GATT instances. `BleGattTransport` chunks writes to `MTU − 3` and reassembles notification
+  fragments until the ELM prompt.
+- **`UsbSerialTransport` / `UsbSerialDrivers.kt` / `UsbSerialModels.kt`** — pure Kotlin/Java
+  USB/OTG serial transport over Android `UsbDeviceConnection`; drivers for CDC ACM, FTDI
+  (FT232R/FT2232H/FT4232H/FT232H/FT231X), CP210x and CH340/CH341 selected by descriptor
+  VID/PID/interfaces in `UsbSerialDriverRegistry`. Handles partial reads/writes, timeouts, detach
+  marking, cleanup and unknown-device `UNSUPPORTED` results. No root, no native `.so`.
+- **`PromptAccumulator`** — shared synchronized byte accumulator: buffers fragmented reads,
+  extracts responses at the ELM `>` prompt, retains bytes after the prompt for the next response,
+  supports queued responses, malformed/empty frames and cleanup. `Elm327Client` serialises commands
+  with a `Mutex` (single-flight) so polling/diagnostics never interleave writes.
+- **`AdapterDriver` / `AdapterRegistry` / `AdapterCapabilities`** — adapter command-protocol layer
+  independent of transport. `Elm327AdapterDriver` runs `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`,
+  `ATSP0`, `ATI`, optional `STI`/`STDI`, `0100` ECU bitmap verification and `ATDPN` (plus `ATAT1`
+  where supported/verified). Honest compatibility labels (`TESTED`, `COMPATIBLE BY INTERFACE`,
+  `PARTIALLY SUPPORTED`, `NOT VERIFIED`, `UNSUPPORTED`); adapter-reported identity is never
+  treated as verified genuine hardware.
+- **`VehicleProtocol`** — maps `ATDPN` codes 1–9 / A–C; keeps detection, app implementation, ECU
+  verification and hardware-tested status separate. A/B/C are detected-only unsupported.
+- **`SensorDiscovery` + `PidCatalog` + `PidDecoder`** — Mode 01 bitmap chain (`0100` … `01C0`)
+  discovers advertised PIDs. Decoding tolerates echo/headerless lines, `N:`/colon multi-frame
+  formats, 11-bit CAN headers with ISO-TP reassembly, per-ECU payload selection, multi-line DTC
+  continuations and negative `7F` replies (`11`/`12` unsupported). Out-of-range/malformed values
+  become `UNRELIABLE`, never numbers. PID support/format/range/freshness/units/prerequisite checks
+  gate fuel/range/ambient math (e.g. `0110` MAF, `012F` fuel level/range, `010F` intake-only,
+  `0146` ambient-only, `015E` fuel rate).
+- **`MonitorEngine`** — tiered FAST/MEDIUM/SLOW polling cadence, `SensorRecord` status/last
+  value/timestamps/success-failure counters/last error, `UNRELIABLE` after consecutive failures,
+  publication of reliability/provenance-tagged `Measurement`s.
+- **`ObdSessionManager`** — transport-independent lifecycle `Disconnected → Connecting →
+  Initializing → Discovering → Monitoring` with explicit `ConnectionStage` values
+  (`ADAPTER_DISCOVERED → TRANSPORT_CONNECTING → TRANSPORT_CONNECTED → ADAPTER_INITIALIZING →
+  ADAPTER_INITIALIZED → VEHICLE_PROTOCOL_DETECTED → ECU_RESPONDING → LIVE_DATA`, plus
+  `RECONNECTING`/`FAILED`). Routes `AdapterTarget` (Bluetooth Classic, BLE, Wi-Fi TCP, USB serial)
+  to a transport factory; unsupported/missing/permission failures are fatal while I/O failures
+  reconnect with exponential backoff using a fresh transport. Generation tokens and locked
+  state/publication prevent superseded jobs from overwriting newer state.
+- **`Diagnostics` / `Dtc`** — Mode 03/07/0A/02 reads and Mode 04 clear through the diagnostic lock,
+  never clearing codes implicitly; pure DTC decode (2/3-byte formats, multi-ECU/multi-line
+  continuations) and offline catalogue of common codes with description, category, severity,
+  likely causes/checks; unknown codes stay raw.
 
 ## `:core-fuel`
 
 - **`FuelCalculator`** — deterministic priority chain:
-  1. `PID 5E` (engine fuel rate) if a fresh, valid, verified reply exists → `ECU_MEASURED`; never multiplied by calibration or fuel-trim corrections.
-  2. `MAF` + stoichiometric AFR from fuel blend (E0 14.7, E10 14.1, E20 13.6) and fuel density, using lambda when available and reliable; optional calibration factor (0.80–1.20) applies.
-  3. `MAP` speed-density using RPM, MAP, IAT, displacement, VE, cylinder count and stoichiometry, corrected by `(1 + (STFT + LTFT)/100)` when `0106`/`0107` are valid; optional calibration factor applies.
-  4. Otherwise `UNAVAILABLE` with reason/notes.
-  Effective calibration/AFR overrides are sanitised (finite values within ranges; AFR 5.0–25.0, density 0.5–1.2, etc.) and propagated consistently into MAF and speed-density; assumptions are listed only for valid overrides. Fuel trims are not applied twice. IDLE yields L/h and km/L `null`. Fuel-cut deceleration is flagged separately as inferred. `DisplaySmoother` smooths only the displayed value (α = 0.25, resets after 2.5 s gaps); trip accumulators use unsmoothed values.
-- **`TripTracker`** — engine-on/off detection from RPM/speed with hysteresis and dwell (~0.7 s start, ~4 s stop), distances and fuel integrated from raw valid samples, driving/idle/unclassified classification (speed threshold, idle = engine running & stationary), per-method and valid-fuel seconds, cost from configured price. `restore()` rehydrates a persisted trip; PID 0x1F runtime jumps or ignition evidence trigger a new session. Disconnection pauses integration without splitting/finishing the trip (increments interruption count).
-- **`DriveLock`** — `DriveLockState(locked, reason)`; unlocked only when a fresh speed reading (≤3 s old) exists and is ≤5 km/h.
-- **`HealthCalculator`** — 0–100 overall from five weighted categories (Engine 25, Fuel system 20, Cooling 15, Charging 15, Sensor reliability 25; weights renormalise when a category has no data), confidence based on coverage, critical faults always listed and cap the score, optional unsupported sensors never penalise. A numeric score requires a completed DTC scan, ≥3 of 4 live evidence categories and confidence ≥45; otherwise `--` / `NOT VERIFIED` and no snapshot is persisted (deduped, max one per 60 s).
+  1. `PID 5E` fresh valid verified fuel rate → `ECU_MEASURED` (never multiplied by calibration or
+     trims);
+  2. MAF `0110` + stoichiometric AFR for the petrol blend (E0 14.7, E10 14.1, E20 13.6), fuel
+     density, lambda when reliable, optional calibration 0.80–1.20;
+  3. MAP/IAT/RPM speed-density using displacement, VE, cylinders, stoichiometry and
+     `(1 + (STFT + LTFT)/100)` trim correction from valid `0106`/`0107`, optional calibration;
+  4. otherwise `UNAVAILABLE` with reason/notes. `IDLE` yields L/h and `null` km/L; fuel-cut
+     deceleration is flagged as inferred. `DisplaySmoother` smooths only the displayed value
+     (α = 0.25, reset after 2.5 s gaps); trip accumulators use raw values.
+- **`TripTracker`** — engine on/off detection from RPM/speed with hysteresis/dwell (~0.7 s start,
+  ~4 s stop), distance and fuel integrated from raw valid samples, driving/idle/unclassified
+  classification, per-method/valid-fuel seconds, cost from configured price. Persisted trip
+  restore resumes without splitting on disconnect; PID `0x1F` runtime jumps or ignition evidence
+  start a new session.
+- **`DriveLock`** — unlocked only with a fresh speed reading (≤3 s old) at ≤5 km/h.
+- **`HealthCalculator`** — 0–100 overall from five weighted categories (Engine 25, Fuel system 20,
+  Cooling 15, Charging 15, Sensor reliability 25; weights renormalise when a category has no
+  data), confidence from coverage, critical faults always listed/capped; unsupported sensors do
+  not penalise. A numeric score requires a completed DTC scan, ≥3 of 4 live evidence categories
+  and confidence ≥45; otherwise `--` / `NOT VERIFIED` and no snapshot is persisted. Verified
+  snapshots are deduplicated/rate-limited to one per 60 s.
 
 ## `:core-data`
 
-- **Room** (`VoltDatabase`, version 5, `exportSchema=true`, schema JSON `1.json`–`5.json` under `core-data/schemas`): `vehicles`, `app_state`, `trips`, `active_trip` (one row per vehicle), `refuels`, `dtc_scans`, `dtc_records`, `health_snapshots`, `maintenance_items`, `alert_events`, `custom_pids` and `catalogue_cache`. Every vehicle-scoped table carries `vehicleId`; `catalogue_cache` is a local cache for validated provider catalogue JSON and recent stable catalogue entry IDs (not required in backups). `MIGRATION_1_2` executes the plain SQL in `VoltMigrations.V1_TO_V2`; `MIGRATION_2_3` adds catalogue identity/fuel-kind columns and `custom_pids`; `MIGRATION_3_4` adds additive `tripStatus` (default `COMPLETED`; `INTERRUPTED` marks crash-recovered trips whose totals come only from persisted samples); `MIGRATION_4_5` adds `catalogue_cache`. Migrations are tested in JVM against committed schemas with a real SQLite engine.
-- **`VoltRepository`** — flows for UI (`trips`, `refuels`, `dtcScans`, `healthSnapshots`, `maintenanceItems`, `alertEvents`, `latestHealth`, `vehicles`, `activeVehicle`, `customPids`) scoped to the active vehicle, and suspend queries/mutations for coordinator/service/reports/backup. Vehicle CRUD, active-vehicle persistence, per-vehicle delete, `customPids` CRUD and `exportBackup` (single all-vehicle snapshot with additive v3 fields) live here; `ensureInitialized()` guards vehicle-sensitive entry points. Restore executes in a single Room transaction with re-keyed IDs and an active-vehicle row update.
-- **Reports** — `ReportBuilder` creates `ReportData` (trips, refuels, scans, health, maintenance, summary statistics), `CsvExporter` emits RFC-4180 style CSV, `ReportPdf` builds a minimal valid PDF with an embedded `PdfWriter` (no external PDF library).
-- **Backup** — `BackupCodec` encodes/decodes versioned JSON with strict schema/type checks; schema v2 includes `vehicles` and a `vehicleId` on scoped rows, while v1 documents remain readable. `BackupPlanner` compares a decoded `BackupDocument` against `ExistingSnapshot` using content keys, producing a non-destructive `BackupPreview` (new rows per type, settings changes, duplicates skipped) and a `BackupMergePlan`; v1 plans are marked `legacyBackup`. Only whitelisted settings keys are updated: v2/v3 backups apply global settings only (`theme`, `rail_side`, `accent_choice`), while v1 backups keep legacy full-settings semantics for the active vehicle. `BackupCodec.SCHEMA_VERSION` stays `2`; Room v3/v4 fields (catalogue identity, fuel kind, custom PIDs, `tripStatus`) and v3 global settings (dashboard style, demo mode, alert chime/mute, tank capacity) are additive optional keys. Backup files use the local `.volt` extension (`application/x-volt-backup` SAF MIME); legacy `.json` files remain readable. `BackupTextReader` caps imports at 20 MB before decoding. `EncryptedBackup` optionally wraps the codec JSON in an authenticated envelope (`volt-autoscan-backup-encrypted`, version 1; PBKDF2WithHmacSHA256 210,000 default iterations accepted 10k–2M; AES-256-GCM with 16-byte random salt, 12-byte random IV and authenticated header AAD); plaintext JSON remains supported.
-- **Update** — `UpdateChecker.kt` (`ReleaseJsonParser`) parses GitHub's latest-release JSON (pure Kotlin, tolerant of missing fields, rejects drafts/prereleases/no tag) and semver-compares with the installed version.
+- **Room** (`VoltDatabase`, **version 6**, `exportSchema=true`, schemas `1.json`–`6.json` under
+  `core-data/schemas`): `vehicles`, `app_state`, `trips`, `active_trip`, `refuels`, `dtc_scans`,
+  `dtc_records`, `health_snapshots`, `maintenance_items`, `alert_events`, `custom_pids`,
+  `catalogue_cache`. Every vehicle-scoped table carries `vehicleId`.
+  - `MIGRATION_1_2` → `V1_TO_V2`, `MIGRATION_2_3` adds catalogue identity/fuel kind + `custom_pids`,
+  - `MIGRATION_3_4` adds `tripStatus` (`COMPLETED`; crash-recovered `INTERRUPTED` totals come only
+    from persisted samples), `MIGRATION_4_5` adds `catalogue_cache`,
+  - **`MIGRATION_5_6`** adds four additive nullable `vehicles` columns:
+    `verifiedRedlineRpm`, `verifiedCoolantWarnC`, `verifiedCoolantCriticalC`, `localPhotoUri`.
+  Migrations are tested in JVM against committed schemas with a real SQLite engine.
+- **`VoltRepository`** — active-vehicle-scoped flows (`trips`, `refuels`, `dtcScans`,
+  `healthSnapshots`, `maintenanceItems`, `alertEvents`, `latestHealth`, `vehicles`,
+  `activeVehicle`, `customPids`) plus suspend queries/mutations for coordinator/service/reports/
+  backup. Restore runs in one Room transaction with re-keyed IDs and active-vehicle update.
+- **Reports** — `ReportBuilder` (trips, refuels, scans, health, maintenance, summary statistics),
+  `CsvExporter` (CSV), `ReportPdf` (minimal valid PDF via embedded `PdfWriter`, no external PDF
+  library); paginated export and history.
+- **Backup** — `BackupCodec` encodes/decodes versioned JSON (schema `2`, v1/v2 readable, additive
+  optional fields include room-v6 verified limits and local photo URI). `BackupPlanner` compares
+  against existing data (content keys, non-destructive preview/merge plan, duplicates skipped);
+  v2+ backups apply only global settings (`theme`, `accent_choice`), while v1 keeps legacy
+  full-settings semantics. Files use `.volt` (`application/x-volt-backup`, SAF); legacy `.json`
+  remains readable; `BackupTextReader` caps imports at 20 MB. `EncryptedBackup` optionally wraps
+  JSON in an authenticated envelope (`volt-autoscan-backup-encrypted`, v1; PBKDF2WithHmacSHA256
+  210,000 default iterations accepted 10k–2M; AES-256-GCM, random salt/IV, header AAD).
+- **Update** — `UpdateChecker`/`ReleaseJsonParser` parse GitHub latest-release JSON, reject
+  drafts/prereleases, and semver-compare against installed version.
 
 ## `:app`
 
-- **`VoltApp` / `AppGraph`** — manual DI at Application scope: Room DB, repository, settings store, theme controller, Bluetooth/BLE/Wi-Fi/USB facades, alert notifier, OBD session manager (transport factory routes an `AdapterTarget` to the matching facade), telemetry coordinator. `connectAdapter(target)` checks/remembers the target, requests notification permission optionally if needed and connects; `disconnectAdapter()` disables auto-reconnect, disconnects, stops service. `resumeOnLaunch()` attempts auto-reconnect once per process when enabled, the remembered target is valid and the required permission/device state is present. `canConnectTarget` validates transport prerequisites without sending any bytes.
-- **Adapter target persistence** — `Settings.kt` defines `lastAdapterTarget()` (validates BT/BLE address, Wi-Fi local host/port/timeout, USB VID/PID/chipset/baud), `rememberingTarget(target)` (trims/validates fields, keeps Bluetooth Classic `lastAdapterAddress`/`lastAdapterName` compatibility, enables `autoReconnect`) and excludes all target fields from backup maps. `SettingsStore` persists them in SharedPreferences and restores safe defaults for malformed values; backup restore preserves the current target rather than overwriting it. `AdapterTarget` is a sealed type (`BluetoothClassic`, `Ble` with profile id, `WifiTcp`, `UsbSerial` with descriptor IDs/chipset/baud).
-- **v3.0 telemetry UI additions** — `HorizontalFuelEconomyView` (hardware Canvas fuel-economy cluster, `ValueAnimator` pulse paused when off-screen) and `MiniTelemetryGaugeView` (200° arc / linear-thermal / centre-zero balance gauge with `ArgbEvaluator` severity colours and tabular numerals) power the DRIVE dashboard and ADVANCED live-sensor grid. `DemoTelemetry` supplies deterministic, clearly badged simulated readings; `TelemetryCoordinator` ignores the stored vehicle profile in DEMO mode, never writes Room, and exposes `tripSummary` only after a completed trip is durably persisted. `AdapterHealth.build` + `DiagnosticLogSanitizer` produce the Adapter & PID Health card and sanitized copyable log. `MainActivity` handles configuration changes in place (`onConfigurationChanged`: insets, rail, quick-actions grid, responsive layouts).
-- **Branding & launch** — `SplashActivity` (launcher, `SplashTheme`, `bg_splash`) renders `ScanRadarView` + wordmark/tagline, starts its dwell after first pre-draw (1150 ms normal, 280 ms reduced motion, 0 ms recreation) and opens `MainActivity`. `ScanRadarView` is a preallocated Canvas mark with cached shaders/motion state, active only during splash/scanning (static on idle/reduced motion).
-- **`TelemetryCoordinator`** — single 250 ms loop on `Dispatchers.Default`: filters measurements via `TelemetryMapper.usable` (reliability `WORKING`, finite value, age ≤ priority max), computes `FuelCalculator` result/smoothed display/trend/km/L/100 km, drive lock from fresh speed, drives `TripTracker`, persists `active_trip` (≤ every 2 s and on interruption), saves completed trips/auto-resets on new ignition, builds health assessments (only `VERIFIED` assessments persisted; snapshots deduplicated and rate-limited to 60 s), evaluates passive alerts (`AlertEvaluator`) with `AlertTracker`, writes `alert_events`, sends notifications and wakes STEALTH theme; exposes `fuelUi`, `activeTrip`, `health`, `scan`, `alerts`, `scanning`, `lastActionMessage`; handles `scanDtc`, `clearDtc` (parked re-check), `resetCurrentSession`, `resetTotals`, `reloadScanState`. Vehicle switching/deletion/reload is serialised under `stateMutex`: writes are scoped to the vehicle active at operation start, the previous vehicle's active trip is persisted on switch only if it still exists, pending completions are bounded (16) and dropped for deleted vehicles, and reload resets smoother/health persistence while preserving alert dedupe.
-- **`TelemetryMapper`** — maps measurements to fuel inputs/DTCs; computes freshness/engine-running/drive lock; maps scan results to `DtcRecordEntity`; validates setting ranges.
-- **`Alerts.kt` / `Settings.kt`** — `AlertEvaluator`, `AlertTracker`, `DisplayFormat` (never fabricates values), `AlertThresholds` (coolant critical ≥105 °C, voltage low <11.8 V), `SettingsValidator`, `DashboardStyle` (`ROYAL_MICRO_METERS` default / `MINIMAL_NUMBERS`); `AppSettings` stores tank capacity (default 45 L), dashboard style, demo mode, alert chime/mute and calibration clamped to 0.80–1.20, SharedPreferences-backed StateFlow store, whitelisted `BackupSettings.toMap/applyMap`, `AppSettings.fuelAssumptions()`/`applyToVehicle()` for per-vehicle sync.
-- **`SettingsStore`** — global settings (theme, rail side, adapter target) plus per-vehicle profile/fuel/gauge/alert values. Syncs the active `VehicleEntity` into `AppSettings`, persists edits back to Room, imports legacy v1 preference fields once (`KEY_LEGACY_VEHICLE_MIGRATED`), distinguishes v2 global-only from v1 legacy backup maps, and exposes `restoreSnapshot` for rollback when a restore transaction fails.
-- **`VehicleProfile.kt`** — legacy 2011 i20 profile separates supplied vehicle facts (model/year, engine, displacement, cylinders, fuel system) from editable calculation assumptions (fuel blend, VE, calibration, gauge max, alert thresholds); consumed by About/Vehicle profile dialogs and defaults. `VehicleSettings.kt` maps each Room vehicle to/from settings without rewriting manual/blank catalogue identity to the legacy sample.
-- **`ThemeController` / `VoltPalette`** — fixed Royal Obsidian palette: NIGHT `#070B14` canvas / `#0F172A` cards / `#1E293B` borders / `#14FFFFFF` highlight / `#D4AF37` gold or `#38BDF8` sapphire accent; DAY `#F1F5F9` / white / `#CBD5E1` / `#0F172A`; STEALTH `#030508` with muted Deep Sapphire `#1E3A8A` and no bright white; alert wake timer (~15 s, re-triggerable by persistent alerts, throttled). `applyPalette` is a no-op when unchanged.
-- **`BluetoothFacade` / `BluetoothPermissions`** — guarded Bluetooth Classic adapter access (`isSupported`, `isEnabled`, `bondedDevices`, `transportFor` with typed `ObdException` messages, permission checks) and transitional-state detection (`isTransitioning`/`isTransitionalState` for numeric turning-on/off/BLE states without API-31-only constants); version-aware runtime permission arrays (API 31+ `BLUETOOTH_CONNECT`/scan, API 29–30 fine location discovery, API 33+ notifications).
-- **`BleFacade`** — Android BLE scan/transport facade: checks BLE feature/Bluetooth/permissions, builds `BleGattTransport` via `AndroidBleGattClient` for a user-selected `AdapterTarget.Ble` and profile id (default `auto`), runs a bounded 12 s scan listing nearby devices for explicit selection, and stops scanning on timeout/failure/permission loss. Never auto-connects and never infers adapter type from a device name.
-- **`WifiFacade`** — validates local Wi-Fi targets (private/loopback/link-local numeric IPs or `localhost`, TCP port, timeout range), builds `TcpObdTransport` and binds only the new socket to an available Wi-Fi network via `Network.bindSocket` when Wi-Fi is not the active default network. No process-wide routing change, no UDP, no subnet scan. Network state reads use `ACCESS_NETWORK_STATE`.
-- **`UsbSerialFacade`** — Android USB/OTG host facade: maps `UsbDevice` descriptors into pure model objects, matches `UsbSerialDriverRegistry`, reports unknown devices as `UNSUPPORTED`, requests per-device permission with a package-scoped `PendingIntent` + receiver (60 s timeout, callback on main thread, previous pending callback rejected), claims required interfaces, creates a `UsbSerialIo` over `UsbDeviceConnection` and wraps `UsbSerialTransport` with an `ACTION_USB_DEVICE_DETACHED` receiver that calls `markDetached()`. Cleanup releases interfaces/connection and unregisters the receiver; reused device paths are re-verified against VID/PID/chipset/baud before opening. No root required.
-- **`ObdMonitorService` / `AlertNotifier`** — foreground service (`connectedDevice`), channel `volt_monitor`, notification ID 4201, ongoing notification with Disconnect action, `START_STICKY` with self-stop if no longer desired, state updates; alert notifications on channel `volt_alerts` with PendingIntent to Alert centre (`EXTRA_OPEN=notifications`).
-- **UI (`MainActivity` + fragments + custom views)**:
-  - `SplashActivity`; `activity_main.xml` is a linear `main_column` containing `main_row` (left rail 88dp [gone by default], `fragment_container`, right rail 88dp) and `bottom_nav` (68dp). Six tabs live in `MainActivity.Tab`/`NavIcon`: DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY and SETTINGS; the six reusable `RailSlotView` instances are re-parented into either bottom navigation (compact portrait, `<600 dp`) or the chosen side rail (landscape/tablet/K2501). `MainActivity` uses `WindowCompat.setDecorFitsSystemWindows(window, false)`, transparent system bars, cutout mode and hidden/transient bars in `Ui.applyWindow`; insets (system bars + display cutout + IME) are applied to `main_column` padding.
-  - `DialogHost` (`Ui.kt`): palette-aware `AlertDialog` with rounded surface, bounded width/height, scrollable content, inline validation error view with scroll/announce, and immersive bars applied to dialog windows so dialogs keep the full-screen layout. Dialogs use a ~85% capped panel with fixed header, weighted scroll body and pinned footer.
-  - `HorizontalFuelEconomyView`, `MiniTelemetryGaugeView`, `SparklineView`, `RailSlotView`, `NavIconView`, `ScanRadarView` — Canvas/custom views; icon Path/RectF and shader state preallocated where applicable. `HorizontalFuelEconomyView` renders the 0–50 km/L fuel cluster, average marker, original vehicle artwork and honest status (`LIVE · ECU`, `CALCULATED`, `ESTIMATED`, `MANUAL`, `STALE`, `STANDBY`, `DEMO · SIMULATED`, `UNAVAILABLE`).
-  - `artwork/VehicleArtworkResolver` — deterministic offline tiered selection from 22 original bundled `vehicle_*.xml` VectorDrawables (12 model-specific incl. `hyundai_i20_pb`, 8 body styles, silhouette, default); no network loading.
-  - `catalog/VehicleCatalogue` + `VehicleCatalogueRepository` — schema 1/2 parser, alias search, India popularity/body style, validation, recent stable IDs, bundled-first hybrid lookup and explicit validated HTTPS provider refresh (`CatalogueUpdateProvider`/`CatalogueCacheStore` abstractions, Room `catalogue_cache` implementation, ≤2 MB, schema/provenance/unique-ID checks).
-  - `insights/InsightsAggregator` — pure, conservative read-only aggregates over persisted trips/refuels/scans/health/maintenance/alerts; Reset Totals exclusions respected, distance-weighted average, `--` for missing data.
-  - `DashboardFragment`, `EngineFragment`, `AdvancedFragment`, `HealthFragment` (wraps LIVE SENSORS + DIAGNOSTICS sub-tabs), `GarageFragment` (inline add/edit/switch/delete), `InsightsFragment`, `HistoryFragment` + `HistoryAdapter`/`HistoryRow`, `SettingsFragment` (connection, appearance, vehicle/fuel settings, reports, backup/restore, updates, About, catalogue update) — observe palette, telemetry, settings, health, alerts, session and Room flows; host dialogs/export/backup/update flows.
-  - `Dialogs` — `showConnection` (multi-transport dialog tabs: BT Classic, BLE, Wi-Fi TCP, USB/OTG; target selection, inline validation, permission/status guidance), `showGarage`/vehicle editor (add/edit/delete/select, per-vehicle profile/fuel assumptions, schema-2 hybrid catalogue search/recent/popular/provenance with manual fallback, delete confirmation and last-vehicle protection, no speed lock), `showCatalogueUpdate`, `showRefuel`, `showNotifications`, `showVehicleHealth`, `showSettings`, `showVehicleProfile`, `showAbout`, `showResetCurrentSession`, `showMaintenance`, `showEncryption` etc.; only manual Mode 04 DTC clear re-checks the fresh-parked gate at confirm time; validation lines shown inline (`Dialogs.revealError`).
-  - `MainActivity` — adaptive rail/bottom-navigation placement, retained hide/show fragments keyed by destination, state restoration on rotation/recreation, permission launchers, multi-transport connection dialog/BLE scan dialog/USB permission flow, connection stage/protocol/error/recovery display, CSV/PDF export via `FileProvider`, backup create (plain/encrypted choice, password/confirm validation, 20 MB cap, encrypted detection/password prompt), all-vehicle v2 backup export, restore preview/merge with settings rollback, manual update check with trusted URL restriction.
-- **Permissions/features** — `AndroidManifest.xml` marks Bluetooth, BLE, Wi-Fi and USB host features `required="false"` so Wi-Fi/USB-only devices can install. `BLUETOOTH_SCAN` (`neverForLocation`) is used for the user-initiated BLE scan; `ACCESS_NETWORK_STATE` is used to choose/bind the Wi-Fi network; USB uses per-device runtime permission rather than a manifest permission. `INTERNET` serves local Wi-Fi TCP adapter sockets, the manual app update check and the explicit HTTPS-only catalogue refresh; cleartext HTTP remains disabled.
-- **Threading** — coordinator loop and Room operations run on `Dispatchers.Default`; all socket/GATT/USB/transport I/O runs on `Dispatchers.IO`; GATT operations are additionally serialised by a coroutine `Mutex`; BLE scan callbacks and USB permission callbacks are marshalled to the main thread. UI collects StateFlows with `repeatOnLifecycle(STARTED)` on `lifecycleScope`/`viewLifecycleOwner.lifecycleScope`. Report/backup file I/O uses `lifecycleScope.launch { withContext(IO) { ... } }`.
+- **`VoltApp` / `AppGraph`** — manual DI: Room DB, repository, settings store, theme controller,
+  Bluetooth/BLE/Wi-Fi/USB facades, alert notifier, OBD session manager, telemetry coordinator.
+- **Theme (`VoltPalette`)** — Royal Obsidian tokens:
+  - NIGHT: background gradient `#02050B → #071124 → #02050B`, glass `#0D192E → #060D1A`,
+    border `#2B4A78` (1.2 dp), text `#FFFFFF` / `#CBD5E1` / `#94A3B8`, gold highlight `#FFF3BD`,
+    bright `#F8D568`, royal accent `#D4AF37`, bronze `#785314`; sapphire `#2997FF`/`#38BDF8`/
+    `#1D6BFF`; gauge spectrum `#00E676 → #32E65C → #E6FF2E → #FFD54F → #F59E0B → #EF4444`;
+    hero sheen `#3B82F6`, top sheen `#4DFFFFFF`. Radii: hero 20 dp, cards 14 dp, vehicle pill 22 dp.
+  - Defaults: Night + Royal Champagne Gold accent, economy scale max 50 km/L, demo mode OFF.
+    Day and Stealth variants and optional Electric Sapphire accent remain; Stealth stays muted
+    deep sapphire with no bright white. Accent/theme are backed up.
+- **`TelemetryCoordinator` / `DemoTelemetry` / `Alerts`** — single 250 ms loop; in **Demo Mode**
+  deterministic animated curves supply exact reference values (avg 26.9 km/L, range 354 km,
+  instant `-- km/L`, current trip 24.8 km, fuel consumed 0.8 L, RPM 812, coolant 87 °C, outside
+  28 °C), no Room writes, no real history/fuel/health/alert contamination, DTC scans blocked, and
+  disabling restores the real state. Alerts use nullable verified per-vehicle limits:
+  `AlertEvaluator` never invents a redline/coolant alarm when limits are unknown; unverified
+  elevated coolant (≥100 °C) is informational and links to Garage/Vehicle Settings.
+- **Saved state/backup** — `AppSettings` adds `economyScaleMaxKmPerL`, verified limits and
+  `localPhotoUri`; `SettingsStore` keeps per-vehicle values synced with Room and preserves the
+  selected adapter target separately; `VehicleSettings` maps verified limits/photo.
+- **Shell (`MainActivity` + `activity_main.xml`)** — single obsidian background, content container
+  plus pinned `LuxuryGoldBottomDock`. No side rail, no collapsing hero, no duplicate menu.
+  - **Wide (≥720 dp)**: six dock destinations around a raised gold-bezel “V” medallion —
+    Drive/Health/Garage | V | Insights/History/Settings.
+  - **Compact (<720 dp)**: Drive/Health · V · Garage/Settings; medallion opens the premium
+    Command & Navigation Hub (Insights, History, Connect/Reconnect, Log Refuel, Reset Session,
+    Toggle Demo Mode, Quick DTC Scan). V highlights when Insights/History is active.
+  - Insets applied to the shell; dock medallion overlaps without clipping; fragments retained by
+    destination and restored on configuration change. In-place configuration handling covers
+    ALL fragments (no dead `AdvancedFragment`/`EngineFragment` references).
+- **Custom Canvas views (original, no external raster artwork)** — preallocated paints/paths and
+  cached shaders only; no blur/`RenderEffect`; animations pause when hidden/backgrounded; lint
+  has 0 `DrawAllocation` warnings for these:
+  - `AverageEconomyArcView` — 270° open arc (start 135°) with emerald→lime→gold→bronze sweep,
+    gold pump glyph, tabular white value, `km/L`, `--.-` when unavailable.
+  - `FuelEconomyScaleView` — gold ascending-bars icon, 0–max scale (default 0/20/40/50 major,
+    10/30 minor), glass track `#0E1A2C`/`#263B59`, emerald→lime fill, white triangle marker at
+    exactly the same value fraction.
+  - `HeroCarShowcaseView` — original dark-studio front-facing vehicle Canvas artwork selected by
+    brand/model/year → body style → silhouette, electric-blue headlight halo/streaks, dynamic
+    light-blue model plate (e.g. “i20”), optional local Garage photo via persistable SAF URI.
+  - `LuxuryGoldBottomDock` — obsidian gradient bar, curved metallic gold top line + restrained
+    glow, active warm translucent gold glass item, raised medallion.
+  - `CenterZeroTrimGaugeView` — centred-zero `-25%..+25%` STFT/LTFT gauge.
+  - `RoyalIconView`, `NavIconView`, `VoltBrandLogoView`, `MiniTelemetryGaugeView`, `ScanRadarView`.
+- **Screens** (all Royal Obsidian glass/gold, tokens via `Ui.glass`/`Ui.goldBackground`):
+  - **DRIVE** (`DashboardFragment`, programmatic single root): wide 1024×600 layout has
+    `TopStatusBar` 56 dp, weighted hero row (28% `AverageEconomyArcView`, 44% economy scale with
+    split Driving Range / Instant Economy sub-card, 28% `HeroCarShowcaseView`), 80 dp 4-card
+    telemetry strip (Current Trip, Fuel Consumed, Engine RPM, Coolant Temp) and 74 dp dock with
+    no global ScrollView. Compact portrait uses a ScrollView with compact top bar, Arc 52% / Car
+    48% hero row, scale, split range/instant card, 2×2 telemetry grid; dock stays pinned.
+    Top bar: original gold roof-swoosh “VOLT AutoScan” logo, hairline, tappable connection
+    indicator (green/amber/muted; status/adapter/transport/“Tap to connect”), vehicle pill
+    (active vehicle, chevron, no debug/PARK text), outside temperature only from PID `0146`
+    (`--°C` if unavailable), live local clock/short date. Range only from valid `012F` plus
+    reliable consumption; never invented. RPM/coolant colour/alerts only from verified limits.
+  - **HEALTH** (`HealthFragment` + `fragment_health.xml`): premium glass hero with separate
+    Score / Confidence / Information Gaps, verified-only `-- / Not Verified`, dedicated Adapter
+    & PID Health sheet with sanitized log, DTC diagnostics/clear with explicit confirmation and
+    warning, no inline raw PID dump, deduplicated rate-limited snapshots, maintenance shortcut.
+  - **GARAGE** (`GarageFragment`): dark-glass vehicle cards with gold active border, clean
+    Brand/Model/Year/Fuel/Displacement/fuel facts, catalog picker preserved (search/recent/
+    popular/provenance/manual fallback), calibration slider −20%..+20%, tank capacity, optional
+    verified redline/coolant warn/critical limits, optional local photo, clear active selection;
+    ordinary add/edit/delete/switch never speed-locked.
+  - **INSIGHTS** (`InsightsFragment`): responsive dark-glass meter grid (3 cols wide, 2 portrait)
+    using sapphire/gold icons and lightweight Canvas meters with `OPTIMAL`/`WARM`/`HIGH`/`IDLE`/
+    `N/A` badges; no universal unsupported diagnostic thresholds.
+  - **HISTORY** (`HistoryFragment`): glass tabs/rows, trip timeline, refuel timeline, diagnostic
+    history, paginated PDF export, CSV export, local `.volt` backup/restore via SAF.
+  - **SETTINGS / dialogs** (`SettingsFragment`, `Dialogs`, `Ui.DialogHost`): capped ~85% dialog
+    with header → weighted ScrollView body → pinned footer (Cancel + gold Save); one alert-chime
+    setting; no raw hex/rail-side/dashboard-style controls; verified limits are per-vehicle in
+    Garage; Night/Day/Stealth and optional Sapphire accent.
+- **Manual update flow** — HTTPS-only URL validation/trusted release check; opens browser links
+  rather than downloading/installing APKs.
 
 ## Data flow summary
 
 ```
 Bluetooth Classic RFCOMM ─ BluetoothSppTransport ─┐
 BLE GATT ───────────────── BleGattTransport ──────┤
-Wi-Fi TCP ──────────────── TcpObdTransport ───────┼─> ObdSessionManager ── StateFlow<Measurement/SensorRecord/SessionState>
-USB serial (4 chipsets) ── UsbSerialTransport ────┘          │   (stages, AdapterDriver, VehicleProtocol)
-                                                              │
-                                                     TelemetryCoordinator (250 ms loop)
+Wi-Fi TCP ──────────────── TcpObdTransport ───────┼─> ObdSessionManager ── StateFlows (measurements/session)
+USB serial (4 chipsets) ── UsbSerialTransport ────┘          │
+                                                     TelemetryCoordinator (250 ms loop, demo-isolated)
                                           ┌──────────────────┼───────────────┬────────────────┐
                                    FuelCalculator    TripTracker   HealthCalculator   AlertEvaluator
                                           │                  │               │                 │
@@ -93,11 +230,19 @@ USB serial (4 chipsets) ── UsbSerialTransport ────┘          │  
                                           │       completed trips (Room)            AlertNotifier
                                           └──────────────────┴───────────────┴────────────────┘
                                                               │ StateFlows
-                                                    MainActivity / Fragments / Dialogs
+                                               MainActivity + Dock / Fragments / Dialogs
                                                               │
-                                                    VoltRepository (Room) ── Reports / Backup JSON / Encrypted envelope
+                                                    VoltRepository (Room v6) ── Reports / `.volt` Backup / CSV / PDF
 ```
 
-All transports share the same ELM327 client, parser, sensor discovery, monitor engine,
-diagnostics and fuel/health engines. See [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md)
-for the honest adapter/interface matrix and hardware verification status.
+## Visual verification gate (blocked)
+
+The mandatory rendered visual gate (real 1024×600 @160 dpi Demo preview vs
+`docs/design/target_dashboard.png`, plus compact portrait) is **BLOCKED** in this environment:
+- **Path B (real device/adb)**: bundled `android-sdk/platform-tools/adb` is an x86-64 ELF
+  requiring `/lib64/ld-linux-x86-64.so.2`; host is Android aarch64 Termux → `Exec format error`.
+  No host `adb` and no connected device.
+- **Path A (JVM native renderer)**: no Robolectric/Paparazzi artifacts in the offline Gradle
+  cache (only `com.android.tools.layoutlib`), host is aarch64.
+
+No screenshots were fabricated; no `v4.0.0` tag/release was produced. See `docs/RELEASE.md`.

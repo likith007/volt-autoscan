@@ -189,6 +189,11 @@ object BackupCodec {
         put("catalogueSource", v.catalogueSource); put("catalogueProvenance", v.catalogueProvenance)
         put("isCustom", v.isCustom); put("displacementSource", v.displacementSource)
         put("catalogueDisplacementCc", v.catalogueDisplacementCc)
+        // Additive v6 optional verified limits and local garage photo.
+        putNullable("verifiedRedlineRpm", v.verifiedRedlineRpm)
+        putNullable("verifiedCoolantWarnC", v.verifiedCoolantWarnC)
+        putNullable("verifiedCoolantCriticalC", v.verifiedCoolantCriticalC)
+        putNullable("localPhotoUri", v.localPhotoUri)
     }
 
     private fun tripToJson(t: TripEntity): JSONObject = JSONObject().apply {
@@ -349,6 +354,10 @@ object BackupCodec {
             isCustom = o.optBool("isCustom", false),
             displacementSource = KnownDisplacementSources.firstOrNull { it.equals(o.optString("displacementSource", "CATALOGUE"), ignoreCase = true) } ?: "USER_ENTERED",
             catalogueDisplacementCc = o.optFiniteDouble("catalogueDisplacementCc")?.takeIf { it in 0.0..10_000.0 } ?: 0.0,
+            verifiedRedlineRpm = if (o.has("verifiedRedlineRpm") && !o.isNull("verifiedRedlineRpm")) o.optInt("verifiedRedlineRpm", 0).takeIf { it in 1000..12000 } else null,
+            verifiedCoolantWarnC = if (o.has("verifiedCoolantWarnC") && !o.isNull("verifiedCoolantWarnC")) o.optInt("verifiedCoolantWarnC", 0).takeIf { it in 60..130 } else null,
+            verifiedCoolantCriticalC = if (o.has("verifiedCoolantCriticalC") && !o.isNull("verifiedCoolantCriticalC")) o.optInt("verifiedCoolantCriticalC", 0).takeIf { it in 70..150 } else null,
+            localPhotoUri = o.optNullableString("localPhotoUri")?.take(500)?.ifBlank { null },
         )
         if (v.displacementCc !in 50.0..10_000.0) throw BackupException("Backup contains a vehicle with invalid displacement")
         if (v.cylinders !in 1..16) throw BackupException("Backup contains a vehicle with invalid cylinder count")

@@ -10,12 +10,17 @@ enum class AlertLevel(val label: String) {
     WARNING("Warning"), CRITICAL("Critical")
 }
 
+/**
+ * Passive alert limits. Coolant and RPM limits are vehicle-specific and optional: null (the
+ * default) means unverified, so no redline or overheating alarm is invented from generic
+ * assumptions. Only a value the user has verified for the active vehicle enables those alarms.
+ */
 data class AlertThresholds(
-    val coolantWarnC: Double = 100.0,
-    val coolantCriticalC: Double = 105.0,
+    val coolantWarnC: Double? = null,
+    val coolantCriticalC: Double? = null,
     val voltageLowV: Double = 11.8,
     val voltageHighV: Double = 15.2,
-    val rpmHigh: Double = 5500.0,
+    val rpmHigh: Double? = null,
 )
 
 data class ActiveAlert(
@@ -37,18 +42,20 @@ object AlertEvaluator {
         fun f(v: Double, decimals: Int = 1) = String.format(Locale.US, "%.${decimals}f", v)
 
         usable.value(TelemetryMapper.PID_COOLANT)?.let { c ->
+            val warn = thresholds.coolantWarnC
+            val crit = thresholds.coolantCriticalC
             when {
-                c >= thresholds.coolantCriticalC -> out.add(
+                crit != null && c >= crit -> out.add(
                     ActiveAlert(
                         key = "coolant_critical", title = "Coolant overheating",
-                        message = "Coolant ${f(c)} °C (critical threshold ${f(thresholds.coolantCriticalC, 0)} °C). Stop safely as soon as traffic allows and switch off the engine.",
+                        message = "Coolant ${f(c)} °C (verified critical threshold ${f(crit, 0)} °C). Stop safely as soon as traffic allows and switch off the engine.",
                         level = AlertLevel.CRITICAL,
                     )
                 )
-                c >= thresholds.coolantWarnC -> out.add(
+                warn != null && c >= warn -> out.add(
                     ActiveAlert(
                         key = "coolant_high", title = "Coolant temperature high",
-                        message = "Coolant ${f(c)} °C (warning threshold ${f(thresholds.coolantWarnC, 0)} °C). Monitor closely and reduce load.",
+                        message = "Coolant ${f(c)} °C (verified warning threshold ${f(warn, 0)} °C). Monitor closely and reduce load.",
                         level = AlertLevel.WARNING,
                     )
                 )
@@ -76,12 +83,13 @@ object AlertEvaluator {
             }
         }
 
+        val rpmLimit = thresholds.rpmHigh
         usable.value(TelemetryMapper.PID_RPM)?.let { rpm ->
-            if (rpm > thresholds.rpmHigh) {
+            if (rpmLimit != null && rpm > rpmLimit) {
                 out.add(
                     ActiveAlert(
                         key = "rpm_high", title = "Engine speed high",
-                        message = "Engine speed ${f(rpm, 0)} rpm is above ${f(thresholds.rpmHigh, 0)} rpm.",
+                        message = "Engine speed ${f(rpm, 0)} rpm is above the verified redline ${f(rpmLimit, 0)} rpm.",
                         level = AlertLevel.WARNING,
                     )
                 )

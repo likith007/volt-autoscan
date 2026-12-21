@@ -131,7 +131,7 @@ class HistoryFragment : Fragment() {
                 text = t.label
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                setTextColor(if (selected) p.accent else p.textSecondary)
+                setTextColor(if (selected) p.onAccent else p.textSecondary)
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
@@ -139,14 +139,13 @@ class HistoryFragment : Fragment() {
                 minimumHeight = ctx.dpInt(48)
                 setPadding(ctx.dpInt(14), ctx.dpInt(8), ctx.dpInt(14), ctx.dpInt(8))
                 background = Ui.ripple(
-                    Ui.rounded(
-                        if (selected) p.accentSoft else p.surface,
-                        ctx.dp(999f),
-                        if (selected) p.accent else p.outline,
-                        ctx.dpInt(1),
-                    ),
-                    p.accent,
-                    0.18f,
+                    if (selected) {
+                        Ui.goldBackground(ctx, p)
+                    } else {
+                        Ui.glass(ctx, p, 999f)
+                    },
+                    if (selected) p.onAccent else p.accent,
+                    0.20f,
                 )
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = ctx.dpInt(6)
@@ -214,7 +213,7 @@ class HistoryFragment : Fragment() {
         binding.historyEmpty.setTextColor(p.textSecondary)
 
         binding.resetTotalsButton.background = Ui.ripple(
-            Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)),
+            Ui.glass(ctx, p, 10f),
             p.accent,
             0.18f,
         )
@@ -229,7 +228,7 @@ class HistoryFragment : Fragment() {
         binding.historyRefuelButton.visibility = if (tab == Tab.REFUELS) View.VISIBLE else View.GONE
         binding.historyRefuelButton.setTextColor(p.accent)
         binding.historyRefuelButton.background = Ui.ripple(
-            Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)),
+            Ui.glass(ctx, p, 10f),
             p.accent,
             0.18f,
         )
@@ -269,7 +268,7 @@ class HistoryFragment : Fragment() {
                 Tab.REFUELS -> "No refuels logged yet. Use Log refuel (or SETTINGS → Refuel log) — refuelling is tracked separately from fuel consumed by trips."
                 Tab.DTC -> "No diagnostic scans stored yet. Go to HEALTH → DIAGNOSTICS → Scan trouble codes while connected."
                 Tab.HEALTH -> "No health snapshots saved yet. Snapshots are recorded when an assessment is available and changes (or at most every 60 s)."
-                Tab.MAINTENANCE -> "No maintenance items yet. Use HEALTH → DIAGNOSTICS → Maintenance log & reminders."
+                Tab.MAINTENANCE -> "No maintenance items yet. Use HEALTH → Maintenance log & reminders."
                 Tab.DATA -> ""
             }
         } else {
@@ -560,7 +559,7 @@ class HistoryAdapter(private val paletteProvider: () -> VoltPalette) : RecyclerV
             4 -> p.critical
             else -> p.textSecondary
         }
-        holder.binding.root.background = Ui.rounded(p.surface, ctx.dp(14f), p.outline, ctx.dpInt(1))
+        holder.binding.root.background = Ui.glass(ctx, p, 14f)
         holder.binding.rowTitle.text = row.title
         holder.binding.rowTitle.setTextColor(p.textPrimary)
         if (row.badge.isBlank()) {
@@ -569,7 +568,7 @@ class HistoryAdapter(private val paletteProvider: () -> VoltPalette) : RecyclerV
             holder.binding.rowBadge.visibility = View.VISIBLE
             holder.binding.rowBadge.text = row.badge
             holder.binding.rowBadge.setTextColor(badgeColor)
-            holder.binding.rowBadge.background = Ui.rounded(p.surfaceAlt, ctx.dp(999f), badgeColor, ctx.dpInt(1))
+            holder.binding.rowBadge.background = Ui.rounded(p.glassBottom, ctx.dp(999f), badgeColor, ctx.dpInt(1))
         }
         holder.binding.rowSubtitle.text = row.subtitle
         holder.binding.rowSubtitle.setTextColor(p.textSecondary)
@@ -595,7 +594,7 @@ class HistoryAdapter(private val paletteProvider: () -> VoltPalette) : RecyclerV
                     isClickable = true
                     isFocusable = true
                     setPadding(ctx.dpInt(14), 0, ctx.dpInt(14), 0)
-                    background = Ui.ripple(Ui.rounded(p.accentSoft, ctx.dp(10f), p.accent, ctx.dpInt(1)), p.accent, 0.20f)
+                    background = Ui.ripple(Ui.glass(ctx, p, 10f), p.accent, 0.20f)
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctx.dpInt(48)).apply {
                         topMargin = ctx.dpInt(4)
                     }

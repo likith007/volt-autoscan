@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomPidEntity::class,
         CatalogueCacheEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class VoltDatabase : RoomDatabase() {
@@ -69,9 +69,16 @@ abstract class VoltDatabase : RoomDatabase() {
             }
         }
 
+        /** Room schema v5 -> v6: optional verified RPM/coolant limits and local garage photo URI. */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (statement in VoltMigrations.V5_TO_V6) db.execSQL(statement)
+            }
+        }
+
         fun build(context: Context): VoltDatabase =
             Room.databaseBuilder(context.applicationContext, VoltDatabase::class.java, DATABASE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

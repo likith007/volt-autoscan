@@ -1,9 +1,15 @@
 # Physical device validation checklist
 
-**Status: PARTIAL.** The only real-device UI validation was the 1.0.1 baseline; **2.0.0–4.0.0
-(garage, per-vehicle settings, migrations, backup schema v2/v3+ fields, Royal Obsidian UI,
-six-destination navigation, responsive layouts, artwork, catalogue picker, insights and Room
-v5 catalogue cache) are not yet validated on a device**.
+**Status: PARTIAL / 4.0.0 VISUAL GATE BLOCKED.** The only real-device UI validation was the
+1.0.1 baseline; **2.0.0–4.0.0 (garage, per-vehicle settings, Room v5/v6 migrations, backup
+schema v2 additive fields, Royal Obsidian 4.0.0 bottom dock and 1024×600/compact DRIVE layouts,
+secondary screens/dialogs, Canvas artwork, catalogue picker, insights and verified safety limits)
+are not yet validated on a device**. The mandatory 4.0.0 visual gate is blocked in this
+environment: bundled SDK `adb` is an x86-64 binary failing with `Exec format error` on aarch64
+Termux, no host `adb`/device is attached, and Robolectric/Paparazzi is unavailable offline. No
+screenshots were fabricated and no `v4.0.0` tag/release was created. To unblock, connect a device
+with `adb connect <device-ip>:<port>` on a working host and capture the real Demo preview at
+1024×600 @160 dpi plus compact portrait.
 
 - **K2501 UI:** validated on a real K2501 head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi) with the 1.0.1 debug APK — splash, dashboard/rail, full-screen edge-to-edge behaviour, QUICK drawer, About/vehicle-profile dialog, encrypted-backup dialog and inline validation error were exercised; no crash occurred.
 - **K2501 Bluetooth Classic + ELM327:** **BLOCKED by the head-unit ROM** (standard Android Bluetooth stack is stripped/stuck; see diagnosis below).
@@ -90,10 +96,10 @@ The user reported that a Bluetooth 2.1 ELM327 scanner does not appear in Android
 ## D. Safe-drive lockout
 
 - [ ] Stationary with fresh speed 0: lock pill shows PARKED; Refuel, Settings vehicle/fuel fields, Maintenance add/complete/delete, DTC Clear, Reset Current Session, Reset Totals enabled.
-- [ ] Speed missing at startup: lock pill shows LOCKED with reason; all above actions show locked dialog.
-- [ ] Speed reading becomes stale (>3 s): lock engages and edit actions are rejected.
-- [ ] Drive above 5 km/h: lock engages; settings/dialogs already open reject save at confirm; DTC clear fails coordinator re-check.
-- [ ] While locked/driving: live telemetry, passive alerts, alert acknowledge, MODE (NIGHT/DAY/STEALTH/rail side) still work.
+- [ ] Speed missing at startup: no lock pill is invented; Garage/Settings/reports/backup/restore/session reset stay usable, while manual DTC clear stays gated with an explicit speed-unavailable reason.
+- [ ] Speed reading becomes stale (>3 s): only the unsafe actions above remain gated; ordinary vehicle editing is not blocked.
+- [ ] Drive above 5 km/h: unsafe actions gated and DTC clear fails coordinator re-check; Garage/Settings edits and dialogs still save.
+- [ ] While locked/driving: live telemetry, passive alerts, alert acknowledge and MODE (NIGHT/DAY/STEALTH + optional Sapphire accent) still work. Routine Garage/Settings edits are never speed-locked; only fresh live ECU speed >5 km/h gates the documented unsafe actions.
 - [ ] Speed returns to 0 with fresh reading: lock releases.
 
 ## E. Fuel, trip and health
@@ -139,10 +145,21 @@ The user reported that a Bluetooth 2.1 ELM327 scanner does not appear in Android
 - [ ] Default profile shows 2011 Hyundai i20 PB 1.2 Kappa MPI, 1197 cc, 4 cylinders, E10, VE 82%, calibration 1.00; About/Vehicle profile dialog presents facts separately from assumptions.
 - [ ] While parked: change vehicle name, displacement, cylinders, fuel blend E0/E10/E20, VE, calibration, price, currency, gauge max, coolant warn/critical, voltage low/high, RPM warning; invalid values rejected with clear messages (e.g. critical ≤ warning); valid values persist across app restart and affect fuel/health/alerts accordingly.
 - [ ] Change vehicle/fuel values with engine running above 5 km/h or stale speed: fields disabled and save rejected.
-- [ ] Display mode and rail side persist across restart; STEALTH wakes on alerts.
+- [ ] Display mode and accent choice persist across restart; STEALTH wakes on alerts. Legacy rail-side/dashboard-style controls are absent from the 4.0 UI.
 
 ## J. Performance and stability
 
 - [ ] 30+ minutes continuous monitoring on K2501/phone: no ANR, memory growth or adapter buffer corruption; logcat free of repeated exceptions.
 - [ ] Rotation / Activity recreation during monitoring and with dialogs open: no crash, telemetry continues, dialogs dismiss cleanly, active trip not duplicated.
 - [ ] Low battery / charging voltage variations display correctly and trigger/clear alerts appropriately.
+
+## 4.0.0 visual verification gate (BLOCKED)
+
+- [ ] Real rendered DRIVE dashboard captured at exactly 1024×600 @160 dpi in isolated Demo Mode showing the reference values and active Hyundai i20, compared against `docs/design/target_dashboard.png` (`build/visual-audit/compare_target_vs_actual.png`).
+- [ ] Compact portrait DRIVE render captured and checked for no clipping/overlap/zero-height cells.
+- [ ] Wide (≥720 dp) dock shows Drive/Health/Garage | V | Insights/History/Settings; compact dock shows Drive/Health · V · Garage/Settings with V opening the Command & Navigation Hub (7 actions); raised V medallion overlaps without clipping.
+- [ ] HEALTH glass hero separates Score / Confidence / Information Gaps; offline shows `-- / Not Verified`; Adapter & PID Health opens as its own sheet with sanitized log and no inline raw PID dump.
+- [ ] GARAGE cards show clean Brand/Model/Year/Fuel/Displacement facts, gold active border, calibration slider, tank capacity, optional verified limits and local photo, with no raw `USER_ENTERED` debug strings; catalogue picker still works.
+- [ ] INSIGHTS uses 3 columns wide / 2 columns portrait, badges `OPTIMAL`/`WARM`/`HIGH`/`IDLE`/`N/A`, centre-zero STFT/LTFT gauge; HISTORY tabs/PDF/CSV/`.volt` backup-restore; SETTINGS/dialogs header → scroll → pinned Cancel + gold Save within ~85% height.
+- [ ] Demo Mode OFF by default, visibly `DEMO · SIMULATED`, exact reference values, zero Room/history/health/alert writes, DTC scans blocked, disabling restores real state.
+- **Current status: BLOCKED in this environment** — bundled `adb` is x86-64 (`Exec format error` on aarch64 Termux), no host `adb`/device, and no offline Robolectric/Paparazzi runtime. No screenshots were fabricated and no `v4.0.0` tag/release was created. Unblock using a working host with `adb connect <device-ip>:<port>`.

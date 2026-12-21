@@ -1,16 +1,16 @@
 <resources>
     <style name="AppTheme" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/night_accent</item>
-        <item name="colorPrimaryVariant">@color/night_accent_soft</item>
-        <item name="colorSecondary">@color/night_accent</item>
-        <item name="colorSurface">@color/night_surface</item>
-        <item name="colorOnSurface">@color/night_text</item>
-        <item name="android:windowBackground">@color/night_bg</item>
-        <item name="android:statusBarColor">@color/night_bg</item>
-        <item name="android:navigationBarColor">@color/night_bg</item>
+        <item name="colorPrimary">@color/gold_royal</item>
+        <item name="colorPrimaryVariant">@color/gold_bronze</item>
+        <item name="colorSecondary">@color/sapphire_light</item>
+        <item name="colorSurface">@color/glass_top</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="android:windowBackground">@drawable/bg_obsidian</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/night_accent</item>
+        <item name="android:colorAccent">@color/gold_royal</item>
     </style>
 
     <style name="SplashTheme" parent="AppTheme">

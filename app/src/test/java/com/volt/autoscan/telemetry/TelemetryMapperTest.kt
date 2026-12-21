@@ -233,8 +233,13 @@ class AlertsAndSettingsTest {
 
     @Test fun coolantVoltageAndRpmAlertsRespectThresholdsAndEngineState() {
         val now = 10_000L
+        val verified = AlertThresholds(coolantWarnC = 100.0, coolantCriticalC = 105.0, rpmHigh = 5500.0)
+        // Unverified defaults never invent coolant/RPM alarms.
+        val unverified = AlertThresholds()
+        assertTrue(AlertEvaluator.evaluate(TelemetryMapper.usable(mapOf(0x05 to m(0x05, 121.0, now - 1000)), now), unverified, true).isEmpty())
+        assertTrue(AlertEvaluator.evaluate(TelemetryMapper.usable(mapOf(0x0C to m(0x0C, 6100.0, now - 100)), now), unverified, true).isEmpty())
         val hot = TelemetryMapper.usable(mapOf(0x05 to m(0x05, 121.0, now - 1_000), 0x0C to m(0x0C, 900.0, now - 100)), now)
-        val alerts = AlertEvaluator.evaluate(hot, AlertThresholds(), engineRunning = true)
+        val alerts = AlertEvaluator.evaluate(hot, verified, engineRunning = true)
         val coolant = alerts.first { it.key == "coolant_critical" }
         assertEquals(AlertLevel.CRITICAL, coolant.level)
         assertTrue(coolant.message.contains("121.0"))
@@ -242,23 +247,23 @@ class AlertsAndSettingsTest {
         assertFalse(alerts.any { it.key == "coolant_high" })
 
         val warm = TelemetryMapper.usable(mapOf(0x05 to m(0x05, 103.0, now - 1_000)), now)
-        assertEquals(listOf("coolant_high"), AlertEvaluator.evaluate(warm, AlertThresholds(), true).map { it.key })
+        assertEquals(listOf("coolant_high"), AlertEvaluator.evaluate(warm, verified, true).map { it.key })
 
         val normal = TelemetryMapper.usable(mapOf(0x05 to m(0x05, 88.0, now - 1_000)), now)
-        assertTrue(AlertEvaluator.evaluate(normal, AlertThresholds(), true).isEmpty())
+        assertTrue(AlertEvaluator.evaluate(normal, verified, true).isEmpty())
 
         val lowV = TelemetryMapper.usable(mapOf(0x42 to m(0x42, 11.7, now - 1_000)), now)
-        assertTrue(AlertEvaluator.evaluate(lowV, AlertThresholds(), engineRunning = true).any { it.key == "voltage_low" })
+        assertTrue(AlertEvaluator.evaluate(lowV, verified, engineRunning = true).any { it.key == "voltage_low" })
         val boundaryV = TelemetryMapper.usable(mapOf(0x42 to m(0x42, 11.8, now - 1_000)), now)
-        assertTrue(AlertEvaluator.evaluate(boundaryV, AlertThresholds(), engineRunning = true).none { it.key == "voltage_low" })
+        assertTrue(AlertEvaluator.evaluate(boundaryV, verified, engineRunning = true).none { it.key == "voltage_low" })
         // With engine not confirmed running, low voltage is NOT alerted as a charging fault.
-        assertTrue(AlertEvaluator.evaluate(lowV, AlertThresholds(), engineRunning = false).isEmpty())
-        assertTrue(AlertEvaluator.evaluate(lowV, AlertThresholds(), engineRunning = null).isEmpty())
+        assertTrue(AlertEvaluator.evaluate(lowV, verified, engineRunning = false).isEmpty())
+        assertTrue(AlertEvaluator.evaluate(lowV, verified, engineRunning = null).isEmpty())
         val highV = TelemetryMapper.usable(mapOf(0x42 to m(0x42, 15.6, now - 1_000)), now)
-        assertTrue(AlertEvaluator.evaluate(highV, AlertThresholds(), engineRunning = true).any { it.key == "voltage_high" })
+        assertTrue(AlertEvaluator.evaluate(highV, verified, engineRunning = true).any { it.key == "voltage_high" })
 
         val highRpm = TelemetryMapper.usable(mapOf(0x0C to m(0x0C, 6100.0, now - 100)), now)
-        assertTrue(AlertEvaluator.evaluate(highRpm, AlertThresholds(), true).any { it.key == "rpm_high" })
+        assertTrue(AlertEvaluator.evaluate(highRpm, verified, true).any { it.key == "rpm_high" })
     }
 
     @Test fun criticalDtcProducesCriticalAlertAndSortsFirst() {
@@ -268,12 +273,13 @@ class AlertsAndSettingsTest {
             scanId = 1, timestampMs = 1, code = "P0300", description = "Random / Multiple Cylinder Misfire Detected",
             category = "Engine / Ignition", severity = "CRITICAL", status = "Stored", known = true,
         )
-        val alerts = AlertEvaluator.evaluate(hot, AlertThresholds(), true, listOf(rec))
+        val thresholds = AlertThresholds(coolantWarnC = 100.0, coolantCriticalC = 105.0, rpmHigh = 5500.0)
+        val alerts = AlertEvaluator.evaluate(hot, thresholds, true, listOf(rec))
         assertEquals(AlertLevel.CRITICAL, alerts.first().level)
         assertEquals("dtc_P0300", alerts.first().key)
         // Unknown codes never produce guessed critical alerts.
         val unknown = rec.copy(code = "P1A2B", known = false, severity = "UNKNOWN")
-        assertTrue(AlertEvaluator.evaluate(hot, AlertThresholds(), true, listOf(unknown)).none { it.key.startsWith("dtc_") })
+        assertTrue(AlertEvaluator.evaluate(hot, thresholds, true, listOf(unknown)).none { it.key.startsWith("dtc_") })
     }
 
     @Test fun alertTrackerIsEdgeTriggeredWithHoldWindow() {
@@ -355,9 +361,9 @@ class AlertsAndSettingsTest {
         // Exact Royal Obsidian palette contract: #030508 canvas + muted Deep Sapphire #1E3A8A.
         assertEquals(0xFF030508.toInt(), stealth.background)
         assertEquals(0xFF1E3A8A.toInt(), stealth.accent)
-        assertEquals(0xFF070B14.toInt(), VoltPalette.Night.background)
-        assertEquals(0xFF0F172A.toInt(), VoltPalette.Night.surface)
-        assertEquals(0xFF1E293B.toInt(), VoltPalette.Night.outline)
+        assertEquals(0xFF02050B.toInt(), VoltPalette.Night.background)
+        assertEquals(0xFF0D192E.toInt(), VoltPalette.Night.surface)
+        assertEquals(0xFF2B4A78.toInt(), VoltPalette.Night.outline)
         assertEquals(0xFFD4AF37.toInt(), VoltPalette.Night.accent)
         assertEquals(0xFF38BDF8.toInt(), VoltPalette.SapphireNight.accent)
         assertEquals(0xFFF1F5F9.toInt(), VoltPalette.Day.background)

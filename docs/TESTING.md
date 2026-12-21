@@ -12,18 +12,19 @@
 
 JVM unit tests run on the host JDK (target bytecode 17). JUnit 4 XML reports are written to `<module>/build/test-results/testDebugUnitTest/TEST-*.xml` for Android modules (`:app`, `:core-obd`, `:core-data`) and `core-fuel/build/test-results/test/TEST-*.xml` for the pure-Kotlin `:core-fuel` module. The root `testDebugUnitTest` alias in `build.gradle.kts` depends on `:core-fuel:test`, so `./gradlew testDebugUnitTest` runs every module's unit tests.
 
-**Latest verified result (4.0.0 release candidate, 2026-12-20): 312 tests, 0 failures, 0 errors, 0 skipped.**
+**Latest verified result (4.0.0 Royal Obsidian rebuild, 2026-12-21): 313 tests, 0 failures, 0 errors, 0 skipped.**
 
-Lint result for the same run: **0 errors**, 9 warnings (`:app` 3, `:core-obd` 3, `:core-data` 3:
-inlined API 29 FGS constant, ChromeOS x86_64 ABI note and nested weights in `:app`;
-dependency/KAPT suggestions in core modules). Dependency/tooling upgrades were intentionally not
-applied.
+Lint result for the same run: **0 errors**, 39 warnings (`:app` 33, `:core-obd` 3, `:core-data` 3:
+31 unused legacy resources, inlined API 29 FGS constant and ChromeOS x86_64 ABI note in `:app`;
+dependency/KAPT upgrade suggestions in core modules). Dependency/tooling upgrades were
+intentionally not applied. All `DrawAllocation` and `UseCompatLoadingForDrawables` warnings from
+the new Canvas views were eliminated (32 → 0 and 16 → 0).
 
 Counts per module (from the final XML reports):
 
 - `:core-obd` — **119**
 - `:core-fuel` — **78**
-- `:core-data` — **43**
+- `:core-data` — **44**
 - `:app` — **72**
 
 Use `--rerun-tasks` (or delete build directories) when verifying launcher resources; incremental resource merging may miss changes in this Termux environment.
@@ -59,7 +60,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 
 `DriveLock` and `DisplaySmoother` behaviour is exercised inside `FuelCalculatorTest`/`TripTrackerTest` and through app-level tests (`AlertsAndSettingsTest`).
 
-### `:core-data` — 43 tests
+### `:core-data` — 44 tests
 
 | Class | Tests | Coverage |
 | --- | --- | --- |
@@ -67,7 +68,7 @@ Use `--rerun-tasks` (or delete build directories) when verifying launcher resour
 | `ReportExporterTest` | 6 | CSV headers/escaping/rows for all sections, PDF signature/xref/EOF/structure sanity, report summary statistics separate from consumed fuel, deterministic UTC ordering, pagination, empty reports. |
 | `UpdateCheckerTest` | 2 | GitHub release JSON parsing (valid, drafts/prereleases, missing tag/assets) and semantic version comparison. |
 | `EncryptedBackupTest` | 9 | Encrypted round-trip and decryption back to plaintext backup; random salt/IV per encryption; wrong password rejection; tampered header/ciphertext detection; malformed/unsupported/out-of-range envelope rejection; password length/iteration validation; plaintext backup compatibility. |
-| `RoomMigrationTest` | 5 | Executes the exact production `V1_TO_V2`, `V2_TO_V3`, `V3_TO_V4` and `V4_TO_V5` statements against committed schema fixtures with a real SQLite engine; verifies vehicle/app-state seeding, row preservation and `vehicleId` scoping, active-trip re-keying, indexes, v2 schema tables, catalogue columns, `custom_pids` table, `tripStatus` and the v5 `catalogue_cache` table. |
+| `RoomMigrationTest` | 6 | Executes the exact production `V1_TO_V2`, `V2_TO_V3`, `V3_TO_V4`, `V4_TO_V5` and `V5_TO_V6` statements against committed schema fixtures with a real SQLite engine; verifies vehicle/app-state seeding, row preservation and `vehicleId` scoping, active-trip re-keying, indexes, v2 schema tables, catalogue columns, `custom_pids` table, `tripStatus`, the v5 `catalogue_cache` table and v6 additive `verifiedRedlineRpm`/`verifiedCoolantWarnC`/`verifiedCoolantCriticalC`/`localPhotoUri` columns without touching existing rows. |
 | `BackupTextReaderTest` | 5 | 20,000,000-char import accepted, 20,000,001 rejected with the “limit 20 MB” message, smaller limits enforced and clean reads. |
 
 ### `:app` — 72 tests
@@ -99,9 +100,9 @@ On a real **K2501** head unit (Android 10/API 29, ARMv7, 1024×600, 160 dpi, roo
 - QUICK drawer, About dialog (new logo/branding + vehicle profile facts/assumptions) and encrypted-backup dialog including validation error were exercised; no crash/FATAL EXCEPTION in logcat.
 - K2501 standard Bluetooth stack was confirmed broken at the ROM level (details/evidence in `DEVICE_VALIDATION.md`) — not an app test failure.
 
-**3.0.x/4.0.0 Royal Obsidian UI, six-destination navigation, responsive portrait/landscape/tablet
-layouts, artwork rendering, catalogue picker, new diagnostics dialogs and custom-PID flows have not
-been visually validated on a device.** The garage, per-vehicle settings, Room migrations on a real
+**4.0.0 Royal Obsidian UI (bottom dock, 1024×600 DRIVE layout, compact portrait, secondary
+screens/dialogs, Canvas artwork rendering) has not been visually validated on a device or JVM
+renderer; the visual gate is BLOCKED as described above.** The garage, per-vehicle settings, Room migrations on a real
 install with data (including v4→v5), and v1/v2 backup restore with additive v3 fields also require
 on-device validation. Provider catalogue refresh has only been tested with fake provider/cache
 implementations and URL/size/schema validation; no live external provider was exercised.
@@ -116,6 +117,7 @@ implementations and URL/size/schema validation; no live external provider was ex
 - Instrumented Android UI tests (fragments interaction on rotation, process death/instrumentation), Room DAO SQL execution on device beyond compile/KSP validation and the JVM migration-SQL check, real SAF document picker writes/reads, FileProvider share sheet, Bluetooth/BLE/USB permissions flows on API 29–35, FGS lifecycle across OEM battery managers, and notification delivery — require instrumentation/physical testing on a working device.
 - **Multi-vehicle garage/scoping/delete/restore on device**: JVM tests cover migration SQL, settings sync/rollback, backup planner/codec and vehicle settings; Room DAO/vehicle-scoped flow/delete/restore integration and the garage UI require instrumentation/Robolectric or a real device.
 - Backup encryption/decryption UI end-to-end write/restore on a working device: JVM codec tests pass and the K2501 dialog/validation path was observed, but a full encrypted save + restore cycle on device remains to be tested (including multi-vehicle and legacy schema-v1 files).
-- Android API 36/37 runtime behaviour (including API 37 `ACCESS_LOCAL_NETWORK`) and API 24–35 device-specific permission/FGS flows are not verified; compilation/lint and JVM helpers only cover the guards.
+- Android API 36/37 runtime behaviour and API 24–35 device-specific permission/FGS flows are not verified; compilation/lint and JVM helpers only cover the guards. No speculative API 37 permission is declared.
+- **Rendered visual verification is BLOCKED in this environment**: the mandatory real 1024×600 / 160 dpi Demo-preview capture compared with `docs/design/target_dashboard.png` (and compact portrait render) could not run. Bundled SDK `adb` is x86-64 (`Exec format error` on aarch64 Termux), no device is attached, and no Robolectric/Paparazzi artifacts exist in the offline Gradle cache. No screenshots were fabricated; no `v4.0.0` tag/release was created.
 
 See [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) for the manual test matrix and current check-off status, and [ADAPTER_COMPATIBILITY.md](ADAPTER_COMPATIBILITY.md) for the adapter/transport verification matrix.

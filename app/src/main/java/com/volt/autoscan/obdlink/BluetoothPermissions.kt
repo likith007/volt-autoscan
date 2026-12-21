@@ -40,20 +40,6 @@ object BluetoothPermissions {
     fun notificationPermissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()
 
-    /**
-     * Android 17 (API 37) gates local-network sockets behind a runtime permission. The constant is
-     * kept as a string so the app still compiles against older SDKs; runtime behaviour on API 37
-     * has not been device-verified.
-     */
-    const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
-    private const val API_37 = 37
-
-    fun hasLocalNetwork(context: Context): Boolean =
-        Build.VERSION.SDK_INT < API_37 || granted(context, LOCAL_NETWORK_PERMISSION)
-
-    fun localNetworkPermissions(): Array<String> =
-        if (Build.VERSION.SDK_INT >= API_37) arrayOf(LOCAL_NETWORK_PERMISSION) else emptyArray()
-
     fun missing(context: Context, permissions: Array<String>): Array<String> =
         permissions.filterNot { granted(context, it) }.toTypedArray()
 

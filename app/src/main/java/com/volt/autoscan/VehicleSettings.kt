@@ -32,6 +32,10 @@ fun VehicleEntity.applyToSettings(base: AppSettings): AppSettings = base.copy(
     isCustomVehicle = isCustom,
     displacementSource = displacementSource,
     catalogueDisplacementCc = catalogueDisplacementCc,
+    verifiedRedlineRpm = verifiedRedlineRpm,
+    verifiedCoolantWarnC = verifiedCoolantWarnC,
+    verifiedCoolantCriticalC = verifiedCoolantCriticalC,
+    localPhotoUri = localPhotoUri,
 )
 
 fun AppSettings.applyToVehicle(base: VehicleEntity): VehicleEntity = base.copy(
@@ -59,4 +63,8 @@ fun AppSettings.applyToVehicle(base: VehicleEntity): VehicleEntity = base.copy(
     isCustom = isCustomVehicle,
     displacementSource = displacementSource,
     catalogueDisplacementCc = catalogueDisplacementCc,
+    verifiedRedlineRpm = verifiedRedlineRpm,
+    verifiedCoolantWarnC = verifiedCoolantWarnC,
+    verifiedCoolantCriticalC = verifiedCoolantCriticalC,
+    localPhotoUri = localPhotoUri,
 )

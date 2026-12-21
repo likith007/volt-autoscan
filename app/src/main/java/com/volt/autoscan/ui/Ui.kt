@@ -47,6 +47,31 @@ object Ui {
             if (strokeColor != null && strokePx > 0) setStroke(strokePx, strokeColor)
         }
 
+    /** Royal Obsidian glass surface with a bounded top-to-bottom navy gradient and hairline border. */
+    fun glass(context: Context, palette: VoltPalette, radiusDp: Float = 14f, hero: Boolean = false): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(if (hero) palette.surface else palette.glassTop, palette.glassBottom),
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = context.dp(radiusDp)
+            setStroke(context.dpInt(1.2f).coerceAtLeast(1), palette.glassBorder)
+        }
+
+    /** Raised royal-gold CTA background. */
+    fun goldBackground(context: Context, palette: VoltPalette): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(lighten(palette.accent, 0.16f), palette.accent, darken(palette.accent, 0.28f)),
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = context.dp(12f)
+            setStroke(context.dpInt(1f).coerceAtLeast(1), lighten(palette.accent, 0.32f))
+        }
+
+    private fun lighten(color: Int, amount: Float): Int = ColorUtils.blendARGB(color, Color.WHITE, amount.coerceIn(0f, 1f))
+    private fun darken(color: Int, amount: Float): Int = ColorUtils.blendARGB(color, Color.BLACK, amount.coerceIn(0f, 1f))
+
     fun circle(color: Int): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(color)
@@ -61,8 +86,8 @@ object Ui {
         )
 
     fun buttonBackground(context: Context, palette: VoltPalette, primary: Boolean): RippleDrawable =
-        if (primary) ripple(rounded(palette.accent, context.dp(12f)), palette.onAccent, 0.24f)
-        else ripple(rounded(palette.accentSoft, context.dp(12f)), palette.accent, 0.20f)
+        if (primary) ripple(goldBackground(context, palette), palette.onAccent, 0.24f)
+        else ripple(glass(context, palette, 12f), palette.accent, 0.20f)
 
     fun text(context: Context, palette: VoltPalette, value: String = "", sizeSp: Float = 14f, color: Int = palette.textPrimary, bold: Boolean = false): TextView =
         TextView(context).apply {
@@ -101,7 +126,7 @@ object Ui {
             setHintTextColor(palette.textSecondary)
             setTextColor(palette.textPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            background = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
+            background = glass(context, palette, 10f)
             setPadding(context.dpInt(12), context.dpInt(10), context.dpInt(12), context.dpInt(10))
             minHeight = context.dpInt(48)
             minimumHeight = context.dpInt(48)
@@ -178,7 +203,7 @@ object Ui {
                 override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val v = (convertView as? TextView ?: TextView(context).apply {
                         setPadding(context.dpInt(14), context.dpInt(12), context.dpInt(14), context.dpInt(12))
-                        setBackgroundColor(palette.surface)
+                        setBackgroundColor(palette.glassTop)
                     })
                     v.text = getItem(position) ?: ""
                     v.setTextColor(palette.textPrimary)
@@ -198,7 +223,7 @@ object Ui {
 
     /** Rounded field background with a visible dropdown chevron on the end edge. */
     private fun dropdownBackground(context: Context, palette: VoltPalette): android.graphics.drawable.LayerDrawable {
-        val box = rounded(palette.surfaceAlt, context.dp(10f), palette.outline, context.dpInt(1))
+        val box = glass(context, palette, 10f)
         val arrow = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, com.volt.autoscan.R.drawable.ic_arrow_drop_down)?.mutate()?.apply {
             setTint(palette.textSecondary)
         } ?: return android.graphics.drawable.LayerDrawable(arrayOf(box))
@@ -211,7 +236,7 @@ object Ui {
     fun card(context: Context, palette: VoltPalette): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(palette.surface, context.dp(16f), palette.outline, context.dpInt(1))
+            background = glass(context, palette, 14f)
             setPadding(context.dpInt(14), context.dpInt(12), context.dpInt(14), context.dpInt(12))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = context.dpInt(10)
@@ -286,7 +311,7 @@ class DialogHost(private val activity: Activity) {
         }
         val surface = CappedDialogPanel(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.rounded(palette.surface, ctx.dp(18f), palette.outline, ctx.dpInt(1))
+            background = Ui.glass(ctx, palette, 18f, hero = true)
             maxHeightPx = (dm.heightPixels * 0.85f).toInt()
         }
         val titleView = Ui.text(ctx, palette, title, 18f, palette.textPrimary, bold = true).apply {

@@ -149,6 +149,10 @@ class SettingsStore internal constructor(private val prefs: SharedPreferences) {
         if (!SettingsValidator.validTankCapacity(litres)) it else it.copy(tankCapacityL = litres)
     }
 
+    fun setEconomyScaleMax(kmPerL: Double): Boolean = update {
+        if (!SettingsValidator.validEconomyScale(kmPerL)) it else it.copy(economyScaleMaxKmPerL = kmPerL)
+    }
+
     fun setVehicle(s: AppSettings): Boolean = update { current ->
         val valid = SettingsValidator.validDisplacement(s.displacementCc) &&
             SettingsValidator.validCylinders(s.cylinders) &&

@@ -1,4 +1,4 @@
-# VOLT AutoScan — Product Documentation (v4.0.0 release candidate “Royal Obsidian”)
+# VOLT AutoScan — Product Documentation (v4.0.0 “Royal Obsidian” rebuild — release candidate, visual gate blocked)
 
 <p align="center">
   <img src="docs/assets/volt_autoscan_logo.svg" alt="VOLT AutoScan" width="560">
@@ -28,60 +28,71 @@ No accounts, cloud backend, ads, analytics or paid APIs.
 | Android 13 | 33 | Optional `POST_NOTIFICATIONS` for the monitoring notification and passive alerts. |
 | Android 14–15 | 34–35 | Connected-device foreground service (`FOREGROUND_SERVICE_CONNECTED_DEVICE`, `foregroundServiceType="connectedDevice"`). |
 | Android 16 | 36 | `compileSdk`/`targetSdk` 36, verified to compile/lint; runtime **not device-verified**. |
-| Android 17 | 37 | `ACCESS_LOCAL_NETWORK` declared for Wi-Fi TCP local-network socket access; runtime **not device-verified** (toolchain compiles against API 36). |
+| Android 17 | 37 | Not a build target (compile/targetSdk 36). No speculative API 37 permission or FGS behavior is declared; runtime behaviour unverified. |
 
 - `minSdk 24`, `compileSdk 36`, `targetSdk 36`, Java/Kotlin target 17, ABIs packaged: `armeabi-v7a`,
   `arm64-v8a`. No native `.so` libraries are shipped; all transports and protocol logic are
   Kotlin/Java.
 - `MainActivity` is `resizeableActivity="true"`, has no orientation lock and handles configuration
   changes in place (`onConfigurationChanged`) so rotation/resizing keeps the live session and reflows
-  the navigation rail/bottom navigation, selected destination and dashboard/health layouts.
+  `LuxuryGoldBottomDock` (wide six-destination dock vs compact four-plus-hub dock), the selected
+  destination and the wide/compact DRIVE layouts.
 - Full-screen edge-to-edge layout with transient system bars and inset-aware content.
 
 ## 3. Interface
 
-- **Design language “Royal Obsidian”**: NIGHT canvas `#070B14`, cards `#0F172A`, borders `#1E293B`,
-  top highlight `#14FFFFFF`, default Royal Champagne Gold accent `#D4AF37` or Electric Sapphire
-  `#38BDF8`. DAY: canvas `#F1F5F9`, white cards, `#CBD5E1` borders, `#0F172A` text. STEALTH: fixed
-  `#030508` with muted Deep Sapphire `#1E3A8A` and no bright white; wakes briefly on alerts.
-- **Navigation**: exactly six primary destinations — DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY
-  and SETTINGS. Bottom navigation is used on compact portrait phones (<600 dp smallest width);
-  landscape, tablets and head units use an 88 dp side rail. The old QUICK drawer/menu and
-  duplicate pseudo-tabs were removed. Live numbers use tabular numerals (`tnum`).
+- **Design language “Royal Obsidian” (4.0.0 rebuild)**: background gradient `#02050B → #071124 →
+  #02050B`; glass `#0D192E → #060D1A` border `#2B4A78` 1.2 dp; radii hero 20 dp / cards 14 dp /
+  vehicle pill 22 dp; gold `#FFF3BD`/`#F8D568`/`#D4AF37`/`#785314`; sapphire `#2997FF`/`#38BDF8`/
+  `#1D6BFF`; gauge spectrum `#00E676 → #32E65C → #E6FF2E → #FFD54F → #F59E0B → #EF4444`; text
+  `#FFFFFF`/`#CBD5E1`/`#94A3B8`; tabular numerals; restrained Canvas glow, no blur. Defaults:
+  Night + Royal Champagne Gold accent, 50 km/L scale, Demo off. Night/Day/Stealth and optional
+  Sapphire accent remain; Stealth is muted deep sapphire with no bright white.
+- **Navigation**: `LuxuryGoldBottomDock` replaces the old rail — wide (≥720 dp) shows
+  Drive/Health/Garage | raised gold-bezel V medallion | Insights/History/Settings; compact
+  (<720 dp) shows Drive/Health · V · Garage/Settings, with V opening the Command & Navigation Hub
+  (Insights, History, Connect/Reconnect, Log Refuel, Reset Session, Toggle Demo Mode, Quick DTC
+  Scan). Active item uses warm translucent gold glass; V highlights for Insights/History.
 - **Dialogs**: every Settings / Add-Edit Vehicle / Garage / Connection dialog uses a panel capped at
   ~85% of the screen with a fixed header, a weighted ScrollView body and a pinned footer outside the
-  scroll, so action buttons never scroll out of view.
+  scroll; primary Save is royal gold, Cancel secondary.
 - **Speed safety**: offline/unknown/stale speed never blocks Garage, Settings, appearance,
   reports, backup/restore or Session reset. Only manual Mode 04 DTC clearing requires a fresh
-  parked 0–5 km/h reading.
+  parked 0–5 km/h reading. Vehicle-specific RPM/coolant warnings apply only when verified limits
+  are configured; unknown values never invent redlines or critical alarms.
+- **Visual verification status:** the mandatory rendered 1024×600 / 160 dpi Demo-preview capture
+  and comparison vs `docs/design/target_dashboard.png` (plus compact portrait) is **BLOCKED** in
+  this environment (x86-64 `adb` on aarch64 Termux; no device; no offline Robolectric/Paparazzi).
+  No screenshots were fabricated and no `v4.0.0` tag/release was created.
 
 ### DRIVE
-- Horizontal fuel-economy cluster (`HorizontalFuelEconomyView`, hardware Canvas + ValueAnimator
-  paused off-screen): 0–50 km/L scale with 0/20/40/50 km/L ticks, emerald → sapphire → amber →
-  crimson gradient, average triangle marker, `XX.X km/L` / `--.- km/L`, reliable range (PID
-  `012F` fuel level or trip fuel/cost fallback only when justified), `IDLE · X.X L/h` at speed
-  ≤2 km/h, trip distance and accumulated fuel, plus an honest status pill (`LIVE · ECU`,
-  `CALCULATED`, `ESTIMATED`, `MANUAL`, `STALE`, `STANDBY`, `DEMO · SIMULATED`, `UNAVAILABLE`).
-- Original offline vehicle artwork selected by `VehicleArtworkResolver` (model-specific → body
-  style → silhouette → VOLT default) from 22 bundled VectorDrawables; no network images or
-  manufacturer logos. Artwork tints with the active palette.
-- Four micro-meter cards (RPM, Coolant, Voltage, Engine Load) drawn by `MiniTelemetryGaugeView` with
-  `ArgbEvaluator` severity colours. 2×2 grid in portrait, 4-across in landscape. Dashboard style
-  **Royal Micro-Meters** (default) or **Minimal Numbers** numeric fallback.
-- Passive alerts: coolant ≥105 °C or battery <11.8 V (configurable thresholds) pulse crimson, show a
-  dismissible banner and an alert pill; optional chime with a mute option.
-- **DEMO MODE** (off by default): visibly badged `DEMO`, deterministic simulated readings, ignores
-  the stored vehicle profile, never writes trips/health/alerts/scans to Room and blocks real DTC
-  scans/clear.
-- **Post-drive Trip Summary**: shown for ~8 s (or tap to dismiss) only after the completed trip has
-  been persisted to Room — Distance, Duration, Average km/L, Fuel Used, Trip Cost in the configured
-  currency (default ₹).
+- Pixel-exact Royal Obsidian layout built programmatically by `DashboardFragment`: `TopStatusBar`
+  56 dp (original gold roof-swoosh “VOLT AutoScan” logo, gold hairline, tappable connection
+  indicator, vehicle pill, outside temperature only from PID `0146` or `--°C`, live local clock/
+  date), weighted hero row (28% `AverageEconomyArcView` 270° arc, 44% `FuelEconomyScaleView`
+  0–50 km/L scale + split Driving Range / Instant Economy sub-card, 28% `HeroCarShowcaseView`
+  dark-studio car with dynamic model plate and optional local Garage photo), 80 dp four-card
+  telemetry strip (Current Trip, Fuel Consumed, Engine RPM, Coolant Temp) and `LuxuryGoldBottomDock`.
+  No global ScrollView in landscape at 1024×600. Compact portrait uses a compact bar, ScrollView,
+  Arc 52% / Car 48% row, scale, split card, 2×2 telemetry grid and pinned dock.
+- Missing data shows `--`/`--.-`; range appears only from valid `012F` plus reliable consumption;
+  RPM/coolant alert colouring only from verified per-vehicle limits (unverified coolant ≥100 °C is
+  informational with a link to Garage/Vehicle Settings).
+- **DEMO MODE** (off by default, visibly badged `DEMO · SIMULATED`; accessible from the dock V hub
+  and Settings): deterministic animated curves
+  showing 26.9 km/L average, 354 km range, `-- km/L` instant, 24.8 km trip, 0.8 L consumed,
+  812 RPM, 87 °C coolant, 28 °C outside; zero Room writes and no real history/fuel/health/alert
+  contamination; DTC scans blocked; disabling restores real state.
+- **Post-drive Trip Summary** shown ~8 s (tap to dismiss) only after completed trip persistence.
 
 ### HEALTH
+- Premium dark-glass hero with **three separate zones** — Score, Confidence and Information Gaps —
+  so a missing overall score never hides confidence or data gaps. Offline or unverified vehicles
+  show `-- / Not Verified`; no score is fabricated and only verified, deduplicated rate-limited
+  snapshots (one per 60 s) are persisted.
 - Sub-tabs wrap **LIVE SENSORS** and **DIAGNOSTICS** without duplicating engine logic.
-- Live sensors: validated live sensor list with status/provenance, 60-second Canvas sparklines and
-  a fuel calculation transparency card (method `ECU` / `MAF` / `MAP-EST` / `MANUAL`, confidence,
-  notes).
+- Live sensors: validated live sensor list with status/provenance and a fuel calculation
+  transparency card (method `ECU` / `MAF` / `MAP-EST` / `MANUAL`, confidence, notes).
 
 ### HEALTH → DIAGNOSTICS
 - **Live sensor grid**: 2 columns on phone portrait, 3 columns on landscape/1024×600/tablets. Cards
@@ -90,9 +101,10 @@ No accounts, cloud backend, ads, analytics or paid APIs.
   - 200° arc: RPM, Engine Load, Throttle, Voltage.
   - Thermal/linear bar: Coolant, IAT, MAP, MAF.
   - Centre-zero balance bar (−25% … 0 … +25%): STFT, LTFT.
-- **Adapter & PID Health**: firmware/adapter identity, protocol, average latency (from the ~10 s
-  benchmark), green/grey supported-PID checklist and **Copy Diagnostic Log** which copies a sanitized
-  text report (no VIN, vehicle profile, location, account, URLs, e-mails, MAC/UUID or file paths).
+- **Adapter & PID Health** sheet (dedicated dialog; no raw inline multi-row PID dump in the main
+  screen): firmware/adapter identity, protocol, average latency (from the ~10 s benchmark),
+  green/grey supported-PID checklist and **Copy Diagnostic Log** which copies a sanitized text
+  report (no VIN, vehicle profile, location, account, URLs, e-mails, MAC/UUID or file paths).
 - Diagnostics: manual scan of Mode 03 (stored), 07 (pending), 0A (permanent) and 02 freeze frame;
   unknown codes kept raw; explicit warning + confirmation before manual Mode 04 clear; verified
   0-DTC scans are shown distinct from scans with unanswered modes/notes.
@@ -101,10 +113,17 @@ No accounts, cloud backend, ads, analytics or paid APIs.
   and update check.
 
 ### GARAGE
-- Inline add/edit/switch/delete vehicle management, always available regardless of vehicle speed.
-  The full editor reuses the single existing validated dialog and stores per-vehicle assumptions.
+- Dark-glass premium vehicle cards with a gold active border, clean Brand/Model/Year/Fuel/
+  Displacement facts, fuel calibration, tank capacity, verified-limit status and local-photo
+  indicator; inline add/edit/switch/delete is always available regardless of vehicle speed.
+  The full editor reuses the single validated dialog and stores optional per-vehicle verified
+  limits (`verifiedRedlineRpm`, `verifiedCoolantWarnC`, `verifiedCoolantCriticalC`) and an optional
+  local Garage photo (persistable SAF URI).
 
 ### INSIGHTS
+- Responsive dark-glass meter grid (3 columns wide / 2 columns portrait) with sapphire/gold icons,
+  Canvas meters, `OPTIMAL`/`WARM`/`HIGH`/`IDLE`/`N/A` badges and a centre-zero `CenterZeroTrimGaugeView`
+  for STFT/LTFT (−25 % … +25 %). No universal unsupported diagnostic thresholds are asserted.
 - Read-only aggregates over persisted rows for the active vehicle: counted trips, distance, fuel,
   cost, distance-weighted average economy, best/worst trip, refuels, scans, health snapshots,
   maintenance reminders and alert events. Reset Totals exclusions are respected and missing values
@@ -116,9 +135,12 @@ No accounts, cloud backend, ads, analytics or paid APIs.
   samples (totals are never fabricated). Health rows carry verification/confidence caveats.
 
 ### SETTINGS
-- Connection status and adapter manager, notifications/alert centre, appearance (NIGHT/DAY/STEALTH,
-  accent, dashboard style, rail side), vehicle/fuel/threshold editor, refuel log, CSV/PDF exports,
-  local backup/restore, app update check, About and optional validated catalogue update.
+- Connection status and adapter manager, notifications/alert centre, appearance (Night/Day/Stealth
+  and optional Royal Champagne Gold / Electric Sapphire accent), vehicle/fuel/verified-limit editor
+  (per vehicle in Garage), one alert-chime setting, Demo Mode toggle, refuel log, CSV/PDF exports,
+  local `.volt` backup/restore, app update check, About and optional validated catalogue update.
+  Legacy rail-side/dashboard-style preference keys are never exposed in UI; no raw hex colour
+  strings appear in controls.
 
 ## 4. Garage and vehicle setup
 
@@ -129,15 +151,19 @@ No accounts, cloud backend, ads, analytics or paid APIs.
   is hard-coded or prefilled. Stable IDs support recent selections; every step allows manual
   fallback and custom displacement.
 - **Hybrid catalogue update:** bundled offline asset is always the fallback. A validated cached
-  provider payload in Room schema v5 `catalogue_cache` is preferred when present. Refresh is
+  provider payload in the Room `catalogue_cache` table (introduced in schema v5; database is now v6) is preferred when present. Refresh is
   explicit/user-triggered, HTTPS-only, capped at 2 MB and validated for schema/provenance/unique
   IDs before caching; failures keep existing data untouched.
-- Advanced assumptions are collapsed behind “Advanced assumptions”: vehicle name, cylinders, VE
-  (40–120%), fuel calibration, fuel price per litre, currency symbol (default ₹), gauge max L/h,
-  coolant/voltage/RPM thresholds.
+- Assumption fields in the validated vehicle editor: vehicle name, cylinders, VE (40–120%),
+  fuel calibration, fuel price per litre, currency symbol (default ₹), tank capacity and optional
+  verified limits — redline rpm (1000–12000), coolant warning °C (60–130) and coolant critical °C
+  (70–150, must exceed warning when both set). Blank limits stay unverified: RPM/coolant warning or
+  critical styling/alerts then never fire, and unverified coolant ≥100 °C is informational only
+  with a link to Garage/Vehicle Settings.
 - **Fuel calibration slider −20% … +20%** (factor 0.80–1.20) applies only to MAF/speed-density
   calculations, never to ECU PID `015E`. **Tank capacity** (default 45 L, editable 20–150 L) drives
   remaining range. Internal VE, AFR/blend (E0/E10/E20) and calibration are stored separately.
+- Optional local Garage photo is stored as a local persistable URI only; it is never uploaded.
 - Each vehicle's trips, refuels, scans, health snapshots, maintenance, alerts, custom PIDs and profile
   are isolated; deleting a vehicle removes only its rows; the last vehicle cannot be deleted.
 
@@ -175,14 +201,18 @@ Priority chain:
 
 ## 7. Data, backup and privacy
 
-- Room database schema v5 (additive `catalogue_cache`; migrations v1→v2→v3→v4→v5); Android cloud
-  backup is disabled. Only evidence-verified health snapshots are persisted, deduplicated and
-  rate-limited to one per 60 s; offline health shows `-- / Not Verified`, and Score, Confidence and
-  Info Gaps are shown separately.
+- Room database schema v6 (v5 added `catalogue_cache`; v6 adds nullable `verifiedRedlineRpm`,
+  `verifiedCoolantWarnC`, `verifiedCoolantCriticalC`, `localPhotoUri` on `vehicles`; migrations
+  v1→v2→v3→v4→v5→v6 with committed `1.json`–`6.json`); Android cloud backup is disabled. Only
+  evidence-verified health snapshots are persisted, deduplicated and rate-limited to one per 60 s;
+  offline health shows `-- / Not Verified`, and Score, Confidence and Info Gaps are shown
+  separately.
 - **Local `.volt` backup/restore** through the Android Storage Access Framework: one-tap file
-  containing every vehicle and vehicle-scoped rows plus whitelisted global settings (theme, accent,
-  rail side, dashboard style, demo mode, alert sound, tank capacity). Vehicle profiles in Room stay
-  authoritative. Legacy `.json` backups remain restorable. Optional password encryption
+  containing every vehicle (including v6 verified limits/photo URI) and vehicle-scoped rows plus
+  whitelisted global settings (theme, accent, chime setting, tank capacity, economy scale max).
+  Backup schema remains version 2 (v1/v2 readable; Demo Mode state is device-local and not applied
+  from backups). Vehicle profiles in Room stay authoritative. Legacy `.json` backups remain
+  restorable. Optional password encryption
   (PBKDF2-HMAC-SHA256, 210,000 default iterations + AES-256-GCM with fresh salt/IV and authenticated
   header) or plain UTF-8 JSON inside `.volt`; password is never stored.
 - Local paginated PDF and CSV reports (conservative health/confidence/gaps/provenance/disclaimer
@@ -222,3 +252,14 @@ cd volt-autoscan
 - Verification status and known limitations are recorded in `PROJECT_STATUS.md`, `CHANGELOG.md` and
   `docs/TESTING.md`. Hardware adapter/ECU/vehicle validation has not been performed; all real-hardware
   paths are **NOT VERIFIED**.
+
+
+## Verification note (2026-12-21)
+
+`./gradlew clean :app:assembleDebug testDebugUnitTest lintDebug :app:assembleRelease --offline
+--console=plain` succeeds with **313 tests** (0 failures/errors/skipped) and **0 lint errors**
+(39 non-blocking warnings). The mandatory rendered visual comparison against
+`docs/design/target_dashboard.png` (1024×600 @160 dpi Demo preview + compact portrait) is
+**VISUAL_VERIFICATION_BLOCKED**: x86-64 `adb` fails with `Exec format error` on aarch64 Termux,
+no device is connected and no Robolectric/Paparazzi runtime is available offline. No screenshots
+were fabricated and no `v4.0.0` tag/release was created. See `docs/RELEASE.md`.

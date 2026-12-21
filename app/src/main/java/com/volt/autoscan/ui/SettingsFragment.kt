@@ -13,9 +13,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.volt.autoscan.AccentChoice
 import com.volt.autoscan.AppSettings
 import com.volt.autoscan.BuildConfig
-import com.volt.autoscan.DashboardStyle
 import com.volt.autoscan.MainActivity
-import com.volt.autoscan.RailSide
 import com.volt.autoscan.ThemeMode
 import com.volt.autoscan.VoltApp
 import com.volt.autoscan.databinding.FragmentSettingsBinding
@@ -119,7 +117,7 @@ class SettingsFragment : Fragment() {
         // Appearance card.
         val appearance = card(ctx, p)
         appearance.addView(Ui.text(ctx, p, "APPEARANCE", 11f, p.accent, bold = true).apply { letterSpacing = 0.1f })
-        appearance.addView(Ui.body(ctx, p, "Royal Obsidian defaults to Night: obsidian canvas #070B14, navy cards #0F172A, champagne-gold #D4AF37 with sapphire accent option. Day, Night and Stealth switch immediately, even while driving.", 11f, p.textSecondary))
+        appearance.addView(Ui.body(ctx, p, "Royal Obsidian defaults to Night with glass navy cards and Royal Champagne Gold (or optional Electric Sapphire). Day and Stealth switch immediately, even while driving.", 11f, p.textSecondary))
         appearance.addView(Ui.body(ctx, p, "Display mode", 11f, p.textSecondary).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpInt(8) }
         })
@@ -138,21 +136,7 @@ class SettingsFragment : Fragment() {
                 toast("Accent: ${accent.label}")
             }
         })
-        appearance.addView(Ui.body(ctx, p, "DRIVE dashboard style", 11f, p.textSecondary).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dpInt(8) }
-        })
-        appearance.addView(buttonFlow(ctx, p, DashboardStyle.entries) { style, selected ->
-            Ui.button(ctx, p, if (selected) "${style.label} ✓" else style.label, primary = selected) {
-                graph.settingsStore.setDashboardStyle(style)
-                toast("Dashboard style: ${style.label}")
-            }
-        })
-        appearance.addView(Ui.wideButton(ctx, p, "Navigation rail: ${s.railSide.label} — move to ${if (s.railSide == RailSide.RIGHT) RailSide.LEFT.label else RailSide.RIGHT.label}", primary = false) {
-            val next = if (graph.settingsStore.settings.value.railSide == RailSide.RIGHT) RailSide.LEFT else RailSide.RIGHT
-            graph.settingsStore.setRailSide(next)
-            toast("Rail moved to ${next.label}")
-        })
-        appearance.addView(Ui.body(ctx, p, "Phone portrait uses the six-destination bottom navigation; landscape, tablets and head units use the left/right rail.", 11f, p.textSecondary))
+        appearance.addView(Ui.body(ctx, p, "The DRIVE hero Fuel Economy scale defaults to 0–50 km/L (edit its maximum under Vehicle, fuel & thresholds). Adaptive bottom navigation uses six destinations on wide screens and four plus the V hub on compact portrait.", 11f, p.textSecondary))
         binding.settingsContent.addView(appearance)
 
         // Driving / demo / alert sound card.
@@ -162,15 +146,12 @@ class SettingsFragment : Fragment() {
             setOnCheckedChangeListener { _, checked -> graph.settingsStore.setDemoMode(checked) }
         }
         val chimeCheck = Ui.checkBox(ctx, p, "Alert chime on new warning / critical alert", s.alertChime).apply {
-            setOnCheckedChangeListener { _, checked -> graph.settingsStore.setAlertSound(checked, graph.settingsStore.settings.value.alertMuted) }
-        }
-        val muteCheck = Ui.checkBox(ctx, p, "Mute alert chime (banner and notifications still appear)", s.alertMuted).apply {
-            setOnCheckedChangeListener { _, checked -> graph.settingsStore.setAlertSound(graph.settingsStore.settings.value.alertChime, checked) }
+            setOnCheckedChangeListener { _, checked -> graph.settingsStore.setAlertSound(checked, false) }
         }
         driving.addView(demoCheck)
-        driving.addView(Ui.body(ctx, p, "DEMO MODE shows clearly badged simulated telemetry with default assumptions, ignores the vehicle profile and disables real diagnostic scans until switched off.", 11f, p.warning))
+        driving.addView(Ui.body(ctx, p, "DEMO MODE shows clearly badged simulated telemetry with default assumptions, ignores the vehicle profile and disables real diagnostic scans until switched off. A disconnected adapter is never reported as connected.", 11f, p.warning))
         driving.addView(chimeCheck)
-        driving.addView(muteCheck)
+        driving.addView(Ui.body(ctx, p, "One chime setting controls audible alerts; banners and notifications always appear. To silence them, toggle alert chime off here.", 11f, p.textSecondary))
         val remembered = s.lastAdapterTarget()
         driving.addView(Ui.body(ctx, p, "Remembered adapter: ${remembered?.let { "${it.displayName} — ${it.kind.label}" } ?: "none"} · auto-reconnect on launch: ${if (s.autoReconnect) "on" else "off"}.", 11f, p.textSecondary))
         binding.settingsContent.addView(driving)
@@ -243,7 +224,6 @@ class SettingsFragment : Fragment() {
             val selected = when (item) {
                 is ThemeMode -> item == settings.themeMode
                 is AccentChoice -> item == settings.accentChoice
-                is DashboardStyle -> item == settings.dashboardStyle
                 else -> false
             }
             val view = button(item, selected)

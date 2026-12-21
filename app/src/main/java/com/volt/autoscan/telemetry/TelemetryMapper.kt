@@ -32,6 +32,7 @@ object SettingsValidator {
     fun validTankCapacity(v: Double) = v.isFinite() && v in 20.0..150.0
     fun validPrice(v: Double) = v.isFinite() && v in 0.0..1000.0
     fun validGaugeMax(v: Double) = v.isFinite() && v in 5.0..100.0
+    fun validEconomyScale(v: Double) = v.isFinite() && v in 10.0..100.0
     fun validCoolantWarn(v: Double) = v.isFinite() && v in 60.0..130.0
     fun validCoolantCritical(v: Double) = v.isFinite() && v in 70.0..150.0
     fun validVoltage(v: Double) = v.isFinite() && v in 5.0..20.0

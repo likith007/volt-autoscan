@@ -419,4 +419,69 @@ class RoomMigrationTest {
             assertTrue(entities5.any { it.getString("tableName") == "catalogue_cache" })
         }
     }
+
+    @Test fun migrationV5ToV6AddsVerifiedLimitsAndPhotoWithoutTouchingExistingData() {
+        Class.forName("org.sqlite.JDBC")
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { it.execute("PRAGMA foreign_keys = ON") }
+            createSchema(conn, 5)
+            conn.createStatement().use { st ->
+                st.executeUpdate(
+                    "INSERT INTO vehicles (id, name, profileId, displacementCc, cylinders, fuelBlend, " +
+                        "volumetricEfficiency, calibrationFactor, fuelPricePerLitre, currencySymbol, gaugeMaxLph, " +
+                        "coolantWarnC, coolantCriticalC, voltageLowV, voltageHighV, rpmHigh, createdAtMs, updatedAtMs, " +
+                        "fuelKind, brand, model, modelYear, catalogueVehicleId, catalogueSource, catalogueProvenance, " +
+                        "isCustom, displacementSource, catalogueDisplacementCc) VALUES (1, '2011 Hyundai i20', 'custom', 1197.0, 4, " +
+                        "'E10', 0.82, 1.0, 95.0, '₹', 30.0, 100.0, 115.0, 12.2, 15.2, 5500.0, 1, 1, 'PETROL', 'Hyundai', " +
+                        "'i20 (PB)', 2011, 'hyundai-i20-pb-2011-petrol-1197', 'VOLT bundled catalogue v1', 'THIRD_PARTY', " +
+                        "0, 'CATALOGUE', 1197.0)"
+                )
+                st.executeUpdate("INSERT INTO app_state (id, activeVehicleId) VALUES (1, 1)")
+                st.executeUpdate("INSERT INTO trips (id, startedAtMs, endedAtMs, durationSec, drivingSec, idleSec, " +
+                    "unclassifiedSec, distanceKm, avgSpeedKph, maxSpeedKph, fuelUsedL, idleFuelL, avgKmPerL, estimatedCost, " +
+                    "connectionInterruptions, fuelProvenance, fuelMethod, confidence, fuelValidFraction, dataQualityNote, " +
+                    "createdAtMs, includedInTotals, vehicleId, tripStatus) VALUES (7, 1000, 2000, 10.0, 8.0, 1.0, 1.0, " +
+                    "1.5, 20.0, 40.0, 0.12, 0.01, 12.5, 11.0, 0, 'CALCULATED', 'MAF', 'MEDIUM', 0.9, 'ok', 2000, 1, 1, 'COMPLETED')")
+                st.executeUpdate("INSERT INTO refuels (id, timestampMs, litres, pricePerLitre, totalCost, odometerKm, " +
+                    "station, notes, fullTank, createdAtMs, vehicleId) VALUES (3, 5000, 24.5, 106.5, 2609.25, 12345.0, " +
+                    "'HP', 'full', 1, 6000, 1)")
+                st.executeUpdate("INSERT INTO catalogue_cache (cacheKey, payload, updatedAtMs) VALUES ('catalogue_json', '{}', 123)")
+            }
+            conn.createStatement().use { st -> for (sql in VoltMigrations.V5_TO_V6) st.execute(sql) }
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM vehicles"))
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM trips"))
+            assertEquals(1, conn.scalarInt("SELECT COUNT(*) FROM refuels"))
+            assertEquals("{}", conn.scalarString("SELECT payload FROM catalogue_cache WHERE cacheKey = 'catalogue_json'"))
+            assertEquals("2011 Hyundai i20", conn.scalarString("SELECT name FROM vehicles"))
+            assertEquals("1197.0", conn.scalarString("SELECT displacementCc FROM vehicles"))
+            assertEquals("12.5", conn.scalarString("SELECT avgKmPerL FROM trips WHERE id = 7"))
+            assertEquals("24.5", conn.scalarString("SELECT litres FROM refuels WHERE id = 3"))
+
+            val columns = conn.columnNames("vehicles")
+            for (expected in listOf("verifiedRedlineRpm", "verifiedCoolantWarnC", "verifiedCoolantCriticalC", "localPhotoUri")) {
+                assertTrue("$expected column missing", expected in columns)
+            }
+            for (nullable in listOf("verifiedRedlineRpm", "verifiedCoolantWarnC", "verifiedCoolantCriticalC", "localPhotoUri")) {
+                assertTrue("$nullable should default to NULL", conn.scalarString("SELECT $nullable FROM vehicles WHERE id = 1") == null)
+            }
+            conn.createStatement().use { st ->
+                st.executeUpdate(
+                    "UPDATE vehicles SET verifiedRedlineRpm = 6500, verifiedCoolantWarnC = 105, " +
+                        "verifiedCoolantCriticalC = 118, localPhotoUri = 'content://local/photo' WHERE id = 1"
+                )
+            }
+            assertEquals(6500, conn.scalarInt("SELECT verifiedRedlineRpm FROM vehicles WHERE id = 1"))
+            assertEquals(105, conn.scalarInt("SELECT verifiedCoolantWarnC FROM vehicles WHERE id = 1"))
+            assertEquals(118, conn.scalarInt("SELECT verifiedCoolantCriticalC FROM vehicles WHERE id = 1"))
+            assertEquals("content://local/photo", conn.scalarString("SELECT localPhotoUri FROM vehicles WHERE id = 1"))
+
+            val schema6 = JSONObject(schemaFile(6).readText()).getJSONObject("database")
+            assertEquals(6, schema6.getInt("version"))
+            val vehicle6 = (0 until schema6.getJSONArray("entities").length())
+                .map { schema6.getJSONArray("entities").getJSONObject(it) }
+                .first { it.getString("tableName") == "vehicles" }
+            assertTrue(vehicle6.getString("createSql").contains("`verifiedRedlineRpm`"))
+            assertTrue(vehicle6.getString("createSql").contains("`localPhotoUri`"))
+        }
+    }
 }

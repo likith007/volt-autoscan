@@ -196,7 +196,7 @@ class SettingsStoreTest {
             gaugeMaxLph = 40.0, coolantWarnC = 90.0, coolantCriticalC = 108.0,
             voltageLowV = 11.0, voltageHighV = 16.0, rpmHigh = 6500.0,
             dashboardStyle = DashboardStyle.MINIMAL_NUMBERS, demoMode = true, alertChime = false,
-            alertMuted = true, tankCapacityL = 52.0,
+            alertMuted = true, tankCapacityL = 52.0, economyScaleMaxKmPerL = 40.0,
         )
         val prefs = FakeSharedPreferences()
         val store = SettingsStore(prefs)
@@ -225,6 +225,7 @@ class SettingsStoreTest {
         assertEquals(desired.alertChime, s.alertChime)
         assertEquals(desired.alertMuted, s.alertMuted)
         assertEquals(desired.tankCapacityL, s.tankCapacityL, 0.0)
+        assertEquals(desired.economyScaleMaxKmPerL, s.economyScaleMaxKmPerL, 0.0)
         // Invalid values in a map are ignored rather than corrupting stored settings.
         val ignored = store.applyBackupMap(mapOf(
             BackupSettings.KEY_DISPLACEMENT to "1",

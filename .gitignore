@@ -27,6 +27,16 @@ build/
 keystore.properties
 signing.properties
 release.properties
+*.bks
+*.p8
+*.kdbx
+*.mobileprovision
+*.cer
+*.crt
+*.pub
+keystore/
+.keystore/
+signing-keys/
 
 # Local backups and scratch material (root only — never ignore source packages named backup/)
 /backup/
@@ -40,6 +50,10 @@ scratch/
 *.log
 *.hprof
 captures/
+visual-audit/
+*-audit/
+screenshots/
+*.png.tmp
 .externalNativeBuild/
 .cxx/
 
@@ -49,3 +63,5 @@ Thumbs.db
 desktop.ini
 *.sublime-*
 .vscode/
+.idea/
+.env.local

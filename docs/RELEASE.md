@@ -1,76 +1,128 @@
-# Release 4.0.0 — VOLT AutoScan “Royal Obsidian” (release candidate)
+# Release 4.0.0 — VOLT AutoScan “Royal Obsidian” (release candidate, rebuild)
 
-Prepared: 2026-12-20
+Prepared: 2026-12-21
 `versionCode`: **6** · `versionName`: **4.0.0** · `minSdk`: 24 (Android 7.0) · `compileSdk`/`targetSdk`: 36 · JVM target: 17
-Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **none yet (not published)**
+Branch: `feature/vehicle-catalog-smart-diagnostics` · Tag: **none (not tagged, not published)**
 
-**Status:** built, tested, linted and **release-key signed** with the existing keystore as
-2.0.0/3.0.0/3.0.1. This is a **release candidate**, not yet tagged or published to GitHub Releases.
-Signed APK copies and checksums: `/storage/emulated/0/Apk/Volt/` and `~/storage/downloads/`.
-**Physical adapter/ECU/vehicle validation remains NOT VERIFIED; on-device visual validation of
-the 4.0.0 UI remains pending.**
+**Status: VISUAL_VERIFICATION_BLOCKED — release gate not passed.** The pixel-exact Royal Obsidian
+rebuild is implemented, built, unit-tested, linted and **release-key signed** with the existing
+keystore, but the mandatory rendered visual verification could not run in this environment, so
+`v4.0.0` was **not** tagged or published. No GitHub Release was created.
+**Physical adapter/ECU/vehicle validation remains NOT VERIFIED.**
 
-## What is in this candidate
+## Visual verification gate (mandatory, blocked)
 
-- **Exactly six primary destinations** — DRIVE, HEALTH, GARAGE, INSIGHTS, HISTORY, SETTINGS —
-  with old QUICK drawer/duplicate slots removed; HEALTH sub-tabs wrap live sensors/diagnostics,
-  GARAGE is inline vehicle management, INSIGHTS adds conservative local aggregates, SETTINGS
-  consolidates connection/appearance/vehicle/data/update/about controls.
-- **Royal Obsidian DRIVE cluster** with honest status pills (`LIVE · ECU`, `CALCULATED`,
-  `ESTIMATED`, `MANUAL`, `STALE`, `STANDBY`, `DEMO · SIMULATED`, `UNAVAILABLE`), 0–50 km/L scale,
-  average marker, instant economy, reliable range or `--`, trip distance, accumulated fuel and
-  micro-meters. Original offline vehicle artwork (22 VectorDrawables, 12 model-specific including
-  Hyundai i20 PB, 8 body styles, silhouette, default) selected by `VehicleArtworkResolver`.
-- **Responsive navigation:** six-slot bottom navigation on compact portrait (<600 dp) and 88 dp
-  left/right rail on landscape/tablet/wide (K2501 1024×600); rotation preserves destination,
-  fragment state and live session.
-- **Hybrid catalogue:** bundled schema-2 asset (88,638 bytes; 26 brands, 187 models, 471
-  variants, 6,519 entries) with aliases, popularity, body style, recent entries, search,
-  provenance and manual fallback; optional user-triggered HTTPS-only provider refresh capped at
-  2 MB with schema/provenance/unique-ID validation and Room `catalogue_cache`.
-- **Room schema v5** with additive `catalogue_cache`, `MIGRATION_4_5`, committed `5.json`;
-  backup/restore remains schema v2 with additive optional fields and v1/v2 compatibility.
-- Preserves the 3.0.1 OBD/fuel/health/trip/backup engines without rewriting them.
+- Required: real rendered DRIVE capture at exactly 1024×600 / 160 dpi in isolated Demo preview
+  (avg 26.9 km/L, range 354 km, instant `-- km/L`, current trip 24.8 km, fuel consumed 0.8 L,
+  RPM 812, coolant 87 °C, outside 28 °C, Hyundai i20 active), compared against
+  `docs/design/target_dashboard.png` (`build/visual-audit/compare_target_vs_actual.png`), plus a
+  compact portrait render.
+- **Path B (device/adb) blocked:** bundled `android-sdk/platform-tools/adb` is an x86-64 ELF
+  requiring `/lib64/ld-linux-x86-64.so.2`; this host is aarch64 Android Termux → `Exec format
+  error`. No host `adb` in `PATH`, no connected device. To unblock on another host:
+  `adb connect <device-ip>:<port>` (e.g. `adb connect 192.168.29.69:5555` for the K2501), then
+  capture with `wm size 1024x600`, `wm density 160` and `screencap` (reset afterwards).
+- **Path A (JVM native renderer) blocked:** no Robolectric/Paparazzi artifacts in the offline
+  Gradle cache (only `com.android.tools.layoutlib`), host is aarch64, no network download.
+- **No screenshots were fabricated with Python/Pillow/SVG or otherwise**, and no visual checklist
+  was marked passed.
 
-Full itemised list: [../CHANGELOG.md](../CHANGELOG.md) · Product doc: [../DOCUMENT.md](../DOCUMENT.md).
+## Implemented in this rebuild
 
-## Build verification (this environment, 2026-12-20)
+- **DRIVE dashboard (exact reference layout)** — programmatic `DashboardFragment` single root:
+  `TopStatusBar` 56 dp (original gold roof-swoosh “VOLT AutoScan” logo, gold hairline, tappable
+  connection indicator, vehicle pill `#0A1324`/`#2D4770`, outside temperature only from PID
+  `0146` or `--°C`, live clock/date); weighted hero row 28% `AverageEconomyArcView` (270° open arc,
+  emerald→lime→gold→bronze, gold pump, tabular value, `--.-`) / 44% `FuelEconomyScaleView`
+  (0–50 default scale, 0/20/40/50 + minor 10/30, emerald→lime fill, white triangle marker,
+  split Driving Range + Instant Economy sub-card) / 28% `HeroCarShowcaseView` (original
+  dark-studio Canvas car, electric-blue halo/streaks, dynamic light-blue model plate, optional
+  local Garage photo); 80 dp 4-card telemetry strip (Current Trip, Fuel Consumed, Engine RPM,
+  Coolant Temp); no global ScrollView in landscape at 1024×600. Compact portrait uses a compact
+  bar, ScrollView, Arc 52% / Car 48% row, scale, split card, 2×2 telemetry grid (~82 dp rows) and
+  pinned dock.
+- **`LuxuryGoldBottomDock`** — replaces the old side rail and collapsing hero. Wide (≥720 dp)
+  shows Drive/Health/Garage | raised gold-bezel “V” medallion | Insights/History/Settings;
+  compact (<720 dp) shows Drive/Health · V · Garage/Settings, and V opens the Command & Navigation
+  Hub (Insights, History, Connect/Reconnect, Log Refuel, Reset Session, Toggle Demo Mode, Quick
+  DTC Scan). Active item is warm translucent gold glass; V highlights for Insights/History.
+  Obsidian gradient bar, curved metallic gold top line, raised medallion overlaps cleanly.
+- **Royal Obsidian tokens** — background `#02050B → #071124 → #02050B`; glass `#0D192E →
+  #060D1A` border `#2B4A78` 1.2 dp; radii hero 20 dp / cards 14 dp / pill 22 dp; gold `#FFF3BD`,
+  `#F8D568`, `#D4AF37`, `#785314`; sapphire `#2997FF`/`#38BDF8`/`#1D6BFF`; gauge spectrum
+  `#00E676 → #32E65C → #E6FF2E → #FFD54F → #F59E0B → #EF4444`; text `#FFFFFF`/`#CBD5E1`/
+  `#94A3B8`; tabular numerals. Night default + Royal Champagne Gold, 50 km/L scale, Demo off;
+  Night/Day/Stealth + optional Sapphire accent retained (Stealth muted, no bright white).
+- **Vehicle-specific safety** — Room v6 adds nullable `verifiedRedlineRpm`,
+  `verifiedCoolantWarnC`, `verifiedCoolantCriticalC`, `localPhotoUri` to `vehicles`
+  (`MIGRATION_5_6`, committed `6.json`, v5→v6 real-SQLite migration test). RPM/coolant visual
+  warning/critical states only apply when verified limits exist; unknown limits never invent
+  redlines/critical alarms. Unverified elevated coolant (≥100 °C) is informational with a link
+  to Garage/Vehicle Settings. Alert chime is optional/muteable; one chime setting only.
+- **Demo Mode isolation** — off by default; deterministic animated curves with exact reference
+  values (average 26.9 km/L, range 354 km, instant `-- km/L`, current trip 24.8 km, fuel consumed
+  0.8 L, RPM 812, coolant 87 °C, outside 28 °C); clearly badged `DEMO · SIMULATED`, never claims
+  a real adapter; zero Room writes, no real history/fuel/health/alert contamination, DTC scans
+  blocked; disabling restores real state.
+- **Secondary screens & dialogs**:
+  - HEALTH: glass hero with separate Score/Confidence/Information Gaps, `-- / Not Verified` when
+    unverified, dedicated Adapter & PID Health sheet with sanitized log, DTC actions with warning
+    + explicit confirm, no raw inline PID dump, deduplicated rate-limited snapshots.
+  - GARAGE: glass cards with gold active border, clean identity/fuel/calibration/tank/limits/photo
+    display, existing catalogue picker preserved (search/recent/popular/provenance/manual
+    fallback), calibration −20%..+20%, optional verified limits + local photo; ordinary
+    add/edit/delete/switch never speed-locked.
+  - INSIGHTS: responsive 3-col wide / 2-col portrait Canvas meter grid with sapphire/gold icons,
+    `OPTIMAL`/`WARM`/`HIGH`/`IDLE`/`N/A` badges and new `CenterZeroTrimGaugeView` for STFT/LTFT
+    (`-25%..+25%`); no universal unsupported thresholds.
+  - HISTORY: glass tabs/rows, trip/refuel/diagnostic timelines, paginated PDF, CSV, `.volt`
+    backup/restore via SAF preserved.
+  - SETTINGS/dialogs: header → weighted ScrollView → pinned footer outside scroll (Cancel + gold
+    Save), ~85% height cap; removed rail-side/dashboard-style UI, duplicate chime switches and raw
+    hex strings; verified limits live per vehicle in Garage.
+- **Fuel/OBD engines preserved** — `015E` → MAF `0110` → MAP/IAT/RPM speed-density with fuel-trim
+  correction, `dt` integration, valid `012F` range, `010F` intake-only, `0146` ambient-only,
+  single-flight/tiered polling, ELM init (`ATZ/ATE0/ATL0/ATS0/ATH0/ATSP0/0100`, `ATAT1` where
+  supported), EOF/disconnect/stale/reconnect safety, crash-safe trip persistence and ~8 s
+  Royal Gold Trip Summary. No live reading is fabricated.
+- **Platform hygiene** — removed all speculative API 37 permission/helper behavior
+  (`ACCESS_LOCAL_NETWORK` removed from manifest/APK); target remains `compileSdk`/`targetSdk` 36,
+  `minSdk` 24; `abiFilters` `armeabi-v7a` + `arm64-v8a`; no native `.so` packaged; no new keystore.
+- **Dead/legacy code cleanup** — deleted confirmed-unused `EngineFragment`, `AdvancedFragment`,
+  `SparklineView`, `RailSlotView`, `HorizontalFuelEconomyView`, legacy layouts and their dead
+  references; legacy `showVehicleHealth`/`openVehicleHealth` removed. New Canvas views have zero
+  `onDraw` allocations (lint `DrawAllocation` 32 → 0).
 
-- `./gradlew clean :app:assembleDebug testDebugUnitTest :app:lintDebug :app:assembleRelease
-  --offline --console=plain` — **BUILD SUCCESSFUL**.
-- `./gradlew testDebugUnitTest --offline --console=plain` (within clean build) — **BUILD
-  SUCCESSFUL**: **312 tests, 0 failures, 0 errors, 0 skipped** (`:app` 72, `:core-obd` 119,
-  `:core-fuel` 78, `:core-data` 43).
-- `./gradlew lintDebug --offline --console=plain` — **BUILD SUCCESSFUL**: **0 errors**, **9
-  warnings** across modules (`:app` 3, `:core-obd` 3, `:core-data` 3; deliberate non-upgraded
-  dependency/KAPT suggestions, inlined API 29 FGS constant, ChromeOS x86_64 ABI note and nested
-  weights; `:app:lintDebug` ran in the clean build and root `lintDebug` covered the remaining
-  modules).
+## Build verification (actual, this environment, 2026-12-21)
+
+- `./gradlew clean :app:assembleDebug testDebugUnitTest lintDebug :app:assembleRelease --offline
+  --console=plain` — **BUILD SUCCESSFUL** (277 tasks).
+- `testDebugUnitTest` — **313 tests, 0 failures, 0 errors, 0 skipped**: `:app` 72,
+  `:core-obd` 119, `:core-fuel` 78, `:core-data` 44.
+- Lint — **0 errors**: `:app` 33 warnings (31 unused legacy resources, 1 inlined API 29 FGS
+  constant, 1 ChromeOS x86_64 ABI note), `:core-obd` 3, `:core-data` 3 (dependency/KAPT upgrade
+  suggestions intentionally not applied). No `DrawAllocation`/`UseCompatLoadingForDrawables`
+  warnings.
 
 | Artifact | Package / version | Size (bytes) | SHA-256 | Signing |
 | --- | --- | ---: | --- | --- |
-| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `4.0.0` (`versionCode` 6) | 6,111,116 | `35db1a7357078a2af30e81d5ace45ffeb0d8478fb030f0b24cf20e780bf88f0c` | Existing release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
-| `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `4.0.0-debug` (`versionCode` 6) | 7,740,184 | `a3275da78a944089b3fcf084b4129ff70fd32ab07d901603e6b8eacd2705285e` | Standard Android debug key, APK Signature Scheme v2 verified (`CN=Android Debug`, cert SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567`) |
+| `app/build/outputs/apk/release/app-release.apk` | `com.volt.autoscan` / `4.0.0` (`versionCode` 6) | 6,113,200 | `9bd5948de435dc1a2739bcca75caae3e38384d2ced8867ef13872a1c16302c1f` | Existing release key, APK Signature Scheme v2 verified (`CN=VOLT Launcher`, cert SHA-256 `65e87c69ed3405d46cd5636b7c1c8acad7c632887481ff0f08f98aa103d1f893`) |
+| `app/build/outputs/apk/debug/app-debug.apk` | `com.volt.autoscan.debug` / `4.0.0-debug` (`versionCode` 6) | 7,742,234 | `8b342d550b00f0cb4a563be4c4ecf6c1b5c24b46a46adbf770795dbaed9bc4a8` | Standard Android debug key, APK Signature Scheme v2 verified (`CN=Android Debug`, cert SHA-256 `d8124c32ab984bc0b9c8f94ac1aeeca41f0283fd241f9408caa0e3fa7deca567`) |
 
-- APK metadata: `versionCode 6`, `minSdk 24`, `compileSdk`/`targetSdk` 36, no native `.so`
-  libraries (`armeabi-v7a` + `arm64-v8a` in `abiFilters`); bundled `assets/vehicle_catalog_v1.json`
-  present in the APK.
-- Signed with the existing external keystore via gitignored `keystore.properties`; see
-  [SIGNING.md](SIGNING.md).
+- APK metadata: `minSdk 24`, `compileSdk`/`targetSdk` 36, launchable `SplashActivity`, no native
+  `.so` entries, no `ACCESS_LOCAL_NETWORK` permission. Keystore and `keystore.properties` remain
+  gitignored and unchanged; no new keystore was generated.
 
-## Candidate distribution
+## What remains before tagging/releasing
 
-- Local copies: `/storage/emulated/0/Apk/Volt/VOLT-AutoScan-v4.0.0-rc-release.apk` and
-  `-debug.apk` with `SHA256SUMS-4.0.0-rc.txt`; same files under `~/storage/downloads/`.
-- No git tag or GitHub Release has been created for 4.0.0 yet. Publishing/tagging is a separate
-  deliberate step after review.
+1. Run the mandatory visual gate on a host/device with working `adb` (or add Robolectric/
+   Paparazzi in a networked environment), capture real 1024×600 @160 dpi Demo preview and compact
+   portrait renders, inspect differences vs `docs/design/target_dashboard.png`, and iterate if
+   needed.
+2. Physical adapter/ECU/vehicle validation (all four transports remain unverified).
 
-## Not verified
-
-No physical Bluetooth Classic, BLE, Wi-Fi TCP or USB/OTG adapter/ECU/vehicle has been tested;
-no 4.0.0 UI, rotation/layout, artwork rendering, Room v5 migration on an installed device or
-live provider catalogue refresh has been validated on device. See
-[../PROJECT_STATUS.md](../PROJECT_STATUS.md) and [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+Until then, local built artifacts are under `app/build/outputs/apk/` and no `v4.0.0` tag or
+GitHub Release exists.
 
 ---
 

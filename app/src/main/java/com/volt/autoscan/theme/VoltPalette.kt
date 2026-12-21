@@ -29,6 +29,16 @@ data class VoltPalette(
     @ColorInt val topHighlight: Int,
     val isLight: Boolean,
     val stealthDimmed: Boolean,
+    @ColorInt val gradientTop: Int = background,
+    @ColorInt val gradientMid: Int = background,
+    @ColorInt val gradientBottom: Int = background,
+    @ColorInt val glassTop: Int = surface,
+    @ColorInt val glassBottom: Int = surfaceAlt,
+    @ColorInt val glassBorder: Int = outline,
+    @ColorInt val sapphire: Int = 0xFF38BDF8.toInt(),
+    @ColorInt val sapphireBright: Int = 0xFF2997FF.toInt(),
+    @ColorInt val sapphireDeep: Int = 0xFF1D6BFF.toInt(),
+    @ColorInt val textMuted: Int = textSecondary,
 ) {
     val name: String
         get() = when {
@@ -54,27 +64,40 @@ data class VoltPalette(
         }
 
         val Night = VoltPalette(
-            background = 0xFF070B14.toInt(),
-            surface = 0xFF0F172A.toInt(),
-            surfaceAlt = 0xFF111C31.toInt(),
-            textPrimary = 0xFFF8FAFC.toInt(),
-            textSecondary = 0xFF94A3B8.toInt(),
+            background = 0xFF02050B.toInt(),
+            surface = 0xFF0D192E.toInt(),
+            surfaceAlt = 0xFF071020.toInt(),
+            textPrimary = 0xFFFFFFFF.toInt(),
+            textSecondary = 0xFFCBD5E1.toInt(),
             accent = 0xFFD4AF37.toInt(),
-            accentSoft = 0xFF2A2414.toInt(),
-            ok = 0xFF34D399.toInt(),
+            accentSoft = 0xFF33290E.toInt(),
+            ok = 0xFF00E676.toInt(),
             warning = 0xFFF59E0B.toInt(),
             critical = 0xFFEF4444.toInt(),
-            track = 0xFF1E293B.toInt(),
-            outline = 0xFF1E293B.toInt(),
-            topHighlight = 0x14FFFFFF,
+            track = 0xFF101E34.toInt(),
+            outline = 0xFF2B4A78.toInt(),
+            topHighlight = 0x4DFFFFFF,
             isLight = false,
             stealthDimmed = false,
+            gradientTop = 0xFF02050B.toInt(),
+            gradientMid = 0xFF071124.toInt(),
+            gradientBottom = 0xFF02050B.toInt(),
+            glassTop = 0xFF0D192E.toInt(),
+            glassBottom = 0xFF060D1A.toInt(),
+            glassBorder = 0xFF2B4A78.toInt(),
+            sapphire = 0xFF38BDF8.toInt(),
+            sapphireBright = 0xFF2997FF.toInt(),
+            sapphireDeep = 0xFF1D6BFF.toInt(),
+            textMuted = 0xFF94A3B8.toInt(),
         )
 
         /** Royal Obsidian with Electric Sapphire #38BDF8. */
         val SapphireNight = Night.copy(
             accent = 0xFF38BDF8.toInt(),
             accentSoft = 0xFF0C2A3D.toInt(),
+            sapphire = 0xFF38BDF8.toInt(),
+            sapphireBright = 0xFF2997FF.toInt(),
+            sapphireDeep = 0xFF1D6BFF.toInt(),
         )
 
         val Day = VoltPalette(
@@ -90,9 +113,19 @@ data class VoltPalette(
             critical = 0xFFDC2626.toInt(),
             track = 0xFFE2E8F0.toInt(),
             outline = 0xFFCBD5E1.toInt(),
-            topHighlight = 0x14FFFFFF,
+            topHighlight = 0x33FFFFFF,
             isLight = true,
             stealthDimmed = false,
+            gradientTop = 0xFFF8FAFC.toInt(),
+            gradientMid = 0xFFF1F5F9.toInt(),
+            gradientBottom = 0xFFE2E8F0.toInt(),
+            glassTop = 0xFFFFFFFF.toInt(),
+            glassBottom = 0xFFF8FAFC.toInt(),
+            glassBorder = 0xFFCBD5E1.toInt(),
+            sapphire = 0xFF0369A1.toInt(),
+            sapphireBright = 0xFF0284C7.toInt(),
+            sapphireDeep = 0xFF1D4ED8.toInt(),
+            textMuted = 0xFF64748B.toInt(),
         )
 
         val DaySapphire = Day.copy(
@@ -119,6 +152,13 @@ data class VoltPalette(
             topHighlight = 0x0AFFFFFF,
             isLight = false,
             stealthDimmed = true,
+            gradientTop = 0xFF030508.toInt(),
+            gradientMid = 0xFF050A12.toInt(),
+            gradientBottom = 0xFF030508.toInt(),
+            glassTop = 0xFF070B14.toInt(),
+            glassBottom = 0xFF050810.toInt(),
+            glassBorder = 0xFF172033.toInt(),
+            textMuted = 0xFF64748B.toInt(),
         )
 
         /** Kept for callers/tests that explicitly request a blended preview. */
@@ -151,6 +191,9 @@ data class VoltPalette(
                 track = blend(bg, base.track),
                 outline = blend(bg, base.outline),
                 stealthDimmed = true,
+                glassTop = blend(bg, base.glassTop),
+                glassBottom = blend(bg, base.glassBottom),
+                glassBorder = blend(bg, base.glassBorder),
             )
         }
 
