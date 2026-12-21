@@ -119,10 +119,11 @@ host/device. **Physical adapter/ECU/vehicle validation remains NOT VERIFIED.**
 
 - Tag `v4.0.0` points to the release commit on `feature/vehicle-catalog-smart-diagnostics`.
 - GitHub Release: `https://github.com/likith007/volt-autoscan/releases/tag/v4.0.0` with assets
-  `volt-autoscan-4.0.0-release.apk` (release-key signed, SHA-256
+  `VOLT-AutoScan-v4.0.0-release.apk` (release-key signed, SHA-256
   `9bd5948de435dc1a2739bcca75caae3e38384d2ced8867ef13872a1c16302c1f`) and
-  `volt-autoscan-4.0.0-debug.apk` (debug-signed, SHA-256
-  `8b342d550b00f0cb4a563be4c4ecf6c1b5c24b46a46adbf770795dbaed9bc4a8`).
+  `VOLT-AutoScan-v4.0.0-debug.apk` (debug-signed, SHA-256
+  `8b342d550b00f0cb4a563be4c4ecf6c1b5c24b46a46adbf770795dbaed9bc4a8`) plus
+  `SHA256SUMS-4.0.0.txt`.
 - Published under explicit maintainer authorization **despite** the blocked visual gate; release
   notes state this limitation.
 
