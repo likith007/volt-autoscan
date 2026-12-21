@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VOLT AutoScan — Open-Source Android OBD2 Scanner &amp; Vehicle Health App (ELM327)</title>
+  <meta name="description" content="VOLT AutoScan is an open-source Android OBD2 scanner app for ELM327 adapters over Bluetooth Classic, BLE, Wi-Fi TCP and USB serial. Read live OBD-II telemetry, fuel economy, DTC codes, vehicle health, trips, refuels and reports — local-first, no accounts, no ads.">
+  <meta name="keywords" content="OBD2 scanner, OBD2 Android app, OBD-II scanner, ELM327 Android, open source OBD2 scanner, car diagnostic app, vehicle health app, fuel economy tracker, DTC scanner, OBD2 Bluetooth, OBD2 WiFi, OBD2 USB, K2501 head unit, Kotlin Android app, VOLT AutoScan, likith007">
+  <meta name="author" content="likith007">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://likith007.github.io/volt-autoscan/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="VOLT AutoScan">
+  <meta property="og:title" content="VOLT AutoScan — Android OBD2 Scanner &amp; Vehicle Health App">
+  <meta property="og:description" content="Open-source Android OBD2 diagnostics for ELM327 adapters over Bluetooth, BLE, Wi-Fi TCP and USB serial. Live telemetry, fuel economy, DTC codes, health, trips and reports — fully on-device.">
+  <meta property="og:url" content="https://likith007.github.io/volt-autoscan/">
+  <meta property="og:image" content="https://likith007.github.io/volt-autoscan/assets/volt_autoscan_logo.png">
+  <meta property="og:image:alt" content="VOLT AutoScan logo">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="VOLT AutoScan — Android OBD2 Scanner &amp; Vehicle Health App">
+  <meta name="twitter:description" content="Open-source Android OBD2 diagnostics for ELM327 adapters over Bluetooth, BLE, Wi-Fi TCP and USB serial. Local-first, no accounts, no ads.">
+  <meta name="twitter:image" content="https://likith007.github.io/volt-autoscan/assets/volt_autoscan_logo.png">
+  <meta name="theme-color" content="#02050B">
+  <link rel="icon" type="image/png" href="assets/volt_autoscan_logo.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "VOLT AutoScan",
+        "alternateName": "VOLT AutoScan OBD2 Scanner",
+        "operatingSystem": "Android 7.0+ (API 24+)",
+        "applicationCategory": "UtilitiesApplication",
+        "applicationSubCategory": "OBD2 scanner and vehicle diagnostics",
+        "description": "Open-source Android OBD2 scanner and vehicle health app for ELM327-compatible adapters over Bluetooth Classic, BLE, Wi-Fi TCP and USB serial. Reads live OBD-II telemetry, fuel economy, DTC codes and vehicle health locally on-device.",
+        "softwareVersion": "4.0.0",
+        "downloadUrl": "https://github.com/likith007/volt-autoscan/releases/latest",
+        "codeRepository": "https://github.com/likith007/volt-autoscan",
+        "url": "https://likith007.github.io/volt-autoscan/",
+        "image": "https://likith007.github.io/volt-autoscan/assets/volt_autoscan_logo.png",
+        "license": "https://github.com/likith007/volt-autoscan/blob/main/LICENSE",
+        "programmingLanguage": "Kotlin",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "likith007",
+          "url": "https://github.com/likith007"
+        }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "name": "VOLT AutoScan",
+        "codeRepository": "https://github.com/likith007/volt-autoscan",
+        "programmingLanguage": "Kotlin",
+        "license": "https://github.com/likith007/volt-autoscan/blob/main/LICENSE",
+        "description": "Android OBD2 scanner and vehicle health app source code (Kotlin, Views/Canvas, Room, ELM327 transports)."
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <img class="logo" src="assets/volt_autoscan_logo.svg" alt="VOLT AutoScan — Android OBD2 scanner logo" width="420" height="128">
+      <p class="eyebrow">Open-source Android OBD2 scanner · ELM327 · Bluetooth, BLE, Wi-Fi TCP &amp; USB</p>
+      <h1>VOLT AutoScan — OBD2 Scanner &amp; Vehicle Health App for Android</h1>
+      <p class="lead">Scan, monitor, diagnose and protect your car from your Android phone, tablet or head unit. VOLT AutoScan talks to ELM327-compatible OBD-II adapters, turns live vehicle telemetry into fuel economy, trip records, DTC diagnostics and evidence-gated health insights — entirely on-device, with no accounts, cloud backend, ads or analytics.</p>
+      <p class="cta">
+        <a class="btn primary" href="https://github.com/likith007/volt-autoscan/releases/latest">Download the latest release APK</a>
+        <a class="btn" href="https://github.com/likith007/volt-autoscan">View source on GitHub</a>
+      </p>
+      <p class="meta">Android 7.0+ (minSdk 24) · Kotlin · targetSdk 36 · ARMv7 &amp; ARM64 · Apache-2.0 licensed · Release 4.0.0 “Royal Obsidian”</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section>
+      <h2>What is VOLT AutoScan?</h2>
+      <p>VOLT AutoScan is a native Kotlin Android app (Views, ViewBinding and custom Canvas views — no Compose, Flutter or WebView) for <strong>OBD-II diagnostics</strong> through <strong>ELM327-compatible adapters</strong>. It supports <strong>Bluetooth Classic (SPP)</strong>, <strong>Bluetooth Low Energy (GATT)</strong>, <strong>Wi-Fi TCP</strong> and <strong>USB/OTG serial</strong> (CDC ACM, FTDI, CP210x, CH340/CH341) connections. It is designed for phones, tablets and the K2501-style Android head unit (ARMv7, 1024×600, 160 dpi).</p>
+      <p>Everything runs locally on the device. Network permission is used only for local Wi-Fi TCP adapter sockets and the optional manual update check (which opens the browser and never auto-downloads an APK).</p>
+    </section>
+
+    <section>
+      <h2>OBD2 scanner features</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Live OBD-II telemetry &amp; fuel economy</h3>
+          <p>Reads validated live PIDs and displays a Royal Obsidian cockpit: average economy arc, 0–50 km/L scale, instant economy or idle L/h, remaining range from PID <code>012F</code>, outside temperature from <code>0146</code>, trip distance, fuel consumed, RPM and coolant temperature. Fuel priority chain: <code>015E</code> fuel rate → MAF <code>0110</code> → MAP/IAT/RPM speed-density with fuel-trim correction.</p>
+        </article>
+        <article class="card">
+          <h3>DTC scan &amp; diagnostics</h3>
+          <p>Reads stored, pending, permanent and freeze-frame trouble codes with an offline DTC catalogue, honest adapter/protocol compatibility labels and a dedicated Adapter &amp; PID Health sheet. Manual Mode 04 code clearing requires explicit confirmation and a verified parked speed reading.</p>
+        </article>
+        <article class="card">
+          <h3>Vehicle health &amp; insights</h3>
+          <p>Evidence-gated health score with separate confidence and information gaps — never fabricated when scan/live evidence is missing. Responsive Canvas meter grid with STFT/LTFT centre-zero gauge, maintenance reminders and per-vehicle insights.</p>
+        </article>
+        <article class="card">
+          <h3>Multi-vehicle garage</h3>
+          <p>Offline vehicle catalogue (brands, models, years, fuel types and engine displacement) with manual fallback, fuel calibration slider −20%…+20%, tank capacity, optional verified redline/coolant limits and optional local vehicle photo. Every vehicle has isolated trips, refuels, scans and health history.</p>
+        </article>
+        <article class="card">
+          <h3>Trips, refuels &amp; reports</h3>
+          <p>Crash-safe trip tracking with <code>INTERRUPTED</code> recovery, refuel log, paginated local PDF reports, CSV export, and local <code>.volt</code> JSON backup/restore via the Android Storage Access Framework with optional password encryption.</p>
+        </article>
+        <article class="card">
+          <h3>Safe Demo Mode</h3>
+          <p>Off by default. A clearly badged <code>DEMO · SIMULATED</code> preview with deterministic animated curves and exact reference values — zero Room writes, no contamination of real history, fuel, health or alerts; disabling restores real state.</p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Supported connections &amp; vehicles</h2>
+      <ul>
+        <li><strong>Bluetooth Classic (SPP)</strong> ELM327 adapters with secure RFCOMM and controlled insecure fallback.</li>
+        <li><strong>Bluetooth Low Energy (GATT)</strong> adapters with automatic profile detection, MTU negotiation and chunked writes.</li>
+        <li><strong>Wi-Fi TCP</strong> local/private ELM327 adapters (private/loopback/link-local IP or <code>localhost</code> only).</li>
+        <li><strong>USB/OTG serial</strong> adapters using CDC ACM, FTDI, CP210x or CH340/CH341 drivers — no root and no native <code>.so</code> libraries.</li>
+        <li>OBD-II protocols detected through ELM327 <code>ATDPN</code>; Mode 01 PID discovery, Mode 03/07/0A/02 diagnostics and Mode 04 clearing with safety checks.</li>
+      </ul>
+      <p>VOLT AutoScan is an independent open-source project and is not affiliated with any vehicle manufacturer or adapter vendor. Physical adapter, ECU and vehicle validation is performed honestly through the repository's device-validation checklist; see the <a href="https://github.com/likith007/volt-autoscan/blob/main/docs/DEVICE_VALIDATION.md">device validation notes</a>.</p>
+    </section>
+
+    <section>
+      <h2>Download and source</h2>
+      <ul>
+        <li><a href="https://github.com/likith007/volt-autoscan/releases/latest">Latest signed Android APK release</a> — include release and debug APKs plus SHA-256 checksums.</li>
+        <li><a href="https://github.com/likith007/volt-autoscan">GitHub repository: likith007/volt-autoscan</a> — README, architecture, testing and release docs.</li>
+        <li><a href="https://github.com/likith007/volt-autoscan/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/likith007/volt-autoscan/blob/main/docs/ARCHITECTURE.md">Architecture</a> · <a href="https://github.com/likith007/volt-autoscan/blob/main/docs/TESTING.md">Testing</a></li>
+      </ul>
+      <p class="note">Release notes include current verification status. Version 4.0.0 is published with the rendered visual comparison against the design reference marked as not yet passed in the maintainer's environment; verify UI on your device and report issues on GitHub. Physical adapter/ECU/vehicle paths remain unverified for all transports.</p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>VOLT AutoScan · Open-source Android OBD2 scanner and vehicle health app · <a href="https://github.com/likith007/volt-autoscan">likith007/volt-autoscan</a></p>
+    </div>
+  </footer>
+</body>
+</html>

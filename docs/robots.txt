@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://likith007.github.io/volt-autoscan/sitemap.xml

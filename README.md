@@ -1,10 +1,14 @@
-# VOLT AutoScan — OBD2 Diagnostics & Vehicle Health
+# VOLT AutoScan — Android OBD2 Scanner, ELM327 Diagnostics & Vehicle Health App
 
 <p align="center">
-  <img src="docs/assets/volt_autoscan_logo.svg" alt="VOLT AutoScan logo" width="420">
+  <img src="docs/assets/volt_autoscan_logo.svg" alt="VOLT AutoScan — open-source Android OBD2 scanner logo" width="420">
 </p>
 
 **Scan · Monitor · Diagnose · Protect**
+
+**Website:** [likith007.github.io/volt-autoscan](https://likith007.github.io/volt-autoscan/) ·
+**Download:** [latest signed APK release](https://github.com/likith007/volt-autoscan/releases/latest) ·
+**Source:** open-source Android OBD2 scanner app (Apache-2.0)
 
 VOLT AutoScan is a native Kotlin Android app (Views + ViewBinding/Canvas, no Compose/Flutter/
 WebView) for ELM327-compatible OBD-II adapters over **Bluetooth Classic (SPP)**, **Bluetooth Low
